@@ -92,6 +92,7 @@
 - [x] CHANGE: Add "Unpack to..." as option to unpack the archive content to a path (Other pane as default) without entering it.
 - [x] CHANGE: Add "Unpack to..." and "Unpack here" to context menu on archives.
 - [x] BUG: Race conditions in the Everything test suite when awaiting pane navigation.
+- [ ] DOCUMENTATION: Add a note about how to _Unblock_ the `exe` file.
 
 
 ## Performance
