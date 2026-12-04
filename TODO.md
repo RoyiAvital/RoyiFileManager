@@ -41,10 +41,10 @@
 - [ ] FEATURE: Evaluate [Editpad](https://github.com/imluyg/editpad) for a text viewer / editor preset.
 - [ ] FEATURE: Evaluate [Dan](https://github.com/dfallman/dan) for a text viewer / editor preset.
 - [ ] FEATURE: Evaluate [FastPad](https://github.com/coccor/Fastpad) for a text viewer / editor preset.
-- [ ] FEATURE: Evaluate [Lite Anvil](https://github.com/danpozmanter/lite-anvil) for a text viewer / editor preset.
+- [x] FEATURE: Add support for [Nano Anvil](https://github.com/danpozmanter/lite-anvil) as a text editor / viewer. Use the flag `--read-only` for view mode.
 - [ ] FEATURE: Evaluate [Noter](https://github.com/blisspixel/noter) for a text viewer / editor preset.
-- [ ] FEATURE: Evaluate [Token](https://github.com/HelgeSverre/token) for a text viewer / editor preset.
-- [ ] FEATURE: Evaluate [Fulgur](https://github.com/fulgur-app/Fulgur) for a text viewer / editor preset.
+- [x] FEATURE: Add support for [Token](https://github.com/HelgeSverre/token) as a text editor / viewer. Use the flags `--new-window --single-file --read-only` for view mode and `--new-window --single-file` for edit mode.
+- [x] FEATURE: Add support for [Fulgur](https://github.com/fulgur-app/Fulgur) as a text editor / viewer. Use the flag `--read-only` for view mode.
 - [x] CHANGE: Remove the extended status bar for 2 panes. Leave only the option for a single pane (Active pane).
 - [x] BUG: Resetting the geometry of the application does not make it move to the default position on next run.
 - [x] CHANGE: Using _Fuzzy Find File_ should respect the active pane settings for hidden files.
@@ -92,7 +92,7 @@
 - [x] CHANGE: Add "Unpack to..." as option to unpack the archive content to a path (Other pane as default) without entering it.
 - [x] CHANGE: Add "Unpack to..." and "Unpack here" to context menu on archives.
 - [x] BUG: Race conditions in the Everything test suite when awaiting pane navigation.
-- [ ] DOCUMENTATION: Add a note about how to _Unblock_ the `exe` file.
+- [x] DOCUMENTATION: Add a note about how to _Unblock_ the `exe` file.
 - [ ] FEATURE: Add support for [Zar](https://github.com/brmmm3/zar-rs). See [Hacker News Discussion - Zar](https://news.ycombinator.com/item?id=50701857).
 
 

@@ -164,6 +164,22 @@ class SuggestLocationsTest(TestCase):
 		self.instance = SuggestLocations(visited, self.fs)
 		self._check_query_returns('photos', ['~/\U0001f4c1 Photos'], [[5, 6, 7, 8, 9, 10]])
 		self._check_query_returns('zmir', ['~/\u0130zmir'], [[3, 4, 5, 6]])
+	def test_drive_without_backslash_lists_the_drive_in_any_case(self):
+		for query in ('C:', 'c:'):
+			with self.subTest(query=query):
+				self._check_query_returns(query, [query + '/', query + '/Users'])
+	def test_home_prefix_only_at_a_folder_boundary(self):
+		from core.commands.goto import unexpand_user
+		expand = self.fs.expanduser
+		self.assertEqual('~', unexpand_user(self.home_dir, expand))
+		self.assertEqual('~\\Docs', unexpand_user(self.home_dir.upper() + '\\Docs', expand))
+		self.assertEqual('C:\\Users\\michaela\\Docs', unexpand_user('C:\\Users\\michaela\\Docs', expand))
+	def test_default_paths_skip_an_unreadable_home(self):
+		from core.commands.goto import GoTo
+		from tempfile import TemporaryDirectory
+		from unittest.mock import Mock
+		with TemporaryDirectory() as directory:
+			self.assertEqual([], list(GoTo(Mock())._get_nonhidden_subdirs(os.path.join(directory, 'missing'))))
 	def setUp(self):
 		root = 'C:'
 		files = {

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-04
+
+This release focuses on solving some edge cases and adding support for more text editors with _read only_ mode.
+
+### Added
+
+- Text editor/viewer setup includes a [Nano Anvil](https://github.com/danpozmanter/lite-anvil) preset: no additional
+  arguments for editing and `--read-only` for viewing (Lite Anvil 2.18.0 or later).
+- Text editor/viewer setup includes a [Token](https://github.com/HelgeSverre/token) preset: `--new-window --single-file`
+  for editing and `--new-window --single-file --read-only` for viewing (Token 0.7.1 or later).
+- Text editor/viewer setup includes a [Fulgur](https://github.com/fulgur-app/Fulgur) preset: no additional arguments
+  for editing and `--read-only` for viewing (Fulgur 0.15.0 or later).
+
+### Fixed
+
+- `Session.json` and `Dialogs.json` are read as UTF-8, as they are written. A file edited by hand with Hebrew or other
+  non-Latin text no longer stops the application from starting, and accented paths are no longer read garbled.
+- The terminal (`F9`) opens at a drive root such as `C:\` instead of the application's own folder on that drive.
+- Pressing `Enter` when nothing matches in **Sort by column** or **Open with** cancels instead of raising an error;
+  **Open with** no longer writes an empty application into `File Associations.json`.
+- A shortcut disabled with `command: none` or taken by another binding is no longer shown in the keyboard shortcuts
+  list (`F1`) or on the right-click menu.
+- A malformed entry in `Key Bindings.yaml` (a stray `-`, a bare key) is reported and skipped instead of stopping the
+  whole user `Settings` plug-in from loading. Unquoted keys such as `1` or `Yes`, and non-mapping `args`, are reported
+  instead of raising an error on every key press.
+- **Go to** (`Ctrl+P`) lists a drive typed in lowercase (`c:`), shows `~` only for folders inside the home folder, and
+  opens when the home folder cannot be read.
+- Plug-in API: `fman.url.normalize` resolves repeated `..` (`a/b/../../c` is `c`) and, like Windows, never goes above a
+  drive, UNC share or `/` root. A leading `..` in a relative path is kept instead of dropped.
+
 ## [0.22.0] - 2026-11-27
 
 This version focuses on revamping and improving the directory enumeration engine.  

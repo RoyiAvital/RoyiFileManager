@@ -18,6 +18,37 @@ Settings are saved in `UserSettings` beside the application. See
 [Configuration](configuration.md). To add plug-ins, see
 [Manual installation](plugins/index.md#manual-installation).
 
+## Windows SmartScreen and Unblocking
+
+{{ app_name }} is not code-signed. Windows marks files downloaded from the
+internet and may show a SmartScreen warning on first launch. You can verify the
+downloaded archive against the `.sha256` file attached to each release before
+unblocking.
+
+### Unblock in Properties
+
+Unblock the downloaded `.zip` **before** extracting so Windows does not mark the
+extracted files, or unblock `{{ app_name }}.exe` after extracting:
+
+1. Right-click `{{ app_name }}.exe` (or the `.zip` file before extracting).
+2. Choose **Properties** (++alt+enter++).
+3. At the bottom of the **General** tab, check **Unblock** (if available).
+4. Click **Apply** and **OK**.
+
+### Unblock an Extracted Folder via PowerShell
+
+If you already extracted the archive with File Explorer, clear the download mark
+from all extracted files in one command:
+
+```powershell
+Get-ChildItem -Path "C:\Path\To\{{ app_name }}" -Recurse | Unblock-File
+```
+
+### SmartScreen Prompt
+
+If Windows displays *"Windows protected your PC"* when launching
+`{{ app_name }}.exe`, click **More info** and then **Run anyway**.
+
 ## Upgrading
 
 1. Close {{ app_name }} completely.

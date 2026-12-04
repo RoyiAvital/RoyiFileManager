@@ -92,3 +92,6 @@ class NormalizeTest(TestCase):
 		self.assertEqual('file:///a/b', normalize('file:///a/./b'))
 	def test_double_slash(self):
 		self.assertEqual('file:///a/b', normalize('file:///a//b'))
+	def test_double_dot_stops_at_the_drive(self):
+		self.assertEqual('file://C:/c', normalize('file://C:/a/b/../../../c'))
+		self.assertEqual('zip://C:/x.zip/b', normalize('zip://C:/x.zip/a/../b'))

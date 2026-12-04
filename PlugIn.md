@@ -641,7 +641,7 @@ stays a space. Do not substitute URI encoders for these helpers.
 | `basename(url)` | Return the final path component. |
 | `join(url, *paths)` | Append nonempty slash-separated path pieces while retaining the scheme; not native `os.path.join` semantics. |
 | `relpath(dst, src)` | Return a POSIX-style relative path from `src` to `dst`; different schemes raise `ValueError`. |
-| `normalize(url)` | Normalize the path with the host's path rules, preserving the scheme. This is lexical normalization, not an existence or identity check. |
+| `normalize(url)` | Normalize the path with the host's path rules, preserving the scheme. Like Windows, `..` stops at a drive (`C:`), a UNC share (`//server/share`) or `/`; without one, a leading `..` stays. This is lexical normalization, not an existence or identity check. |
 
 ```python
 from fman.url import as_url, as_human_readable, join

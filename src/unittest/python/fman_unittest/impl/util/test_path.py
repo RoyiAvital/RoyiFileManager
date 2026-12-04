@@ -38,3 +38,13 @@ class NormalizeTest(TestCase):
 		self.assertEqual('', normalize('.'))
 	def test_pardir_of_subdir(self):
 		self.assertEqual('a', normalize('a/b/..'))
+	def test_pardir_follows_windows(self):
+		for path, expected in (
+			('a/b/../../c', 'c'), ('a/../b/../c', 'c'), ('C:/a/b/../../c', 'C:/c'),
+			('C:/..', 'C:'), ('C:/../../c', 'C:/c'), ('C:/a/../..', 'C:'),
+			('//server/share/a/../../b', '//server/share/b'), ('//server/share/..', '//server/share'),
+			('/a/../../b', '/b'), ('../../c', '../../c'), ('a/../../c', '../c'), ('..', '..'),
+			('C:', 'C:'), ('C:a/..', ''), ('x/C:/..', 'x'),
+		):
+			with self.subTest(path=path):
+				self.assertEqual(expected, normalize(path))

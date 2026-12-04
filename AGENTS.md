@@ -4,19 +4,44 @@ These instructions apply to the entire repository.
 
 ## Guidelines
 
-### Environment & Git
+### General & Environment
 
+- The operator (Royi) has the final decision on any choice and may overrule any guidance.
 - Develop on Windows, targeting Windows and GitHub Actions Windows runners.
-- Use the `python` on `PATH` (from `environment.yml`).
+- Never use elevated privileges without the permission of the operator.
+- Never delete files that belong to the operator (Outside the repository).
 - If needed, `C` and `Rust` environments will be on `PATH`. Use only them.  
-  In case of a need, ask for them.
-- Do not create virtual environments or install packages.  
+  If they are missing, ask for them.
+- The operator may use `<Agent: some task>` to hint at a task within a file's context.
+
+### File Editing
+
+- When using the Copilot harness you should, unless there is no choice, use the `edit` tool for patching:
+  - Each call replaces one exact block: `old_str` must match exactly once in the file; `new_str` replaces it.
+  - Keep each block small (A few lines). For several places in a file, make several calls.
+  - Create new files with the `create` tool.
+  - If the harness offers `apply_patch` instead, use it the same way: small hunks, no whole file rewrites.
+- Avoid, unless there is no choice, rewriting whole files or editing them with external tools like `PowerShell`, `Python` or `sed`.  
+  Such changes bypass the per hunk review (Keep / Undo) in VS Code.
+
+### Python
+
+- Use the `python` on `PATH` (from `environment.yml`).
+- Do not create virtual environments.
+- Do not install Python packages.  
   You may ask the operator if a package is needed.
+
+### Git
+
 - Do not modify `.gitattributes` or `.gitignore` unless explicitly asked.
-- Do not run `git add`, `git pull`, `git push` or `git commit` unless explicitly asked.
-- MarkDown: Use "Title Case" for titles, Ensure width normalized tables.
-- Never use elevated privileges without the permission of operator.  
-- Never delete files belong to operator (Outside the repository). 
+- Do not run `git add`, `git pull`, `git push` or `git commit` unless explicitly asked.  
+  You may use `git` for other operations that do not alter the history.
+
+### MarkDown
+
+- Use "Title Case" for titles.
+- When creating or editing tables, ensure the table is width normalized.
+- Do not use the Oxford comma in lists: no "," before the last item (Before the "and" or "or").
 
 ### Engineering Principles
 

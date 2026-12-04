@@ -81,7 +81,11 @@ class GoTo(DirectoryPaneCommand):
 					pass
 		return result
 	def _get_nonhidden_subdirs(self, dir_path):
-		for file_name in os.listdir(dir_path):
+		try:
+			file_names = os.listdir(dir_path)
+		except OSError:
+			return
+		for file_name in file_names:
 			file_path = os.path.join(dir_path, file_name)
 			if os.path.isdir(file_path) and not is_hidden(file_path):
 				yield os.path.join(dir_path, file_name)
@@ -135,8 +139,9 @@ def _remove_from_visited_paths(vps, path):
 				pass
 
 def unexpand_user(path, expanduser_=expanduser):
-	home_dir = expanduser_('~')
-	if path.startswith(home_dir):
+	home_dir = expanduser_('~').rstrip(os.sep)
+	folded, home = os.path.normcase(path), os.path.normcase(home_dir)
+	if folded == home or folded.startswith(home + os.sep):
 		path = '~' + path[len(home_dir):]
 	return path
 
@@ -233,7 +238,7 @@ class SuggestLocations:
 		result = result.rstrip(' ')
 		# Handle the case where the user has entered a drive such as 'E:'
 		# without the trailing backslash:
-		if re.match(r'^[A-Z]:$', result):
+		if re.match(r'^[A-Za-z]:$', result):
 			result += '\\'
 		return result
 	def _sorted(self, dirs):

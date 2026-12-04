@@ -18,6 +18,9 @@ PRESETS = (
 	('EmEditor', ('-nr', '-sp'), ('-nr', '-sp', '-r')),
 	('Ecode', ('--zen-mode',), ('--zen-mode', '--read-only')),
 	('Royi Text Editor', (), ('--read-only',)),
+	('Nano Anvil', (), ('--read-only',)),
+	('Token', ('--new-window', '--single-file'), ('--new-window', '--single-file', '--read-only')),
+	('Fulgur', (), ('--read-only',)),
 )
 SETTINGS = 'AppSettings.yaml'
 MANUAL = 'Manual configuration'

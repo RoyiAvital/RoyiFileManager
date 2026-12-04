@@ -28,7 +28,8 @@ def collect_shortcuts(paths, available_commands=None):
 				continue
 			if available_commands is not None and command not in available_commands:
 				continue
-			if shortcut not in occupied:
+			# `none` disables the key: it hides lower bindings but has no row.
+			if shortcut not in occupied and command != 'none':
 				result.append((plugin_name, command, shortcut))
 			occupied.add(shortcut)
 	return result

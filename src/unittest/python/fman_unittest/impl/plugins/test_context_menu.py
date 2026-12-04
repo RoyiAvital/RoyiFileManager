@@ -12,6 +12,7 @@ class GetContextMenuTest(TestCase):
 		for command in ('single', 'multiple'):
 			self._app_cmd_registry.register_command(command, lambda *_, **__: None)
 			self._key_bindings.register_command(command)
+		self._key_bindings.register_command('none')
 		self.assertEqual([], self._cm.load([
 			{'command': 'single', 'caption': 'Copy file path', 'shortcut_command': 'multiple'}
 		], '', self._cm.FILE_CONTEXT))
@@ -20,6 +21,7 @@ class GetContextMenuTest(TestCase):
 			([{'keys': ['Ctrl+F11'], 'command': 'multiple'}], 'Ctrl+F11'),
 			([], ''),
 			([{'keys': ['F11'], 'command': 'multiple'}, {'keys': ['Alt+F11'], 'command': 'single'}], 'Alt+F11'),
+			([{'keys': ['F11'], 'command': 'none'}, {'keys': ['F11'], 'command': 'multiple'}], ''),
 		):
 			with self.subTest(bindings=bindings):
 				self.assertEqual([], self._key_bindings.load(bindings))

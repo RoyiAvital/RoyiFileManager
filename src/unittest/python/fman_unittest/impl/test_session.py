@@ -26,6 +26,21 @@ class SettingsSafetyTest(TestCase):
 			self.assertEqual(json.dumps(value, indent=2) + '\n', path.read_text(encoding='utf-8'))
 			self.assertEqual([path], list(Path(directory).iterdir()))
 
+	def test_utf8_files_read_exactly_and_other_encodings_reset(self):
+		location = 'file://C:/R\u00e9sum\u00e9/\u05e9\u05dc\u05d5\u05dd'
+		with TemporaryDirectory() as directory:
+			path = Path(directory, 'Session.json')
+			for prefix in (b'', b'\xef\xbb\xbf'):
+				with self.subTest(bom=bool(prefix)):
+					path.write_bytes(prefix + json.dumps({'location': location}, ensure_ascii=False).encode('utf-8'))
+					self.assertEqual(location, Settings(path).get('location', None))
+			path.write_bytes('{"location": "R\u00e9sum\u00e9"}'.encode('cp1252'))
+			self.assertIsNone(Settings(path).get('location', None))
+			settings = Settings(path)
+			settings['location'] = location + '\udc80'
+			settings.flush()
+			self.assertEqual(location + '\udc80', Settings(path).get('location', None))
+
 	def test_unknown_link_count_allows_settings_save(self):
 		from types import SimpleNamespace
 		with TemporaryDirectory() as directory:

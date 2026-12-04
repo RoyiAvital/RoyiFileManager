@@ -10,9 +10,9 @@ class Settings:
 	def __init__(self, json_path):
 		self._json_path = json_path
 		try:
-			with open(self._json_path, 'r') as f:
+			with open(self._json_path, 'r', encoding='utf-8-sig') as f:
 				self._json_dict = json.load(f)
-		except (FileNotFoundError, JSONDecodeError):
+		except (FileNotFoundError, JSONDecodeError, UnicodeDecodeError):
 			self._json_dict = {}
 		if not isinstance(self._json_dict, dict):
 			self._json_dict = {}
@@ -25,6 +25,7 @@ class Settings:
 	def setdefault(self, key, value):
 		return self._json_dict.setdefault(key, value)
 	def flush(self):
+		# UTF-8 with \u escapes: an unpaired surrogate (legal in NTFS names) cannot be encoded raw.
 		serialized = json.dumps(self._json_dict, indent=2) + '\n'
 		directory = dirname(self._json_path) or '.'
 		makedirs(directory, exist_ok=True)

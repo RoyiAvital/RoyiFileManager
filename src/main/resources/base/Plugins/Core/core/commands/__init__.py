@@ -12,6 +12,7 @@ from fman import *
 from fman.fs import exists, touch, is_dir, delete, samefile, \
 	iterdir, resolve, prepare_copy, prepare_move, prepare_delete, \
 	FileSystem, prepare_trash, query, makedirs, notify_file_added
+from fman.impl.plugins.key_bindings import get_shortcuts_for_command
 from fman.impl.product import APP_NAME
 from fman.impl.util.qt.thread import run_in_main_thread
 from fman.url import splitscheme, as_url, join, basename, as_human_readable, \
@@ -1052,13 +1053,13 @@ class OpenTerminal(DirectoryPaneCommand):
 	)
 
 	def __call__(self):
-		scheme, path = splitscheme(self.pane.get_path())
-		if scheme != 'file://':
+		url = self.pane.get_path()
+		if splitscheme(url)[0] != 'file://':
 			show_alert(
 				"Can currently open the terminal only in local directories."
 			)
 			return
-		open_terminal_in_directory(path)
+		open_terminal_in_directory(as_human_readable(url))
 
 class OpenNativeFileManager(DirectoryPaneCommand):
 	category = 'Tools'
@@ -1545,7 +1546,7 @@ class CommandPalette(DirectoryPaneCommand):
 				continue
 			bucket, alias, label, lowered, positions = best
 			highlight = display_positions(label, lowered, positions)
-			hint = ', '.join(_get_shortcuts_for_command(key_bindings, cmd_name))
+			hint = ', '.join(get_shortcuts_for_command(key_bindings, cmd_name))
 			order = len(label if bucket % 2 else alias), label
 			buckets[bucket].append((order, QuicksearchItem(command, label, highlight, hint)))
 		if query:
@@ -1594,27 +1595,6 @@ def _match_command_alias(matchers, alias, prefix, query):
 			if positions is not None:
 				return 2 * i + 1, alias, label, lower_label, positions
 	return None
-
-def _get_shortcuts_for_command(key_bindings, command):
-	shortcuts_occupied_by_other_commands = set()
-	for binding in key_bindings:
-		try:
-			binding_cmd = binding['command']
-		except (KeyError, TypeError):
-			# Malformed Key Bindings.yaml
-			continue
-		try:
-			shortcut = binding['keys'][0]
-		except (KeyError, IndexError, TypeError):
-			# Malformed Key Bindings.yaml
-			continue
-		if not isinstance(shortcut, str):
-			# Malformed Key Bindings.yaml
-			continue
-		if binding_cmd == command:
-			if shortcut not in shortcuts_occupied_by_other_commands:
-				yield shortcut
-		shortcuts_occupied_by_other_commands.add(shortcut)
 
 class CommandPaletteItem:
 	def __init__(self, run_fn, cmd_name, kind='pane'):
@@ -2136,7 +2116,7 @@ class SortByColumn(DirectoryPaneCommand):
 			result = show_quicksearch(
 				lambda q: self._get_items(columns, q), item=curr_sort_col_index
 			)
-			if result:
+			if result and result[1] is not None:
 				column_index = columns.index(result[1])
 		if column_index is not None:
 			column = columns[column_index]
@@ -2322,9 +2302,9 @@ class QuicksearchScreen:
 	def show(self):
 		options = list(self.get_options())
 		choice = show_quicksearch(lambda q: self._filter_options(options, q))
-		if choice:
-			option = choice[1]
-			self.on_selected(option)
+		# Enter without a matching item is a cancel, as Escape is:
+		if choice and choice[1] is not None:
+			self.on_selected(choice[1])
 		else:
 			self.on_cancelled()
 	def get_options(self):

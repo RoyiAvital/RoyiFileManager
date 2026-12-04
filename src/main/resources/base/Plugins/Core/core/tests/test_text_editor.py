@@ -101,8 +101,8 @@ class TextEditorWizardTest(TestCase):
 		self.assertEqual(expected, reloaded.load_json(SETTINGS))
 
 	def test_all_presets_for_both_independent_roles(self):
-		self.assertEqual(['Notepad++', 'CudaText', 'Notepad 4', 'EmEditor', 'Ecode', 'Royi Text Editor'],
-			[preset[0] for preset in PRESETS])
+		self.assertEqual(['Notepad++', 'CudaText', 'Notepad 4', 'EmEditor', 'Ecode', 'Royi Text Editor', 'Nano Anvil',
+			'Token', 'Fulgur'], [preset[0] for preset in PRESETS])
 		self.assertIn(('Notepad++', ('-multiInst', '-nosession', '-notabbar'),
 			('-multiInst', '-nosession', '-notabbar', '-ro')), PRESETS)
 		self.assertIn(('CudaText', ('-n', '-ns', '-nh'), ('-r', '-n', '-ns', '-nh')), PRESETS)
@@ -110,6 +110,10 @@ class TextEditorWizardTest(TestCase):
 		self.assertIn(('EmEditor', ('-nr', '-sp'), ('-nr', '-sp', '-r')), PRESETS)
 		self.assertIn(('Ecode', ('--zen-mode',), ('--zen-mode', '--read-only')), PRESETS)
 		self.assertIn(('Royi Text Editor', (), ('--read-only',)), PRESETS)
+		self.assertIn(('Nano Anvil', (), ('--read-only',)), PRESETS)
+		self.assertIn(('Token', ('--new-window', '--single-file'), ('--new-window', '--single-file', '--read-only')),
+			PRESETS)
+		self.assertIn(('Fulgur', (), ('--read-only',)), PRESETS)
 		for role in ('editor', 'viewer'):
 			for name, editor_args, viewer_args in PRESETS:
 				with self.subTest(role=role, preset=name):

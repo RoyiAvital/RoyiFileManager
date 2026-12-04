@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from fman.impl.plugins.key_bindings import get_shortcuts_for_command
 from fman.impl.plugins.util import describe_type, ordered_set
 
 import json
@@ -119,11 +120,7 @@ class ContextMenuProvider:
 			shortcut = next(self._get_shortcuts_for_command(entry['shortcut_command']), '')
 		return caption, shortcut, callback
 	def _get_shortcuts_for_command(self, command):
-		for binding in self._key_bindings.get_sanitized_bindings():
-			if binding['command'] != command:
-				continue
-			shortcut = binding['keys'][0]
-			yield shortcut
+		return get_shortcuts_for_command(self._key_bindings.get_sanitized_bindings(), command)
 	def _join_iterables(self, separator, iterables):
 		is_first = True
 		for arr in iterables:

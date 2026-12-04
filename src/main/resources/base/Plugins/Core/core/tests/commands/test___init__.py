@@ -3,7 +3,7 @@ from core.commands import About, CreateAndEditFile, History, Move, NewEmptyFile,
 	ResetWindowGeometry, \
 	SyncPaneLocation, \
 	_from_human_readable, \
-	get_dest_suggestion, _find_extension_start, _get_shortcuts_for_command, \
+	get_dest_suggestion, _find_extension_start, \
 	_recent_commands, _COMMAND_PALETTE_HISTORY, CommandPalette, CommandPaletteItem
 from core.tests import StubUI
 from core.commands import _hidden_file_filter
@@ -977,6 +977,36 @@ class ExternalAppConfigurationTest(TestCase):
 				patch.object(os_, 'Popen') as process:
 				command('C:/fixture')
 				process.assert_called_once_with(args=['app.exe', 'C:/fixture'])
+
+	def test_terminal_opens_in_the_native_folder(self):
+		from core import commands
+		for location, expected in (('file://C:', 'C:\\'), ('file:////server/share/dir', '\\\\server\\share\\dir')):
+			with self.subTest(location=location), patch.object(commands, 'open_terminal_in_directory') as terminal:
+				pane = Mock()
+				pane.get_path.return_value = location
+				commands.OpenTerminal(pane)()
+				terminal.assert_called_once_with(expected)
+
+	def test_enter_without_a_matching_item_cancels(self):
+		from core import commands
+		apps, associations = {'App': 'C:/app.exe'}, {}
+		with patch.object(commands, 'show_quicksearch', return_value=('typo', None)), \
+			patch.object(commands, '_load_apps', return_value=apps), \
+			patch.object(commands, '_load_file_associations', return_value=associations), \
+			patch.object(commands, '_save_apps') as save_apps, \
+			patch.object(commands, '_save_file_associations') as save_associations, \
+			patch.object(commands, 'show_alert'), patch.object(commands, 'show_prompt', return_value=('', False)):
+			for screen in (commands.ShowAppsForOpening, commands.EditApp, commands.RemoveApp):
+				with self.subTest(screen=screen.__name__):
+					screen(['C:/sample.txt']).show()
+			pane = Mock()
+			pane.get_columns.return_value = ['core.Name', 'core.Size']
+			pane.get_sort_column.return_value = ('core.Name', True)
+			commands.SortByColumn(pane)()
+		self.assertEqual(({'App': 'C:/app.exe'}, {}), (apps, associations))
+		save_apps.assert_not_called()
+		save_associations.assert_not_called()
+		pane.set_sort_column.assert_not_called()
 
 
 class LiveRefreshSettingTest(TestCase):
@@ -2170,28 +2200,6 @@ class FromHumanReadableTest(TestCase):
 			as_url(path),
 			_from_human_readable(path, dir_url, None)
 		)
-
-class GetShortcutsForCommandTest(TestCase):
-	def test_no_shortcut(self):
-		self._check([{'keys': ['Enter'], 'command': 'open'}], 'copy', [])
-	def test_simple(self):
-		self._check([{'keys': ['Enter'], 'command': 'open'}], 'open', ['Enter'])
-	def test_two_shortcuts(self):
-		self._check(
-			[{'keys': ['Enter'], 'command': 'open'},
-			 {'keys': ['Down'], 'command': 'open'}],
-			'open', ['Enter', 'Down']
-		)
-	def test_shortcut_only_displayed_for_one_command(self):
-		bindings = [
-			{'keys': ['Enter'], 'command': 'open'},
-			{'keys': ['Enter'], 'command': 'alternative'}
-		]
-		self._check(bindings, 'open', ['Enter'])
-		self._check(bindings, 'alternative', [])
-	def _check(self, key_bindings, command, expected_shortcuts):
-		actual = list(_get_shortcuts_for_command(key_bindings, command))
-		self.assertEqual(expected_shortcuts, actual)
 
 class HistoryTest(TestCase):
 	def test_empty_back(self):

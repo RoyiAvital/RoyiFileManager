@@ -68,6 +68,17 @@ class CollectShortcutsTest(TestCase):
 			('Old Plugin', 'active_command', 'Ctrl+A')
 		], result)
 
+	def test_disabled_key_has_no_row_and_hides_the_bundled_binding(self):
+		with TemporaryDirectory() as root:
+			core = self._write(root, 'Core', [
+				{'keys': ['Delete'], 'command': 'move_to_trash'},
+				{'keys': ['F8'], 'command': 'move_to_trash'}
+			])
+			user = self._write(root, 'Settings', [{'keys': ['Delete'], 'command': 'none'}])
+			result = collect_shortcuts([core, user], {'move_to_trash', 'none'})
+
+		self.assertEqual([('Core', 'move_to_trash', 'F8')], result)
+
 	@staticmethod
 	def _write(root, plugin_name, bindings):
 		plugin_dir = join(root, plugin_name)

@@ -27,11 +27,24 @@ def parent(path): # Copied from Core plugin
 	result = str(PurePosixPath(path).parent) if path else ''
 	return '' if result == '.' else result
 
+# The part '..' cannot leave: a UNC share, a drive or a leading '/'.
+_ROOT = re.compile(r'(?://[^/]+(?:/[^/]+)?|[A-Za-z]:(?=/|$))?/?')
+
 def normalize(path_):
-	# Resolve a/./b and a//b:
+	"""Resolve '.', '..' and repeated '/' lexically, as Windows does
+	(GetFullPathNameW): '..' stops at a root, `C:`, `//server/share` or '/'.
+	Without a root a leading '..' stays; there is no current folder here."""
+	# Resolve a/./b and a//b; a leading '//' (UNC) is kept:
 	path_ = str(PurePosixPath(path_))
-	if path_ == '.':
-		path_ = ''
-	# Resolve a/../b
-	path_ = re.subn(r'(^|/)([^/]+)/\.\.(?:$|/)', r'\1', path_)[0]
-	return path_.rstrip('/')
+	root = _ROOT.match(path_).group(0)
+	segments = []
+	for segment in path_[len(root):].split('/'):
+		if segment in ('', '.'):
+			continue
+		if segment != '..':
+			segments.append(segment)
+		elif segments and segments[-1] != '..':
+			segments.pop()
+		elif not root:
+			segments.append('..')
+	return (root + '/'.join(segments)).rstrip('/')

@@ -52,7 +52,7 @@ class DrivesFileSystem(FileSystem):
 		kernel32 = windll.kernel32
 		buffer = ctypes.create_unicode_buffer(1024)
 		if not kernel32.GetVolumeInformationW(
-			ctypes.c_wchar_p(volume_path), buffer, ctypes.sizeof(buffer),
+			ctypes.c_wchar_p(volume_path), buffer, len(buffer),
 			None, None, None, None, 0
 		):
 			raise ctypes.WinError()
