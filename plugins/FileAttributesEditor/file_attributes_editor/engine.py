@@ -35,6 +35,9 @@ FLAGS = {attribute[0]: attribute[3] for attribute in ATTRIBUTES}
 MAX_FAILURES = 1000
 MAX_PATH_TEXT = 1024
 MAX_ERROR_TEXT = 256
+# Above this many changed chosen entries in one folder, the folder is reported
+# instead: a pane then refreshes it as a whole.
+REPORTED_ENTRIES = 1024
 
 
 class Rejected(ValueError):
@@ -118,7 +121,8 @@ def _ignore(*_):
 class Operations:
 	write: Callable = set_attributes
 	scandir: Callable = os.scandir
-	# Called with a folder path whose direct children changed.
+	# Called with a path whose attributes changed: a chosen entry, or a folder
+	# whose entries changed (in a walk, or more than REPORTED_ENTRIES chosen ones).
 	notify: Callable = _ignore
 	check: Callable = _ignore
 	progress: Callable = _ignore
@@ -156,9 +160,9 @@ def _update(path, attributes, add, remove, operations, report):
 	return True
 
 
-def _announce(operations, folder):
+def _announce(operations, path):
 	try:
-		operations.notify(folder)
+		operations.notify(path)
 	except Exception:
 		# Writes are already counted; a failing observer never turns them into failures.
 		pass
@@ -166,19 +170,20 @@ def _announce(operations, folder):
 
 def apply(entries, add, remove, recursive, operations, report):
 	"""Write add/remove to the chosen entries and, when recursive, to all descendants."""
-	parents = set()
+	changed = {}
 	try:
 		for entry in entries:
 			operations.check()
 			operations.progress(entry.path)
 			if _update(entry.path, entry.attributes, add, remove, operations, report):
-				parents.add(os.path.dirname(entry.path))
+				changed.setdefault(os.path.dirname(entry.path), []).append(entry.path)
 			if recursive and entry.is_dir:
 				_walk(entry.path, add, remove, operations, report)
 			operations.step()
 	finally:
-		for folder in sorted(parents):
-			_announce(operations, folder)
+		for folder, paths in sorted(changed.items()):
+			for path in [folder] if len(paths) > REPORTED_ENTRIES else paths:
+				_announce(operations, path)
 
 
 def _walk(root, add, remove, operations, report):

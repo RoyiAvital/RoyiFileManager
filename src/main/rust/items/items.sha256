@@ -1,4 +1,4 @@
 # SHA-256 pairing of the items sources (items_hashes.py) and _items.pyd (raw bytes).
 # Written by build_items.py; checked by check_hashes.py.
-source 8d484383c9c5035057b017c3aeef47362ae3c693b46b12da86174ac0cfa72e94
-binary b2af2afd1d6725315d339731b974df1fda64980978e7d92880648fa747a29e16
+source b0806866831f1f6f116b29f5500d34006806007a88f1118b4fcef90f3408a22c
+binary 69a76a86412411a33aa8813614bcb4be5096f207f21e404f769286f30724c36c

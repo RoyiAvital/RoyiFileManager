@@ -645,10 +645,15 @@ running untouched beside ours. Findings are recorded in
 | A benchmark or smoke test reads real settings | Set `ROYIFILEMANAGER_USER_SETTINGS` before importing `fman`; the data directory is captured at import. |
 | Screenshot generation times out | Source mode needs an interactive desktop session. Packaged mode also needs a frozen build. Increase `--timeout` on slow machines. |
 
-Run a focused test module with the repository environment:
+Run a focused test module with the test environment of `build.py test` (offscreen Qt with the Windows fonts):
 
 ```powershell
-python -c "import build, os, subprocess, sys; env = build._environment(); env['QT_QPA_PLATFORM'] = 'offscreen'; sys.exit(subprocess.run([sys.executable, '-m', 'unittest', 'fman_unittest.test_url', '-v'], env=env).returncode)"
+python -c "import build, subprocess, sys; sys.exit(subprocess.run([sys.executable, '-m', 'unittest', 'fman_unittest.test_url', '-v'], env=build._test_environment()).returncode)"
 ```
 
 Replace `fman_unittest.test_url` with the module or test class to run.
+
+Offscreen Qt reads fonts only from `QT_QPA_FONTDIR`. Without it, text measures
+differently and Qt layout tests fail (an elided `…` shows as `�`). The Qt test
+harness sets it to the Windows fonts when it is unset; a Qt process a test starts
+needs `build._test_environment()` or the variable itself.

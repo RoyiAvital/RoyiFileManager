@@ -297,7 +297,9 @@ class UnpackArchiveToTest(TestCase):
 		self.show_alert.assert_not_called()
 		self.assertEqual({'kept.txt', 'file.txt', 'docs'}, set(os.listdir(self.other)))
 		self.assertEqual(b'kept', (self.other / 'kept.txt').read_bytes())
-		self.notify_file_changed.assert_called_once_with(as_url(self.other))
+		self.assertEqual({as_url(self.other / 'file.txt'), as_url(self.other / 'docs')},
+			{call.args[0] for call in self.notify_file_added.call_args_list})
+		self.notify_file_changed.assert_not_called()
 	def test_one_existing_top_level_name_refuses_before_7zip_starts(self):
 		(self.other / 'docs').mkdir()
 		with patch.object(Extract, 'run_7zip_with_progress') as extract:
@@ -327,7 +329,7 @@ class UnpackArchiveToTest(TestCase):
 		self.show_status_message.assert_not_called()
 		self.assertEqual(moved, os.listdir(self.other))
 		self.assertEqual(1, len(moved))
-		self.notify_file_changed.assert_called_once_with(as_url(self.other))
+		self.notify_file_added.assert_called_once_with(as_url(self.other / moved[0]))
 		self.assertEqual(self.original, self.source.read_bytes())
 	def test_a_relative_path_starts_at_the_current_folder(self):
 		self.unpack_to('relative')

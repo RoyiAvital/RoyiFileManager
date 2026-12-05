@@ -1,4 +1,4 @@
-"""Gauges for the item table (Plan/FSPaneArch003.md): the rows of its baseline
+"""Gauges for the item table (Done/FSPaneArch003.md): the rows of its baseline
 table, measured the same way on 0.22.x and on later builds.
 
     python src/misc/benchmark_listing.py [--local FOLDER ...] [--archive ZIP ...] [--repeat 3]

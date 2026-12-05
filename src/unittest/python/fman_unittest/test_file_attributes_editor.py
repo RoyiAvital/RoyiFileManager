@@ -113,14 +113,14 @@ class FileAttributesEditorTest(TestCase):
 		with self.assertRaisesRegex(engine.Rejected, 'not links or junctions'):
 			engine.capture([str(link)])
 
-	def test_apply_on_disk_recursively_skips_junctions_and_announces_folders(self):
+	def test_apply_on_disk_recursively_skips_junctions_and_announces_entries_and_walked_folders(self):
 		engine = self.engine
 		entries = engine.capture([str(self.root / 'a.txt')])
 		operations, writes, notified = self.operations(write=engine.set_attributes)
 		engine.apply(entries, engine.HIDDEN, 0, False, operations, engine.Report())
 		self.assertTrue(self.attributes('a.txt') & engine.HIDDEN)
 		self.assertFalse(self.attributes('b.txt') & engine.HIDDEN)
-		self.assertEqual([str(self.root)], notified)
+		self.assertEqual([str(self.root / 'a.txt')], notified)
 		archive = self.attributes('sub/deep/d.txt') & engine.ARCHIVE
 		entries = engine.capture([str(self.root / 'sub')])
 		operations, writes, notified = self.operations(write=engine.set_attributes)
@@ -132,7 +132,15 @@ class FileAttributesEditorTest(TestCase):
 		self.assertFalse(self.attributes('outside/o.txt') & engine.HIDDEN)
 		self.assertFalse(self.attributes('sub/link') & engine.HIDDEN)
 		self.assertEqual((4, 1, 0), (report.changed, report.skipped, report.failed))
-		self.assertEqual(sorted(map(str, (self.root, self.root / 'sub', self.root / 'sub/deep'))), sorted(notified))
+		# The chosen folder as an entry of root, then the walked folders whose entries changed.
+		self.assertEqual(sorted(map(str, (self.root / 'sub', self.root / 'sub', self.root / 'sub/deep'))), sorted(notified))
+
+	def test_many_changed_entries_in_one_folder_announce_the_folder(self):
+		engine = self.engine
+		many = [engine.Entry('C:\\many\\f%d' % index, 0, False) for index in range(engine.REPORTED_ENTRIES + 1)]
+		operations, writes, notified = self.operations()
+		engine.apply(many + [engine.Entry('C:\\few\\g', 0, False)], engine.HIDDEN, 0, False, operations, engine.Report())
+		self.assertEqual(['C:\\few\\g', 'C:\\many'], notified)
 
 	def test_static_model_does_not_reread_chosen_items(self):
 		engine = self.engine
@@ -226,7 +234,8 @@ class FileAttributesEditorTest(TestCase):
 		self.assertTrue(self.attributes('a.txt') & self.engine.HIDDEN)
 		self.assertTrue(self.attributes('sub') & self.engine.HIDDEN)
 		self.assertFalse(self.attributes('sub/c.txt') & self.engine.HIDDEN)
-		calls.notify.assert_called_once_with(as_url(self.root))
+		self.assertEqual([as_url(self.root / 'a.txt'), as_url(self.root / 'sub')],
+			[call.args[0] for call in calls.notify.call_args_list])
 		self.assertIn('2 changed', calls.status.call_args.args[0])
 		calls.table.assert_not_called()
 		calls = self.command(('sub',), ({'hidden': 'on'}, 'alternate'))

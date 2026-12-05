@@ -49,7 +49,7 @@ def _nanoseconds(filetime, unknown):
 
 def scan(location, path, check_canceled, previous=None):
 	"""Native enumeration (Done/DirectoryEnumerator001.md) into an item table
-	(Plan/FSPaneArch003.md); its Listing creates Python objects only for what
+	(Done/FSPaneArch003.md); its Listing creates Python objects only for what
 	is read.
 
 	`_items.scan` reads the folder's FILE_ID_EXTD_DIR_INFO batches (see

@@ -112,18 +112,73 @@ class MotherFileSystemTest(TestCase):
 		mother_fs.add_child(fs.scheme, StubFileSystem({}))
 		with self.assertRaises(FileNotFoundError):
 			mother_fs.is_dir('stub://a')
-	def test_mkdir_triggers_file_added(self):
+	def test_mkdir_publishes_an_addition(self):
 		mother_fs = self._create_mother_fs(StubFileSystem({}))
 		url = 'stub://test'
 		with self.assertRaises(FileNotFoundError):
 			# This should not put `url` in cache:
 			mother_fs.is_dir(url)
-		files_added = []
-		def on_file_added(url_):
-			files_added.append(url_)
-		mother_fs.file_added.add_callback(on_file_added)
+		records = []
+		mother_fs.journal.subscribe(records.append)
 		mother_fs.mkdir(url)
-		self.assertEqual([url], files_added)
+		self.assertEqual([('added', url)], [(record.kind, record.url) for record in records])
+	def test_a_provider_registered_through_the_plugin_wrapper_publishes(self):
+		from fman.impl.plugins.plugin import FileSystemWrapper
+		from unittest.mock import Mock
+		fs = StubFileSystem({})
+		mother_fs = MotherFileSystem()
+		mother_fs.add_child(fs.scheme, FileSystemWrapper(fs, mother_fs, Mock()))
+		records = []
+		mother_fs.journal.subscribe(records.append)
+		mother_fs.mkdir('stub://new')
+		mother_fs.watch('stub://new').release()
+		self.assertEqual(['stub://new'], [record.url for record in records])
+	def test_moves_are_reported_within_one_file_system(self):
+		mother_fs = self._create_mother_fs(StubFileSystem({'a': {}}))
+		mother_fs.add_child('other://', StubFileSystem({}))
+		records = []
+		mother_fs.journal.subscribe(records.append)
+		mother_fs.notify_file_moved('stub://a', 'stub://b')
+		with self.assertRaises(ValueError):
+			mother_fs.notify_file_moved('stub://b', 'other://b')
+		self.assertEqual([('moved', 'stub://a', 'stub://b')],
+			[(record.kind, record.url, record.destination) for record in records])
+	def test_a_removed_file_system_reports_its_root_and_publishes_nothing_more(self):
+		fs = ValuesFileSystem({'folder/file': 'old'})
+		mother_fs = self._create_mother_fs(fs)
+		self.assertEqual('old', mother_fs.query('values://folder/file', 'stat'))
+		records = []
+		mother_fs.journal.subscribe(records.append)
+		mother_fs.remove_child(fs.scheme)
+		fs.values['folder/file'] = 'new'
+		fs.notify_file_changed('folder/file')
+		self.assertEqual([('removed', 'values://')], [(record.kind, record.url) for record in records])
+		# Its cache is still cleared.
+		self.assertEqual('new', fs.stat('folder/file'))
+	def test_a_replaced_file_system_publishes_nothing_more(self):
+		fs = ValuesFileSystem({'file': 'old'})
+		mother_fs = self._create_mother_fs(fs)
+		mother_fs.add_child(fs.scheme, ValuesFileSystem({}))
+		records = []
+		mother_fs.journal.subscribe(records.append)
+		fs.notify_file_changed('file')
+		self.assertEqual([], records)
+	def test_a_change_is_reported_even_when_clearing_its_cached_metadata_fails(self):
+		from unittest.mock import patch
+		deep = '/'.join(['d'] * 1100) + '/file'
+		fs = ValuesFileSystem({deep: 'old'})
+		mother_fs = self._create_mother_fs(fs)
+		records = []
+		mother_fs.journal.subscribe(records.append)
+		self.assertEqual('old', mother_fs.query('values://' + deep, 'stat'))
+		fs.values[deep] = 'new'
+		fs.notify_file_changed(deep)
+		self.assertEqual('new', mother_fs.query('values://' + deep, 'stat'))
+		with patch.object(fs.cache, 'clear', side_effect=[MemoryError('no room'), None]) as clear, \
+			self.assertLogs('fman.fs', 'WARNING'):
+			self.assertEqual(['no room'], fs._publish('changed', 'file'))
+		self.assertEqual('', clear.call_args.args[0])
+		self.assertEqual(['values://' + deep, 'values://file'], [record.url for record in records])
 	def test_relative_paths(self):
 		mother_fs = self._create_mother_fs(StubFileSystem({
 			'a': {'is_dir': True},
@@ -140,7 +195,7 @@ class MotherFileSystemTest(TestCase):
 		self.assertTrue(mother_fs.is_dir('stub://dir'))
 		mother_fs.move('stub://a/b', 'stub://a/../b')
 		self.assertTrue(mother_fs.exists('stub://b'))
-	def test_notify_file_changed_clears_cached_children_before_callbacks(self):
+	def test_notify_file_changed_clears_cached_children_before_subscribers(self):
 		fs = ValuesFileSystem({'folder/file': 'old'})
 		mother_fs = self._create_mother_fs(fs)
 		url = 'values://folder/file'
@@ -148,7 +203,7 @@ class MotherFileSystemTest(TestCase):
 		fs.values['folder/file'] = 'new'
 		self.assertEqual('old', mother_fs.query(url, 'stat'))
 		seen = []
-		mother_fs.add_file_changed_callback('values://folder', lambda _: seen.append(mother_fs.query(url, 'stat')))
+		mother_fs.journal.subscribe(lambda record: seen.append(mother_fs.query(url, 'stat')))
 		mother_fs.notify_file_changed('values://folder')
 		self.assertEqual(['new'], seen)
 	def test_read_only_file_system_is_refused_before_it_or_the_fallback_runs(self):
@@ -173,8 +228,8 @@ class MotherFileSystemTest(TestCase):
 				('prepare_copy in', lambda: mother_fs.prepare_copy(outside, inside))):
 			with self.subTest(name), self.assertRaisesRegex(UnsupportedOperation, 'Read-only here.'):
 				call()
-		self.assertEqual([], [call for call in read_only.mock_calls if not call[0].startswith('_file_')])
-		self.assertEqual([], [call for call in other.mock_calls if not call[0].startswith('_file_')])
+		self.assertEqual([], [call for call in read_only.mock_calls if call[0] != '_attach'])
+		self.assertEqual([], [call for call in other.mock_calls if call[0] != '_attach'])
 		other.prepare_copy.return_value = ['task']
 		read_only.prepare_copy.return_value = ['extract']
 		self.assertEqual(['extract'], mother_fs.prepare_copy(inside, outside))

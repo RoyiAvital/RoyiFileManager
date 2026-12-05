@@ -55,7 +55,7 @@ class LocalFileSystem(FileSystem):
 		return listing
 	def _scan_entries(self, path, os_path, check_canceled):
 		from fman.listing import Listing
-		names, directories, sizes, modified, attributes = ([] for field in range(5))
+		names, directories, sizes, modified, attributes, created = ([] for field in range(6))
 		with os.scandir(os_path) as entries:
 			for entry in entries:
 				check_canceled()
@@ -74,9 +74,11 @@ class LocalFileSystem(FileSystem):
 				sizes.append(metadata.st_size)
 				modified.append(metadata.st_mtime_ns)
 				attributes.append(getattr(own, 'st_file_attributes', 2 if entry.name.startswith('.') else 0))
+				# The entry's own: a replaced link is a new entry even if its target is not.
+				created.append(getattr(own, 'st_birthtime_ns', 0))
 		check_canceled()
 		return Listing.create(self.scheme + path, names, is_dir=directories, sizes=sizes, mtimes_ns=modified,
-			attributes=attributes)
+			attributes=attributes, created_ns=created)
 	def exists(self, path):
 		os_path = self._url_to_os_path(path)
 		return self._isabs(os_path) and Path(os_path).exists()
@@ -110,6 +112,7 @@ class LocalFileSystem(FileSystem):
 			os_path.touch(exist_ok=False)
 		except FileExistsError:
 			os_path.touch(exist_ok=True)
+			self.notify_file_changed(path)
 		else:
 			self.notify_file_added(path)
 	def mkdir(self, path):
@@ -239,8 +242,7 @@ class LocalFileSystem(FileSystem):
 			os.rename(os_src_path, os_dst_path)
 		else:
 			Path(os_src_path).replace(os_dst_path)
-		self.notify_file_removed(src_path)
-		self.notify_file_added(dst_path)
+		self.notify_file_moved(src_path, dst_path)
 	def move_to_trash(self, path):
 		for task in self.prepare_trash(path):
 			task()

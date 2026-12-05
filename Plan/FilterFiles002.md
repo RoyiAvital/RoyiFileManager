@@ -1,8 +1,8 @@
 # Filter Files 002: Native Filter Bar
 
-Status: deferred (operator decision, 2026-12-05). The Filter Bar keeps today's Python matcher until the native item table serves every source ([FSPaneArch003](FSPaneArch003.md)). The kernel is then designed once, against that table, with no second copy of the names and no per-source input paths. D1 (host-owned loader) and the parity rules below still apply; D2 is superseded by that table.
+Status: the first filtering step of [FSPaneArch005](FSPaneArch005.md) P5 (operator, 2026-12-05): the native Filter Bar on the display name, as today; column filtering comes later as typed terms in the same bar. Its condition is met: since v0.23.0 every source has a native table ([FSPaneArch003](../Done/FSPaneArch003.md)). The design below predates v0.23.0 and needs a revision before review: one path over the table (D2 is gone), the module `_items` and the filter spec model. D1 (host-owned loader) is done. Superseded status (2026-12-05, earlier): deferred until the native item table served every source.
 
-The Filter Bar keeps its syntax, its matches and its cursor rule, but matching moves from Python `re`, one call per row, into the `_fsenum` Rust module. On a local NTFS/ReFS folder the kernel reads names straight from the folder's native table, without the GIL; other listings pass their names in slices. The slowest 200,000-entry query (260.8 ms today) should fall below the ≤ 100 ms target of [FSPaneArch004](FSPaneArch004.md). This is the second module of that plan, after [Directory Enumerator 001](../Done/DirectoryEnumerator001.md) and [002](../Done/DirectoryEnumerator002.md), and its first query kernel.
+The Filter Bar keeps its syntax, its matches and its cursor rule, but matching moves from Python `re`, one call per row, into the `_fsenum` Rust module. On a local NTFS/ReFS folder the kernel reads names straight from the folder's native table, without the GIL; other listings pass their names in slices. The slowest 200,000-entry query (260.8 ms today) should fall below the ≤ 100 ms target of [FSPaneArch005](FSPaneArch005.md). This is the second module of that plan, after [Directory Enumerator 001](../Done/DirectoryEnumerator001.md) and [002](../Done/DirectoryEnumerator002.md), and its first query kernel.
 
 ## Task & Guidelines
 
@@ -27,7 +27,7 @@ The Filter Bar keeps its syntax, its matches and its cursor rule, but matching m
     - The `_fsenum` loader moves from Core to the host, because the Filter Bar is host code (decision D1).
     - Case tables generated from the shipped Python, Rust and parity tests, a rebuilt hash-verified binary, a kernel gauge and documentation.
   - **Excluded**:
-    - Multiple terms ([FilterFiles003](FilterFiles003.md)), fuzzy Find, QuickTable and CSV filters and column filters (FSPaneArch004 P5).
+    - Multiple terms ([FilterFiles003](FilterFiles003.md)), fuzzy Find, QuickTable and CSV filters and column filters (FSPaneArch005 P5).
     - The row map, the Qt commit, model-owned marks (F13) and the item store (P2).
     - New syntax, smart case or full case folding: `strasse` still does not match `straße`.
     - Filters added by plug-ins through `add_filter` keep the Python path.
@@ -102,7 +102,7 @@ The Filter Bar keeps its syntax, its matches and its cursor rule, but matching m
   - **A folded name column per listing (F14)**: about one name's bytes per entry, plus a lifetime to manage. Kept as a lever if the gauge misses its bound.
   - **The Python matcher for listings without a table (D2)**: two production paths. Large archives benefit too (CelebA: 202,604 entries). Rejected.
   - **Core supplies the kernel through a host hook (D1)**: the host would need a fallback when Core is not loaded (host unit tests), which means two paths. Rejected in favor of host ownership.
-  - **Threads in the kernel**: the crate's workers could split the order. An FSPaneArch004 probe measured a native substring filter at 2.5-2.8 ms for 200,000 names. Single-threaded first; add threads only if the gauge asks for them.
+  - **Threads in the kernel**: the crate's workers could split the order. An FSPaneArch005 probe measured a native substring filter at 2.5-2.8 ms for 200,000 names. Single-threaded first; add threads only if the gauge asks for them.
 - **Runtime Effects**:
   - **Startup**: unchanged; the module already loads with Core, and now loads from the host.
   - **Per keystroke**: compilation as today, plus one small tuple. One kernel call replaces each per-row loop.

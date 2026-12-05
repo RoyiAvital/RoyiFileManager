@@ -53,8 +53,9 @@ class CacheItem:
 			children = child._children
 		return child
 	def delete_child(self, path):
-		parts = path.split('/', 1)
-		if len(parts) == 1:
-			del self._children[parts[0]]
-		else:
-			self._children[parts[0]].delete_child(parts[1])
+		# A loop, not recursion: a path may have more parts than the recursion limit.
+		parts = path.split('/')
+		item = self
+		for part in parts[:-1]:
+			item = item._children[part]
+		del item._children[parts[-1]]

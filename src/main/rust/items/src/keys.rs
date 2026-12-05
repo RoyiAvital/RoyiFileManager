@@ -76,7 +76,7 @@ pub fn decimal(code: u32) -> Option<u8> {
 
 /// chr(code).lower(), one to three code points, U+03A3 excluded (contextual).
 #[inline]
-fn lower_into(code: u32, out: &mut Vec<u32>) {
+pub(crate) fn lower_into(code: u32, out: &mut Vec<u32>) {
     if code < 256 {
         out.push(LATIN1_LOWER[code as usize] as u32);
         return;

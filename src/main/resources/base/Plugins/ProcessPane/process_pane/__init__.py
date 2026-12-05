@@ -60,7 +60,7 @@ class Processes(FileSystem):
 
 class Pid(Column):
 	display_name = 'PID'
-	# Sorted natively (Plan/FSPaneArch003.md).
+	# Sorted natively (Done/FSPaneArch003.md).
 	field = TableField(('extra', 'pid'))
 
 	def text(self, listing, index):

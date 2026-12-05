@@ -1,4 +1,4 @@
-"""The native item table module `_items` (Plan/FSPaneArch003.md); there is no Python fallback.
+"""The native item table module `_items` (Done/FSPaneArch003.md); there is no Python fallback.
 
 Source: src/main/rust/items. The frozen application ships the module in its
 `_internal` folder; a repository checkout keeps it at

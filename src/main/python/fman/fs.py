@@ -1,11 +1,13 @@
 from fman import Task
 from fman.impl.fs_cache import Cache
-from fman.impl.util import Event
+from fman.impl.journal import ADDED, CHANGED, MOVED, REMOVED, describe
 from fman.impl.util.path import parent
 from fman.url import basename, normalize
 from functools import wraps
 from threading import Lock
 from dataclasses import dataclass
+
+import logging
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +89,9 @@ def notify_file_changed(url):
 def notify_file_removed(url):
 	_get_mother_fs().notify_file_removed(url)
 
+def notify_file_moved(source_url, destination_url):
+	_get_mother_fs().notify_file_moved(source_url, destination_url)
+
 class FileSystem:
 
 	scheme = ''
@@ -95,10 +100,10 @@ class FileSystem:
 
 	def __init__(self):
 		self.cache = Cache()
-		self._file_added = Event()
-		self._file_removed = Event()
-		self._file_changed_callbacks = {}
-		self._file_changed_callbacks_lock = Lock()
+		# Set by MotherFileSystem while the provider is registered (Done/FSPaneArch004.md).
+		self._journal = None
+		self._watches = {}
+		self._watches_lock = Lock()
 	def get_default_columns(self, path):
 		return 'core.Name',
 	def scan(self, path, check_canceled):
@@ -129,12 +134,37 @@ class FileSystem:
 	def unwatch(self, path):
 		pass
 	def notify_file_added(self, path):
-		self._file_added.trigger(self.scheme + path)
+		self._publish(ADDED, path)
 	def notify_file_removed(self, path):
-		self._file_removed.trigger(self.scheme + path)
+		self._publish(REMOVED, path)
 	def notify_file_changed(self, path):
-		for callback in self._file_changed_callbacks.get(path, []):
-			callback(self.scheme + path)
+		"""Report an entry that changed, or a folder whose entries changed in ways not
+		reported one by one."""
+		self._publish(CHANGED, path)
+	def notify_file_moved(self, source_path, destination_path):
+		self._publish(MOVED, source_path, destination_path)
+	def _publish(self, kind, path, destination=None):
+		"""Observers must not read metadata cached before the change. Returns the
+		failures of subscribers (fman.impl.journal.Journal.publish). A failure to clear
+		the paths clears the whole cache: the change is reported either way."""
+		failures = []
+		try:
+			self.cache.clear(path)
+			if destination is not None:
+				self.cache.clear(destination)
+		except Exception as error:
+			self.cache.clear('')
+			failures.append(describe(error))
+			logging.getLogger(__name__).warning('Clearing cached metadata failed: %s', failures[0])
+		journal = self._journal
+		if journal is not None:
+			failures += journal.publish(kind, self.scheme + path,
+				None if destination is None else self.scheme + destination)
+		return failures
+	def _attach(self, journal):
+		"""The journal to publish to while registered, or None (MotherFileSystem). A
+		method, so it also reaches a provider through the plug-in wrapper."""
+		self._journal = journal
 	def samefile(self, path1, path2):
 		return self.resolve(path1) == self.resolve(path2)
 	def makedirs(self, path, exist_ok=True):
@@ -200,27 +230,20 @@ class FileSystem:
 	def _operation_not_implemented(self):
 		message = self.__class__.__name__ + ' does not implement this function.'
 		return NotImplementedError(message)
-	def _add_file_changed_callback(self, path, callback):
-		with self._file_changed_callbacks_lock:
-			try:
-				self._file_changed_callbacks[path].append(callback)
-			except KeyError:
-				self._file_changed_callbacks[path] = [callback]
-				try:
-					self.watch(path)
-				except BaseException:
-					del self._file_changed_callbacks[path]
-					raise
-	def _remove_file_changed_callback(self, path, callback):
-		with self._file_changed_callbacks_lock:
-			try:
-				path_callbacks = self._file_changed_callbacks[path]
-			except KeyError:
-				raise ValueError('file_changed callback is not registered') \
-				      from None
-			path_callbacks.remove(callback)
-			if not path_callbacks:
-				del self._file_changed_callbacks[path]
+	def _acquire_watch(self, path):
+		"""watch(path) for the first holder of `path`; a failure leaves no holder."""
+		with self._watches_lock:
+			count = self._watches.get(path, 0)
+			if not count:
+				self.watch(path)
+			self._watches[path] = count + 1
+	def _release_watch(self, path):
+		"""unwatch(path) when the last holder of `path` releases it."""
+		with self._watches_lock:
+			count = self._watches.pop(path) - 1
+			if count:
+				self._watches[path] = count
+			else:
 				self.unwatch(path)
 
 def cached(fs_method):

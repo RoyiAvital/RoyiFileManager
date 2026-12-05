@@ -289,6 +289,35 @@ class ListingTest(TestCase):
 			{'scope': (124, listing.scope[1])}, {'scope': (123, bytes(16))}):
 			self.assertEqual({}, reconcile(listing, replace(listing, **changes)))
 
+	def test_untouched_names_without_identities_pair_by_their_values(self):
+		from core import Name
+		from fman.impl.journal import ALL
+		from fman.impl.model.listing import _keeps_rows, project
+		def listing(names, sizes):
+			return Listing.create('file://C:/share', names, sizes=sizes, mtimes_ns=(7,) * len(names))
+		previous = listing(('a', 'B.txt', 'c'), (1, 2, 3))
+		current = listing(('new', 'c', 'B.txt', 'a'), (9, 3, 2, 1))
+		self.assertEqual({}, reconcile(previous, current))
+		self.assertEqual({0: 3, 1: 2, 2: 1}, reconcile(previous, current, touched=()))
+		# A touched name, in any case, or another size: no pair.
+		resized = listing(('new', 'c', 'B.txt', 'a'), (9, 4, 2, 1))
+		self.assertEqual({0: 3}, reconcile(previous, resized, touched=('b.TXT',)))
+		check = lambda: None
+		self.assertEqual({0: 3, 2: 1}, project(current, previous, Name(), 0, True, (), check,
+			touched=lambda: frozenset({'B.TXT'})).remap)
+		# An equal rescan keeps its rows unless a touched entry without an identity would lose its mark.
+		self.assertTrue(_keeps_rows(previous, replace(previous), frozenset(), check))
+		self.assertTrue(_keeps_rows(previous, replace(previous), frozenset({'other'}), check))
+		self.assertFalse(_keeps_rows(previous, replace(previous), frozenset({'A'}), check))
+		self.assertFalse(_keeps_rows(previous, replace(previous), ALL, check))
+		identified = self.listing()
+		self.assertTrue(_keeps_rows(identified, replace(identified), ALL, check))
+		# The same listing object keeps every row, unless the marks must be rechecked.
+		touched = lambda: frozenset({'A'})
+		self.assertIsNone(project(previous, previous, Name(), 0, True, (), check, touched=touched).remap)
+		self.assertEqual({1: 1, 2: 2}, project(previous, previous, Name(), 0, True, (), check, touched=touched,
+			recheck=True).remap)
+
 	def test_reconciliation_can_cancel_exact_and_ambiguous_work(self):
 		from fman.impl.model.listing import Canceled
 		from unittest.mock import Mock
@@ -364,7 +393,7 @@ class NativeListingTest(TestCase):
 				entry = Mock(path='C:\\fixture\\link')
 				entry.name = 'link'
 				entry.stat.return_value = Mock(st_mode=S_IFDIR, st_size=12, st_mtime_ns=34,
-					st_file_attributes=attributes, st_reparse_tag=0xa0000003)
+					st_file_attributes=attributes, st_reparse_tag=0xa0000003, st_birthtime_ns=56)
 				with patch('core.fs.local.os.scandir') as scandir, \
 					patch('core.fs.local.os.stat', side_effect=error):
 					scandir.return_value.__enter__.return_value = [entry]
@@ -374,6 +403,7 @@ class NativeListingTest(TestCase):
 					self.assertEqual((12,), listing.sizes)
 					self.assertEqual((34,), listing.mtimes_ns)
 					self.assertEqual((attributes,), listing.attributes)
+					self.assertEqual((56,), listing.created_ns)
 
 	def test_local_provider_uses_same_snapshot_when_native_scan_is_unavailable(self):
 		from core.fs.local import LocalFileSystem
@@ -818,83 +848,133 @@ class SnapshotJobsTest(TestCase):
 			with self.subTest(external=external):
 				cache = (listing, 0, True, (0,))
 				model = SimpleNamespace(_shutdown=False, _scan_revision=1, _scanning=True, _dirty=False,
-					_listing=listing, _displayed=listing, _projecting=False, _revision=2, _committed_revision=2,
+					_listing=listing, _displayed=listing, _projecting=False, _recheck=False, _revision=2, _committed_revision=2,
 					_last_projection=object(), _sort_column=0, _order_cache=cache, _successful_scan_revision=0,
 					_columns=(SimpleNamespace(keys_depend_on_external_data=external),),
 					update=Mock(), _refresh_unchanged=Mock())
-				ListingModel._receive(model, 'scan', 1, listing, None)
+				ListingModel._receive(model, 'scan', 1, (listing, None, None), None)
 				self.assertEqual(None if external else cache, model._order_cache)
 				self.assertEqual((external, not external), (model.update.called, model._refresh_unchanged.called))
 
 	def test_provider_watch_failure_allows_clean_retry(self):
 		from fman.fs import FileSystem
+		from fman.impl.plugins.mother_fs import MotherFileSystem
 		from unittest.mock import Mock
-		provider = FileSystem()
-		provider.watch = Mock(side_effect=[PermissionError('watch denied'), None])
-		provider.unwatch = Mock()
-		callback = Mock()
+		def provider():
+			result = FileSystem()
+			result.watch, result.unwatch = Mock(), Mock()
+			return result
+		first = provider()
+		first.watch.side_effect = [PermissionError('watch denied'), None]
+		mother = MotherFileSystem()
+		mother.add_child('stub://', first)
 		with self.assertRaises(PermissionError):
-			provider._add_file_changed_callback('folder', callback)
-		self.assertEqual({}, provider._file_changed_callbacks)
-		provider._add_file_changed_callback('folder', callback)
-		self.assertEqual(2, provider.watch.call_count)
-		self.assertEqual({'folder': [callback]}, provider._file_changed_callbacks)
-		provider._remove_file_changed_callback('folder', callback)
-		provider.unwatch.assert_called_once_with('folder')
+			mother.watch('stub://folder')
+		one, two = mother.watch('stub://folder'), mother.watch('stub://folder')
+		self.assertEqual(2, first.watch.call_count)
+		one.release()
+		one.release()
+		first.unwatch.assert_not_called()
+		# A handle stays with its provider when another one takes the scheme.
+		mother.remove_child('stub://')
+		second = provider()
+		mother.add_child('stub://', second)
+		two.release()
+		first.unwatch.assert_called_once_with('folder')
+		second.unwatch.assert_not_called()
 
 	def test_failed_watch_registration_removes_partial_subscriptions(self):
+		from fman.impl.journal import Journal
 		from fman.impl.model.file_watcher import FileWatcher
 		from unittest.mock import Mock
-		filesystem = Mock()
-		filesystem.add_file_changed_callback.side_effect = PermissionError('watch denied')
-		watcher = FileWatcher(filesystem, Mock(get_location=Mock(return_value='file://C:/folder')))
+		filesystem = Mock(journal=Journal())
+		filesystem.watch.side_effect = PermissionError('watch denied')
+		model = Mock(get_location=Mock(return_value='file://C:/folder'))
+		watcher = FileWatcher(filesystem, model)
 		with self.assertRaises(PermissionError):
 			watcher.start()
-		filesystem.file_added.remove_callback.assert_called_once_with(watcher._on_file_added)
-		filesystem.file_removed.remove_callback.assert_called_once_with(watcher._on_file_removed)
-		filesystem.remove_file_changed_callback.side_effect = FileNotFoundError()
+		filesystem.journal.publish('added', 'file://C:/folder/a')
+		model.reload.assert_not_called()
 		watcher.shutdown()
-		self.assertEqual(2, filesystem.file_added.remove_callback.call_count)
-		self.assertEqual(2, filesystem.file_removed.remove_callback.call_count)
+		watcher.shutdown()
+
+	def _watched(self, journal, location='file://C:/folder'):
+		from fman.impl.model.file_watcher import FileWatcher
+		from unittest.mock import Mock
+		model = Mock(get_location=Mock(return_value=location))
+		watcher = FileWatcher(Mock(journal=journal), model)
+		watcher.start()
+		self.addCleanup(watcher.shutdown)
+		return model
 
 	def test_deferred_refresh_batches_per_thread_and_flushes_once(self):
-		from fman.impl.model.file_watcher import FileWatcher, deferred_refresh
+		from fman.impl.journal import Journal
+		from fman.impl.model.file_watcher import deferred_refresh
 		from threading import Thread
-		from unittest.mock import Mock, call
-		model = Mock(get_location=Mock(return_value='file://C:/folder'))
-		filesystem = Mock()
-		watcher = FileWatcher(filesystem, model)
+		journal = Journal()
+		model = self._watched(journal)
 		with deferred_refresh():
 			with deferred_refresh():
-				watcher._on_file_added('file://C:/folder/a')
-				watcher._on_file_removed('file://C:/folder/b')
-				watcher._on_file_changed('file://C:/folder/c')
-				watcher._on_file_changed('file://C:/folder')
+				journal.publish('added', 'file://C:/folder/a')
+				journal.publish('removed', 'file://C:/folder/b')
+				journal.publish('changed', 'file://C:/folder/c')
+				journal.publish('changed', 'file://C:/folder')
+				journal.publish('moved', 'file://C:/folder/d', 'file://C:/other/d')
 			model.reload.assert_not_called()
-			self.assertEqual([call('file://C:/folder/c'), call('file://C:/folder')],
-				filesystem.clear_cache.call_args_list)
-			other = Thread(target=watcher._on_file_added, args=('file://C:/folder/d',))
+			other = Thread(target=journal.publish, args=('added', 'file://C:/folder/e'))
 			other.start()
 			other.join()
-			model.notify_file_added.assert_called_once_with('file://C:/folder/d')
-		model.reload.assert_called_once_with()
-		model.notify_file_removed.assert_not_called()
-		model.notify_file_changed.assert_not_called()
+			model.reload.assert_called_once_with()
+		self.assertEqual(2, model.reload.call_count)
 
 	def test_live_refresh_scope_and_deleted_models_keep_current_behavior(self):
-		from fman.impl.model.file_watcher import FileWatcher, deferred_refresh
-		from unittest.mock import Mock
-		model = Mock(get_location=Mock(return_value='file://C:/folder'))
-		watcher = FileWatcher(Mock(), model)
+		from fman.impl.journal import Journal
+		from fman.impl.model.file_watcher import deferred_refresh
+		journal = Journal()
+		model = self._watched(journal)
 		with deferred_refresh(False):
-			watcher._on_file_added('file://C:/folder/a')
-		model.notify_file_added.assert_called_once_with('file://C:/folder/a')
+			journal.publish('added', 'file://C:/folder/a')
+		model.reload.assert_called_once_with()
+		# Not in the folder, or a change of an entry below one of its entries.
+		journal.publish('added', 'file://C:/elsewhere/a')
+		journal.publish('changed', 'file://C:/folder/sub/a')
+		model.reload.assert_called_once_with()
 		model.reload.side_effect = RuntimeError('deleted')
 		with deferred_refresh():
-			watcher._on_file_removed('file://C:/folder/a')
-		model.reload.assert_called_once_with()
-		watcher._on_file_removed('file://C:/folder/b')
-		model.notify_file_removed.assert_called_once_with('file://C:/folder/b')
+			journal.publish('removed', 'file://C:/folder/a')
+		with self.assertNoLogs('fman.impl.journal'):
+			journal.publish('removed', 'file://C:/folder/b')
+		self.assertEqual(3, model.reload.call_count)
+
+	def test_a_copy_over_a_shown_file_reloads_the_pane(self):
+		from core.fs.local import LocalFileSystem
+		from fman.impl.plugins.mother_fs import MotherFileSystem
+		from fman.url import as_url
+		with TemporaryDirectory() as directory:
+			root = Path(directory)
+			(root / 'shown').mkdir()
+			(root / 'shown' / 'a.txt').write_bytes(b'old')
+			(root / 'b.txt').write_bytes(b'new, longer')
+			mother = MotherFileSystem()
+			mother.add_child('file://', LocalFileSystem())
+			model = self._watched(mother.journal, as_url(root / 'shown'))
+			with patch('fman.fs._get_mother_fs', return_value=mother):
+				mother.copy(as_url(root / 'b.txt'), as_url(root / 'shown' / 'a.txt'))
+			self.assertEqual(b'new, longer', (root / 'shown' / 'a.txt').read_bytes())
+			model.reload.assert_called_once_with()
+
+	def test_reloads_from_any_thread_wait_once_in_the_queue(self):
+		from fman.impl.model.listing import ListingModel
+		from types import SimpleNamespace
+		from unittest.mock import Mock
+		model = SimpleNamespace(_reload_posted=False, _invalidate=Mock(), _request_scan=Mock())
+		ListingModel.reload(model)
+		ListingModel.reload(model)
+		model._invalidate.emit.assert_called_once_with()
+		ListingModel._on_invalidate(model)
+		model._request_scan.assert_called_once_with()
+		ListingModel.reload(model)
+		self.assertEqual(2, model._invalidate.emit.call_count)
 
 	def test_live_refresh_setting_defaults_on_for_missing_or_invalid_values(self):
 		from fman.impl.model.file_watcher import live_refresh_enabled
@@ -911,31 +991,31 @@ class SnapshotJobsTest(TestCase):
 
 	def test_submit_task_requests_final_reload_on_every_exit(self):
 		from fman import Task, submit_task
-		from fman.impl.model.file_watcher import FileWatcher
-		from unittest.mock import Mock
+		from fman.impl.journal import Journal
+		journal = Journal()
+		during = []
 		def fail():
-			watcher._on_file_added('file://C:/folder/a')
+			journal.publish('added', 'file://C:/folder/a')
+			during.append(model.reload.call_count)
 			raise OSError('disk full')
 		def cancel():
-			watcher._on_file_added('file://C:/folder/a')
+			journal.publish('added', 'file://C:/folder/a')
+			during.append(model.reload.call_count)
 			raise Task.Canceled()
 		for live, fn, raised in ((False, fail, OSError), (False, cancel, None), (True, cancel, None)):
 			with self.subTest(live=live, fn=fn.__name__), patch('fman._get_ui'), \
 				patch('fman.impl.model.file_watcher.live_refresh_enabled', return_value=live):
-				model = Mock(get_location=Mock(return_value='file://C:/folder'))
-				watcher = FileWatcher(Mock(), model)
+				model = self._watched(journal)
+				during.clear()
 				task = Task('Copying', fn=fn)
 				if raised:
 					with self.assertRaises(raised):
 						submit_task(task)
 				else:
 					submit_task(task)
-				if live:
-					model.notify_file_added.assert_called_once_with('file://C:/folder/a')
-					model.reload.assert_not_called()
-				else:
-					model.notify_file_added.assert_not_called()
-					model.reload.assert_called_once_with()
+				# Live: during the task; deferred: once, when it ends.
+				self.assertEqual([1 if live else 0], during)
+				model.reload.assert_called_once_with()
 
 	def test_fuzzy_construction_and_queries_honor_cancellation(self):
 		from search_file_fuzzy.matcher import Matcher, SearchEntry

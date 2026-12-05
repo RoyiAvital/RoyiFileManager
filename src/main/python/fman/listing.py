@@ -23,7 +23,7 @@ _COLUMNS = {'names': _items.NAMES, 'is_dir': _items.IS_DIR, 'sizes': _items.SIZE
 
 
 class Listing:
-	"""An immutable snapshot of a location's entries (Plan/FSPaneArch003.md).
+	"""An immutable snapshot of a location's entries (Done/FSPaneArch003.md).
 
 	The entries live in one native item table. The column attributes
 	(`names`, `is_dir`, `sizes`, `mtimes_ns`, `attributes`, `created_ns`,
@@ -129,7 +129,7 @@ class Listing:
 		return _items.find(self._table, name)
 
 	def _sort(self, field, ascending, overlay=None):
-		"""Every entry in display order (Plan/FSPaneArch003.md D1): folders first, values in
+		"""Every entry in display order (Done/FSPaneArch003.md D1): folders first, values in
 		the direction, unknown values last, ties in ascending Name order. `field` is 'name',
 		'size', 'modified' or ('extra', key). For 'size', folders sort by `overlay`
 		({entry: bytes or None}; unknown when absent) and files by their size."""
@@ -194,16 +194,23 @@ def _initialize(listing, location, scope, table, keys):
 	assign(listing, '_extras', {})
 
 
-def reconcile(previous, current, check_canceled=lambda: None) -> dict | None:
+def reconcile(previous, current, check_canceled=lambda: None, touched=None) -> dict | None:
 	"""Return safe old-to-new indices, or None if every entry keeps its index.
 
 	A pair needs a known (nonzero) identity and the same known creation time
 	(an unknown one, read back as 0, verifies nothing): the entry of the same
-	name first, else the only entry with that identity on both sides. Native;
-	`check_canceled` runs before and after."""
+	name first, else the only entry with that identity on both sides.
+
+	`touched` (Done/FSPaneArch004.md): None, or the names the application
+	changed since `previous` was scanned. With names, an entry without a
+	verifiable identity also pairs with the current entry of the same name when
+	that entry is not paired by identity, the name is not touched (compared
+	case-insensitively), the kind is the same, size and modification time are
+	known on both sides and equal, and the creation time and identity are equal
+	where both sides know them. Native; `check_canceled` runs before and after."""
 	if previous.location != current.location or previous.scope != current.scope:
 		return {}
 	check_canceled()
-	result = _items.reconcile(previous._table, current._table)
+	result = _items.reconcile(previous._table, current._table, None if touched is None else tuple(touched))
 	check_canceled()
 	return result

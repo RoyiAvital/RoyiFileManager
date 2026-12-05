@@ -562,8 +562,11 @@ class EverythingFoldersTest(TestCase):
 		urls = [commands.FOLDERS_ROOT + commands._folder_key(path) for path in data['folders'][:2]]
 		providers = [commands.EverythingFolders(), commands.EverythingFolders()]
 		callbacks = [Mock(), Mock()]
+		from fman.impl.plugins.mother_fs import MotherFileSystem
 		for provider, callback in zip(providers, callbacks):
-			provider._add_file_changed_callback('', callback)
+			mother = MotherFileSystem()
+			mother.add_child(provider.scheme, provider)
+			mother.journal.subscribe(callback)
 		with patch.object(commands, 'load_json', return_value=data), \
 				patch.object(commands, 'save_json') as save, \
 				patch.object(commands, '_get_service') as service, \
@@ -578,7 +581,9 @@ class EverythingFoldersTest(TestCase):
 			save.assert_called_once_with('Everything.json', {'folders': ['D:\\Keep']})
 			service.assert_called_once()
 			for callback in callbacks:
-				callback.assert_called_once_with(commands.FOLDERS_ROOT)
+				callback.assert_called_once()
+				record = callback.call_args.args[0]
+				self.assertEqual(('changed', commands.FOLDERS_ROOT), (record.kind, record.url))
 
 	def test_add_batch_normalizes_and_skips_files_with_one_commit(self):
 		with TemporaryDirectory() as temporary:

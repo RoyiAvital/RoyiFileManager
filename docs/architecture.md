@@ -33,6 +33,11 @@ flowchart LR
 - **Cooperative Projections**: Filtering, sorting and selection reconciliation
   run on worker threads that yield once per frame so keyboard input stays
   responsive even in folders with 200,000+ entries.
+- **Change Journal**: every change the application makes is reported once, to
+  one journal that numbers it and wakes only the panes it concerns. A pane still
+  rescans; the journal tells which names the application changed, so a refresh
+  keeps marks on the others even in folders without file IDs (network shares,
+  FAT drives).
 - **Virtual Viewport**: Qt reads cell text and icons lazily for visible rows
   only, backed by small bounded caches.
 

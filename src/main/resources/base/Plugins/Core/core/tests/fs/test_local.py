@@ -52,20 +52,20 @@ class NoReplaceRenameTest(TestCase):
 			provider = LocalFileSystem()
 			mother.add_child('file://', provider)
 			seen = []
-			mother.file_removed.add_callback(Mock(side_effect=RuntimeError('notification failed')))
-			mother.file_removed.add_callback(lambda url: seen.append(('removed', url)))
-			mother.file_added.add_callback(lambda url: seen.append(('added', url)))
+			mother.journal.subscribe(Mock(side_effect=RuntimeError('notification failed')))
+			mother.journal.subscribe(lambda record: seen.append((record.kind, record.url, record.destination)))
 			with patch('fman.fs._get_mother_fs', return_value=mother):
 				with self.assertRaises(FileExistsError):
 					rename_no_replace(as_url(source), as_url(target))
 				self.assertEqual(b'keep', target.read_bytes())
 				self.assertEqual(b'source', source.read_bytes())
 				target.unlink()
-				result = rename_no_replace(as_url(source), as_url(target))
+				with self.assertLogs('fman.impl.journal', 'WARNING'):
+					result = rename_no_replace(as_url(source), as_url(target))
 			self.assertTrue(result.changed)
 			self.assertEqual(as_url(target), result.destination_url)
 			self.assertEqual(('notification failed',), result.notification_warnings)
-			self.assertEqual([('removed', as_url(source)), ('added', as_url(target))], seen)
+			self.assertEqual([('moved', as_url(source), as_url(target))], seen)
 			self.assertEqual(b'source', target.read_bytes())
 			self.assertFalse(source.exists())
 
@@ -81,22 +81,21 @@ class NoReplaceRenameTest(TestCase):
 				source.write_bytes(b'keep')
 				mother, provider = MotherFileSystem(), LocalFileSystem()
 				mother.add_child('file://', provider)
-				later = [Mock() for index in range(4)]
-				mother.file_removed.add_callback(Mock(side_effect=NotificationError()))
-				mother.file_removed.add_callback(later[0])
-				mother.file_added.add_callback(later[1])
-				provider._file_removed.add_callback(later[2])
-				provider._file_added.add_callback(later[3])
+				later = Mock()
+				mother.journal.subscribe(Mock(side_effect=NotificationError()))
+				mother.journal.subscribe(later)
 				with patch('fman.fs._get_mother_fs', return_value=mother), \
-						patch('core.fs.local.os.rename', wraps=os.rename) as native:
+						patch('core.fs.local.os.rename', wraps=os.rename) as native, \
+						self.assertLogs('fman.impl.journal', 'WARNING'):
 					result = rename_no_replace(as_url(source), as_url(target))
 					native.assert_called_once()
 				self.assertTrue(result.changed)
 				self.assertEqual(as_url(source), result.source_url)
 				self.assertEqual(as_url(target), result.destination_url)
 				self.assertEqual(('Notification failed (details unavailable).',), result.notification_warnings)
-				for callback, url in zip(later, (as_url(source), as_url(target), as_url(source), as_url(target))):
-					callback.assert_called_once_with(url)
+				later.assert_called_once()
+				record = later.call_args.args[0]
+				self.assertEqual(('moved', as_url(source), as_url(target)), (record.kind, record.url, record.destination))
 				self.assertFalse(source.exists())
 				self.assertEqual(b'keep', target.read_bytes())
 
@@ -112,8 +111,7 @@ class NoReplaceRenameTest(TestCase):
 			mother = MotherFileSystem()
 			mother.add_child('file://', LocalFileSystem())
 			changed = Mock()
-			mother.file_added.add_callback(changed)
-			mother.file_removed.add_callback(changed)
+			mother.journal.subscribe(changed)
 			with patch('fman.fs._get_mother_fs', return_value=mother), \
 					self.assertRaisesRegex(UnsupportedOperation, 'Select actual files, not links or junctions'):
 				rename_no_replace(as_url(source), as_url(target))
@@ -181,8 +179,7 @@ class NoReplaceRenameTest(TestCase):
 			mother, provider = MotherFileSystem(), LocalFileSystem()
 			mother.add_child('file://', provider)
 			changed = Mock()
-			mother.file_added.add_callback(changed)
-			mother.file_removed.add_callback(changed)
+			mother.journal.subscribe(changed)
 			pairs = ((as_url(root / 'source.txt'), as_url(root) + '/nested\\moved.txt'),
 				(as_url(root) + '/nested\\source.txt', as_url(root / 'moved.txt')),
 				(as_url(root / 'folder'), as_url(root) + '/nested\\moved-folder'))
@@ -218,8 +215,7 @@ class NoReplaceRenameTest(TestCase):
 			mother, provider = MotherFileSystem(), LocalFileSystem()
 			mother.add_child('file://', provider)
 			changed, pane = Mock(), Mock()
-			mother.file_removed.add_callback(changed)
-			mother.file_added.add_callback(changed)
+			mother.journal.subscribe(changed)
 			with patch('fman.fs._get_mother_fs', return_value=mother), \
 					patch('core.fs.local.os.rename', wraps=os.rename) as native:
 				for operation in (rename_no_replace, provider.rename_no_replace):
@@ -284,23 +280,37 @@ class ListdirTest(TestCase):
 
 class WatchTest(TestCase):
 	def test_windows_keeps_notifications_without_qt_dispatch(self):
-		provider = LocalFileSystem()
-		added, removed, changed = Mock(), Mock(), Mock()
-		provider._file_added.add_callback(added)
-		provider._file_removed.add_callback(removed)
+		from fman.impl.plugins.mother_fs import MotherFileSystem
+		mother, provider = MotherFileSystem(), LocalFileSystem()
+		mother.add_child('file://', provider)
+		records = []
+		mother.journal.subscribe(lambda record: records.append((record.kind, record.url)))
 		with patch('fman.impl.util.qt.thread.Executor.instance', side_effect=AssertionError('No Qt dispatch')), \
 			patch('PyQt5.QtCore.QFileSystemWatcher', side_effect=AssertionError('No OS watcher')):
-			provider._add_file_changed_callback('C:/probe', changed)
+			watch = mother.watch('file://C:/probe')
 			provider.notify_file_changed('C:/probe')
 			provider.notify_file_added('C:/probe/new')
 			provider.notify_file_removed('C:/probe/old')
-			provider._remove_file_changed_callback('C:/probe', changed)
-			provider.notify_file_changed('C:/probe')
-		changed.assert_called_once_with('file://C:/probe')
-		added.assert_called_once_with('file://C:/probe/new')
-		removed.assert_called_once_with('file://C:/probe/old')
-		self.assertEqual({}, provider._file_changed_callbacks)
+			watch.release()
+		self.assertEqual([('changed', 'file://C:/probe'), ('added', 'file://C:/probe/new'),
+			('removed', 'file://C:/probe/old')], records)
+		self.assertEqual({}, provider._watches)
 		self.assertNotIn('_watcher', vars(provider))
+
+	def test_moves_and_existing_file_touches_are_reported(self):
+		from fman.impl.plugins.mother_fs import MotherFileSystem
+		with TemporaryDirectory() as directory:
+			root = Path(directory)
+			(root / 'a.txt').write_bytes(b'a')
+			(root / 'sub').mkdir()
+			mother, provider = MotherFileSystem(), LocalFileSystem()
+			mother.add_child('file://', provider)
+			records = []
+			mother.journal.subscribe(lambda record: records.append((record.kind, record.url, record.destination)))
+			provider.move(as_url(root / 'a.txt'), as_url(root / 'sub' / 'b.txt'))
+			provider.touch(splitscheme(as_url(root / 'sub' / 'b.txt'))[1])
+			self.assertEqual([('moved', as_url(root / 'a.txt'), as_url(root / 'sub' / 'b.txt')),
+				('changed', as_url(root / 'sub' / 'b.txt'), None)], records)
 
 class NativeEntryAttributesTest(TestCase):
 	def setUp(self):
@@ -890,12 +900,10 @@ class LocalFileSystemTest(TestCase):
 			destination = Path(directory, 'Destination')
 			source.mkdir()
 			destination.mkdir()
-			with patch.object(self._fs, 'notify_file_added') as added, \
-				patch.object(self._fs, 'notify_file_removed') as removed:
+			with patch.object(self._fs, 'notify_file_moved') as moved:
 				with self.assertRaises(FileExistsError):
 					self._fs._rename(as_url(source), as_url(Path(directory, 'destination')))
-				added.assert_not_called()
-				removed.assert_not_called()
+				moved.assert_not_called()
 			self.assertTrue(source.is_dir())
 			self.assertTrue(destination.is_dir())
 	def test_mkdir_root(self):

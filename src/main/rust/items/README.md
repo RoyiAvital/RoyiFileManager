@@ -1,7 +1,7 @@
 # `_items`: Native Item Tables
 
 `_items.pyd` holds the item table behind every `fman.listing.Listing`
-([Plan/FSPaneArch003.md](../../../../Plan/FSPaneArch003.md)). Core's local file
+([Done/FSPaneArch003.md](../../../../Done/FSPaneArch003.md)). Core's local file
 system fills tables by scanning NTFS and ReFS folders
 ([Done/DirectoryEnumerator001.md](../../../../Done/DirectoryEnumerator001.md));
 every other provider builds one from Python columns through `Listing.create`.

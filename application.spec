@@ -73,7 +73,7 @@ datas = [
 binaries = send2trash_binaries + pdfium_binaries + pdfium_raw_binaries + duckdb_binaries + [
 	(str(Path(sys.prefix) / 'bin' / 'rg.exe'), 'resources/Plugins/SearchFiles/bin'),
 	(str(Path(sys.prefix) / 'bin' / 'fd.exe'), 'resources/Plugins/FindFiles/bin'),
-	# Native item tables (Plan/FSPaneArch003.md), loaded by fman.impl.native: verified by build.py
+	# Native item tables (Done/FSPaneArch003.md), loaded by fman.impl.native: verified by build.py
 	# against src/main/rust/items/items.sha256; as a binary so PyInstaller bundles python3.dll (abi3).
 	(str(root / 'src/main/rust/items/_items.pyd'), '.')
 ] + [

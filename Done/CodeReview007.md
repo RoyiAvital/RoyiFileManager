@@ -26,7 +26,7 @@ faster file operations. The default keeps the current behavior.
   Rename, Pack, Unpack and plug-in tasks.
 - Excluded: per-operation choices, progress-dialog or prompt checkboxes, modal
   progress, throttling rescans and change-set updates (the latter belongs to
-  [FSPaneArch004](../Plan/FSPaneArch004.md)).
+  [FSPaneArch005](../Plan/FSPaneArch005.md)).
 - Compatibility: public `fman` API unchanged; no new files, timers or threads.
 
 ## Design
@@ -126,7 +126,7 @@ Host code reads a Core setting name, as
 - Per-operation choice (progress-dialog checkbox, prompt checkbox, modal
   progress): rejected by the user as more complex than one setting.
 - Change sets instead of rescans: the architectural fix, planned in
-  [FSPaneArch004](../Plan/FSPaneArch004.md).
+  [FSPaneArch005](../Plan/FSPaneArch005.md).
 
 ## Runtime Effects
 

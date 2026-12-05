@@ -204,7 +204,7 @@ python -c "import build, os, subprocess, sys; sys.exit(subprocess.call([sys.exec
        workers (`ListingModel._view_jobs` and `FilterBar._selection_jobs`).
      - The 2026-12-04 note assumed [FilterFiles002](FilterFiles002.md) would
        come first, but 002 was deferred on 2026-12-05 pending
-       [FSPaneArch003](FSPaneArch003.md). Decide whether 003 implements on the
+       [FSPaneArch003](../Done/FSPaneArch003.md). Decide whether 003 implements on the
        current Python `FilterMatcher` now or waits for the native item table.
      - Compatibility still cites `fman 1.7.5` (remove per `AGENTS.md`).
   5. **Unresolved tokenization/edge-case rules**:

@@ -468,12 +468,12 @@ commit, including one introduced after a precheck; Windows same-entry case-only
 rename remains supported. An existing 8.3 alias of the source is refused, not
 reported as a successful rename. Post-commit notification failures return bounded warning
 strings (at most 16, each at most 512 characters), not an ambiguous mutation error.
-Unformattable exceptions produce a fixed warning; later listeners still run.
+Unformattable exceptions produce a fixed warning; later subscribers still run.
 Do not retry a committed rename because its view refresh failed.
 
 Providers implement `FileSystem.rename_no_replace` and return `RenameResult`
-without emitting the normal removed/added events themselves: the host updates
-caches and dispatches those notifications independently, isolating listener errors.
+without reporting the rename themselves: the host clears caches and reports one
+move (see [Change Notifications](#change-notifications)), isolating subscriber errors.
 The base method raises `NotImplementedError`; a strict API call never uses the
 ordinary command's legacy-provider fallback.
 
@@ -503,9 +503,10 @@ confirmation automatically. Unknown schemes can surface as `FileNotFoundError`.
 | `prepare_move(src_url, dst_url)` | Return provider-defined tasks for a move. |
 | `prepare_delete(url)` | Return provider-defined deletion tasks. |
 | `prepare_trash(url)` | Return provider-defined trash tasks. |
-| `notify_file_added(url)` | Announce a created entry to the host. |
-| `notify_file_changed(url)` | Clear cached metadata for the entry and everything below it, then announce the change to subscribed consumers. |
-| `notify_file_removed(url)` | Announce removal so cached listings and consumers can update. |
+| `notify_file_added(url)` | Report a created entry (see [Change Notifications](#change-notifications)). |
+| `notify_file_changed(url)` | Report an entry whose content or metadata changed, or a folder whose entries changed in ways not reported one by one. |
+| `notify_file_removed(url)` | Report a removed entry. |
+| `notify_file_moved(source_url, destination_url)` | Report a move or rename within one file system; URLs of two schemes raise `ValueError`. |
 
 Cross-scheme copy/move first asks the source provider. On `NotImplementedError`
 or `io.UnsupportedOperation`, the host may try the destination provider. There
@@ -519,6 +520,37 @@ the message for `touch`, `mkdir`, `makedirs`, `delete`, `prepare_delete`,
 `rename_no_replace` with its URL as source or destination; and `copy` and
 `prepare_copy` into it. Copying out of it still reaches the provider. Core's
 archive file systems use this; Copy, Move, Rename and Delete show the message.
+
+### Change Notifications
+
+Report every change your plug-in makes. Panes then refresh, and keep marks in
+folders whose provider knows no file IDs, such as network shares and FAT drives.
+
+- **Report entries.** Report each entry you added, removed, changed or moved.
+  Report a folder as changed only when you do not know which of its entries
+  changed, or when they number more than about 1,000 in one folder.
+- **Report after the change**, once it is on disk, including the items done
+  before a cancellation or an error.
+- **A copy over an existing file is a change**: report `notify_file_changed`.
+- **A move across file systems** is a removal and an addition.
+
+Each report clears the cached metadata of the URL and everything below it,
+records the change in the host's journal and wakes the panes it concerns:
+
+| Pane                                                      | Response                                  |
+| --------------------------------------------------------- | ----------------------------------------- |
+| Shows a reported entry's folder, on either side of a move | Reloads                                   |
+| Shows the reported URL itself                             | Reloads                                   |
+| Its location, or a folder above it, was removed or moved  | Goes to the nearest existing folder above |
+
+Reports run on the calling thread, often a task's worker, and never scan or
+block: panes rescan on their own workers, once per batch of reports. A failing
+subscriber is logged and never fails the report. Changes made by other programs
+are not reported; panes see them at their next refresh.
+
+A provider reports scheme-free paths through the same methods of `FileSystem`
+(`notify_file_moved(source_path, destination_path)` for a move). It publishes
+only while registered; an override must call the base method.
 
 ### FileSystem Providers
 
@@ -542,8 +574,8 @@ receive full source/destination URLs so they can negotiate cross-scheme transfer
 | `exists(path)` | Default calls `is_dir` and maps `FileNotFoundError` to `False`. |
 | `resolve(path)` | Default validates existence and returns normalized `scheme + path`. |
 | `samefile(path1, path2)` | Default compares resolved URLs. |
-| `watch(path)` / `unwatch(path)` | Optional subscription hooks; default no-ops. |
-| `notify_file_added(path)` / `notify_file_removed(path)` / `notify_file_changed(path)` | Announce scheme-free paths from the provider. |
+| `watch(path)` / `unwatch(path)` | Optional hooks; default no-ops. `watch` runs before the first pane shows `path`, `unwatch` after the last one leaves it. A provider that watches changes made by other programs reports them like its own. |
+| `notify_file_added(path)` / `notify_file_removed(path)` / `notify_file_changed(path)` / `notify_file_moved(source_path, destination_path)` | Report scheme-free paths (see [Change Notifications](#change-notifications)). |
 | `mkdir(path)` / `touch(path)` / `delete(path)` / `move_to_trash(path)` | Implement supported mutations; defaults raise `NotImplementedError`. |
 | `makedirs(path, exist_ok=True)` | Base recursive implementation using `mkdir`; note its default differs from the module-level wrapper. |
 | `copy(src_url, dst_url)` / `move(src_url, dst_url)` | Implement supported transfers; defaults raise `NotImplementedError`. |
@@ -574,10 +606,15 @@ it encodes. Names and labels hold no NUL. Each provider extra holds one type,
 other types raise `ValueError`. `listing.column(key)` builds only that extra.
 
 Stable identity is optional: `identities` contains exactly 16 bytes per entry,
-and `scope` is `(volume_id, directory_id_bytes16)`. Unknown IDs are zero. Only
-verified nonzero identity, scope and creation-time matches preserve marks across
-refresh. Ambiguous renamed hardlinks and replacements do not inherit marks;
-unknown-identity providers still preserve state across filter/sort of the same
+and `scope` is `(volume_id, directory_id_bytes16)`. Unknown IDs are zero. A
+verified nonzero identity, scope and creation-time match preserves marks across
+refresh. Ambiguous renamed hardlinks and replacements do not inherit marks.
+Without a verifiable identity, an entry keeps its mark when no report since the
+shown listing named it (case-insensitively), and its kind, size and modification
+time are known and equal (its creation time too, where both listings know it).
+The host keeps the latest 16,384 reports. When an older one it dropped may
+concern the folder, only entries with a verifiable identity keep their marks.
+Unknown-identity providers also preserve state across filter/sort of the same
 snapshot. Never invent identity from names or use display identity to authorize
 file operations.
 

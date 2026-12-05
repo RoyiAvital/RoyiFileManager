@@ -5,6 +5,7 @@ from threading import Event as ThreadEvent, Lock, Thread
 from time import perf_counter, sleep
 import sys
 
+from fman.impl.journal import ALL
 from fman.impl.model.drag_and_drop import DragAndDrop
 from fman.impl.model.file_watcher import FileWatcher
 from fman.impl.status_bar import StatusEntries
@@ -26,35 +27,26 @@ YIELD_INTERVAL = .016
 ROW_MAP_LIMIT = 8
 
 class ScanObservation:
+	"""What a navigation scan hands its model (Done/FSPaneArch004.md): the provider
+	watch, held from before the scan, and the journal's sequence read after taking
+	it. The model asks `changed()` once it watches the location itself."""
 	def __init__(self, fs, location):
 		self._fs, self._location = fs, location
-		self.changed = ThreadEvent()
+		self._watch = fs.watch(location)
+		self.sequence = fs.journal.sequence()
 		self._closed = False
 		self._lock = Lock()
-		fs.file_added.add_callback(self._changed)
-		fs.file_removed.add_callback(self._changed)
-		try:
-			fs.add_file_changed_callback(location, self._changed)
-		except BaseException:
-			fs.file_added.remove_callback(self._changed)
-			fs.file_removed.remove_callback(self._changed)
-			raise
 
-	def _changed(self, url):
-		if url == self._location or dirname(url) == self._location:
-			self.changed.set()
+	def changed(self):
+		"""Whether a record since the scan began concerns the location."""
+		return bool(self._fs.journal.touched(self._location, self.sequence))
 
 	def close(self):
 		with self._lock:
 			if self._closed:
 				return
 			self._closed = True
-			try:
-				self._fs.remove_file_changed_callback(self._location, self._changed)
-			except (ValueError, FileNotFoundError):
-				pass
-			self._fs.file_added.remove_callback(self._changed)
-			self._fs.file_removed.remove_callback(self._changed)
+		self._watch.release()
 
 
 class LatestJobs:
@@ -187,6 +179,8 @@ class Projection:
 	order: object = None
 	columns: tuple = ()
 	complete: bool = True  # rows covers every visible entry
+	# The journal sequence read before `listing` was scanned (Done/FSPaneArch004.md).
+	sequence: object = None
 
 	def row_of(self, entry):
 		"""Row of a visible entry, or None. `rows` holds the entries the view
@@ -225,14 +219,14 @@ class Projection:
 @dataclass(frozen=True, slots=True)
 class TableField:
 	"""A bundled column's opt-in to the native sort, as its `field` attribute
-	(host-private until the plug-in API replacement, Plan/FSPaneArch004.md P7):
+	(host-private until the plug-in API replacement, Plan/FSPaneArch005.md P7):
 	`key` is 'name', 'size', 'modified' or ('extra', provider column key). A
 	plug-in's own `field` or `overlay` attribute of any other type is ignored."""
 	key: object
 
 
 def sort_order(listing, column, ascending):
-	"""Every entry index in display order for `column` (Plan/FSPaneArch003.md):
+	"""Every entry index in display order for `column` (Done/FSPaneArch003.md):
 	natively by the TableField the column declares (with an optional
 	`overlay(listing)` of folder sizes), else its `order()`, else its `keys()`
 	sorted in Python."""
@@ -248,9 +242,14 @@ def sort_order(listing, column, ascending):
 	return order
 
 
-def project(listing, previous, column, column_index, ascending, filters, check, prefix='', order=None, wanted=None):
+def project(listing, previous, column, column_index, ascending, filters, check, prefix='', order=None, wanted=None,
+	touched=None, recheck=False):
 	"""`wanted`: entries of `previous` the view will look up after the commit
-	(cursor and marks), or None for a complete row map."""
+	(cursor and marks), or None for a complete row map. `touched`: None, or a
+	function returning the journal's touched names since `previous` was scanned,
+	called on this worker. The marks are carried by reconciliation when the listing
+	changed or `recheck` is set (the same listing, rescanned after reports); else
+	every entry keeps its index (remap None)."""
 	check()
 	if order is None:
 		order = sort_order(listing, column, ascending)
@@ -269,7 +268,12 @@ def project(listing, previous, column, column_index, ascending, filters, check, 
 				filtered.append(index)
 		visible = filtered
 	check()
-	remap = {} if previous is None or previous is listing else reconcile(previous, listing, check)
+	if previous is None:
+		remap = {}
+	elif previous is listing and not recheck:
+		remap = None
+	else:
+		remap = reconcile(previous, listing, check, _names(touched() if touched is not None else None))
 	# A native order stays an array('I') instead of becoming a tuple of ints.
 	if not isinstance(visible, array):
 		visible = tuple(visible)
@@ -278,7 +282,7 @@ def project(listing, previous, column, column_index, ascending, filters, check, 
 	if wanted is None or len(wanted) > ROW_MAP_LIMIT:
 		rows, complete = {entry: row for row, entry in enumerate(visible)}, True
 	else:
-		targets = wanted if not remap else {remap.get(entry) for entry in wanted} - {None}
+		targets = wanted if remap is None else {remap.get(entry) for entry in wanted} - {None}
 		rows, complete = {}, False
 		for entry in targets:
 			try:
@@ -289,6 +293,19 @@ def project(listing, previous, column, column_index, ascending, filters, check, 
 			rows[preferred] = preferred_row
 	return Projection(listing, visible, rows, remap, column_index, ascending, prefix,
 		preferred, order, complete=complete)
+
+
+def _names(touched):
+	"""reconcile's `touched` for a journal answer: None, so no pairing by name, for ALL."""
+	return None if touched is ALL else touched
+
+
+def _keeps_rows(previous, current, touched, check):
+	"""Whether a rescan equal to the shown listing may keep its rows and marks: every
+	entry keeps its index under the touched names, so no mark on an entry without a
+	verifiable identity is dropped (Done/FSPaneArch004.md). Under ALL only entries
+	with a verified identity keep theirs."""
+	return not touched or reconcile(previous, current, check, _names(touched)) is None
 
 
 class ListingModel(DragAndDrop):
@@ -309,6 +326,15 @@ class ListingModel(DragAndDrop):
 		self._fs, self._location, self._columns = fs, location, columns
 		self._scanner = scanner
 		self._observation = observation
+		# The journal sequences read before the scans of `_listing` and of the shown
+		# listing (Done/FSPaneArch004.md); 0 when unknown, so every report counts.
+		self._listing_sequence = 0 if observation is None else observation.sequence
+		self._shown_sequence = None
+		# The shown marks must be checked against the journal although the listing is
+		# the same: set by a rescan that could not verify them, cleared by the commit
+		# of a projection that checked them.
+		self._recheck = False
+		self._reload_posted = False
 		self._icons = icons
 		if icons is not None:
 			icons.changed.connect(self._icons_changed)
@@ -342,7 +368,7 @@ class ListingModel(DragAndDrop):
 		self._file_watcher = FileWatcher(fs, self)
 		self.transaction_ended = Event()
 		self._result.connect(self._receive, Qt.QueuedConnection)
-		self._invalidate.connect(self._request_scan, Qt.QueuedConnection)
+		self._invalidate.connect(self._on_invalidate, Qt.QueuedConnection)
 
 	def start(self, callback):
 		self._callback = callback
@@ -367,6 +393,9 @@ class ListingModel(DragAndDrop):
 		self._scan_revision += 1
 		revision = self._scan_revision
 		scanner, location, current = self._scanner, self._location, self._listing
+		journal = self._fs.journal
+		# Marks live on the shown listing: an equal rescan checks the names touched since it.
+		since = self._shown_sequence if current is not None and current is self._displayed else None
 		def work(check):
 			check()
 			if not self._watching:
@@ -377,17 +406,22 @@ class ListingModel(DragAndDrop):
 					check()
 				if self._observation is not None:
 					observation, self._observation = self._observation, None
+					changed = observation.changed()
 					observation.close()
-					if not observation.changed.is_set():
-						return current
+					if not changed:
+						return current, None, None
+			sequence = journal.sequence()
 			self._fs.clear_cache(location)
 			result = scanner(check)
 			# R03: an unchanged folder is reported as the listing already shown;
 			# the comparison (~11 ms at 200k entries) runs here, off the Qt thread.
 			if current is not None and result == current:
 				check()
-				return current
-			return result
+				if since is None:
+					return current, sequence, None
+				if _keeps_rows(current, result, journal.touched(location, since), check):
+					return current, sequence, since
+			return result, sequence, None
 		self._scan_jobs.submit(work,
 			lambda result, error: self._deliver('scan', revision, result, error),
 			lambda: self._deliver('scan', revision, None, Canceled()))
@@ -432,9 +466,14 @@ class ListingModel(DragAndDrop):
 			if state is not None and state[0] is previous and len(state[3]) <= ROW_MAP_LIMIT:
 				wanted = frozenset(entry for entry in (state[1], *state[3]) if entry is not None)
 		self._projecting = True
+		journal, location, since = self._fs.journal, self._location, self._shown_sequence
+		touched = None if since is None else (lambda: journal.touched(location, since))
+		recheck = self._recheck
+		# The shown sequence moves only with a projection that checked the marks.
+		sequence = self._listing_sequence if previous is not listing or recheck else None
 		self._view_jobs.submit(lambda check:
-			replace(project(listing, previous, column, index, ascending, filters, check, prefix, order, wanted),
-				columns=tuple(columns)),
+			replace(project(listing, previous, column, index, ascending, filters, check, prefix, order, wanted, touched,
+				recheck), columns=tuple(columns), sequence=sequence),
 			lambda result, error: self._deliver('view', revision, result, error))
 
 	@run_in_main_thread
@@ -454,25 +493,38 @@ class ListingModel(DragAndDrop):
 			self._scanning = False
 			if isinstance(error, Canceled):
 				return
-			if error is None and result is not None:
-				self._successful_scan_revision = revision
+			if error is None:
+				result, sequence, checked = result
+				if result is not None:
+					self._successful_scan_revision = revision
 			if error is None:
 				if result is None:
 					error = OSError('Snapshot enumeration is no longer supported for this folder')
 				elif result is not self._listing:
-					self._listing = result
+					self._listing, self._listing_sequence = result, sequence
 					self.update()
-				elif self._projecting:
-					pass  # the projection in flight commits and notifies
-				elif self._revision != self._committed_revision or self._displayed is not result \
-					or self._last_projection is None \
-					or self._columns[self._sort_column].keys_depend_on_external_data:
-					if self._columns[self._sort_column].keys_depend_on_external_data:
-						# The same listing may now sort differently (Directory Size off or recalculated).
-						self._order_cache = None
-					self.update()  # includes retrying a projection that failed (IR1)
 				else:
-					self._refresh_unchanged()
+					if sequence is not None:
+						self._listing_sequence = sequence
+						# The rescan checked the names touched since the shown sequence.
+						if checked is not None and checked == self._shown_sequence and self._displayed is result:
+							self._shown_sequence = sequence
+						elif self._displayed is not None:
+							# Not checked (a projection pending) or some mark must go: the
+							# next projection checks the marks, replacing any pending one,
+							# whose journal query may predate the reports this scan saw.
+							self._recheck = True
+					if self._projecting and not self._recheck:
+						pass  # the projection in flight commits and notifies
+					elif self._recheck or self._revision != self._committed_revision or self._displayed is not result \
+						or self._last_projection is None \
+						or self._columns[self._sort_column].keys_depend_on_external_data:
+						if self._columns[self._sort_column].keys_depend_on_external_data:
+							# The same listing may now sort differently (Directory Size off or recalculated).
+							self._order_cache = None
+						self.update()  # includes retrying a projection that failed (IR1)
+					else:
+						self._refresh_unchanged()
 			if self._dirty:
 				self._dirty = False
 				self._request_scan()
@@ -498,6 +550,9 @@ class ListingModel(DragAndDrop):
 		self.beginResetModel()
 		self._columns = result.columns
 		self._pending_columns = None
+		if result.sequence is not None:
+			self._shown_sequence = result.sequence
+		self._recheck = False
 		self._displayed = result.listing
 		self._visible = result.visible
 		self._last_projection = result
@@ -650,14 +705,13 @@ class ListingModel(DragAndDrop):
 		self._filters.remove(predicate)
 		self.update()
 	def reload(self):
-		self._invalidate.emit()
-	def notify_file_added(self, url):
-		self.reload()
-	def notify_file_removed(self, url):
-		self.reload()
-	def notify_file_changed(self, url):
-		self._fs.clear_cache(url)
-		self.reload()
+		# Any thread; at most one reload waits in the Qt queue (Done/FSPaneArch004.md).
+		if not self._reload_posted:
+			self._reload_posted = True
+			self._invalidate.emit()
+	def _on_invalidate(self):
+		self._reload_posted = False
+		self._request_scan()
 	@run_in_main_thread
 	def refresh_files(self, urls):
 		if self._shutdown:

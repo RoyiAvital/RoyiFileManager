@@ -67,7 +67,7 @@ These instructions apply to the entire repository.
 - Write fast, focused regression tests for changed behavior and real failure modes.
 - Match test weight to risk: prefer pure unit tests; use Qt integration or smoke tests only for signals, widgets, thread affinity, persistence, packaging, or external tools.
 - Avoid bloated or redundant tests (trivial accessors, constants, framework behavior, or impossible internal states).
-- Run focused `unittest` checks with `build._environment()` and `QT_QPA_PLATFORM=offscreen` (see `DEVELOPMENT.md`).
+- Run focused `unittest` checks with `build._test_environment()`: offscreen Qt with the Windows fonts, as `build.py test` (see `DEVELOPMENT.md`).
 - Run the narrowest relevant test after the first substantive edit, then focused tests covering all changed files before completion.
 - Validate `docs/` edits with `python build.py doc`, and screenshot script changes with `python build.py test-docs`.
 - Do not run the full `python build.py test` suite, `build.py clean`, or `build.py freeze` unless explicitly requested.

@@ -272,8 +272,8 @@ class SortedFileSystemModelAT: # Instantiated in fman_integrationtest.test_qt
 					self.run_in_app(self._model.add_filter, _hidden_file_filter)
 					self._wait_until(lambda: names(self._model) == ['other', 'visible'], 'toggle off')
 					SetFileAttributes(str(root / 'visible'), 2)
-					for model in models:
-						self.run_in_app(model.sourceModel).notify_file_changed(visible_url)
+					# One report of the entry reaches every pane that shows its folder.
+					provider.notify_file_changed(splitscheme(visible_url)[1])
 					self._wait_until(lambda: all(names(model) == ['other'] for model in models), 'changed event')
 					SetFileAttributes(str(root / 'hidden'), 128)
 					provider.notify_file_changed(splitscheme(as_url(root))[1])
@@ -487,12 +487,12 @@ class SortedFileSystemModelAT: # Instantiated in fman_integrationtest.test_qt
 			'icon': self._file_icon
 		}
 		self._files['']['files'].append('new')
-		self._fs.file_added.trigger('stub://new')
+		self._stubfs.notify_file_added('new')
 		self._wait_until(lambda: 'new' in self._get_first_column(), 'New file was not published')
 	def test_file_removed(self):
 		self.test_set_location()
+		# Reports the removal.
 		self._stubfs.delete('0')
-		self._fs.file_removed.trigger('stub://0')
 		self._wait_until(
 			lambda: '0' not in [r[0] for r in self._get_data()],
 			'Did not pick up external removal of file'

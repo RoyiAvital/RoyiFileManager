@@ -13,7 +13,7 @@ from PyQt5.QtCore import QLocale, QDateTime
 
 # The columns sort natively by the table field they declare (`field`, a
 # host-private TableField until the plug-in API replacement;
-# Plan/FSPaneArch003.md D1): folders first, then values with unknown ones last,
+# Done/FSPaneArch003.md D1): folders first, then values with unknown ones last,
 # ties in ascending Name order.
 
 # Define here so get_default_columns(...) can reference it as core.Name:

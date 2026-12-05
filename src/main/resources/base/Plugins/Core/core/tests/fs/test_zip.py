@@ -419,6 +419,7 @@ class ArchiveProcessTest(TestCase):
 					with self.assertRaises((Task.Canceled, OSError)):
 						task()
 				filesystem.notify_file_changed.assert_not_called()
+				filesystem.notify_file_added.assert_not_called()
 				self.assertEqual(['source.zip'], os.listdir(directory))
 	def test_cancel_before_publication(self):
 		with TemporaryDirectory() as directory:
@@ -434,6 +435,7 @@ class ArchiveProcessTest(TestCase):
 				with self.assertRaises(Task.Canceled):
 					task()
 			task._fman_fs.notify_file_changed.assert_not_called()
+			task._fman_fs.notify_file_added.assert_not_called()
 			self.assertEqual(['source.zip'], os.listdir(directory))
 	def test_cleanup_failure_preserves_cancellation(self):
 		task = Mock()
@@ -954,6 +956,12 @@ class _ArchiveFixtures(TestCase):
 		for task in tasks[1:]:
 			self.assertTrue(tasks[0].absorb(task))
 		return tasks[0]
+	@staticmethod
+	def reported(task):
+		"""(added, changed): the URLs an Extract reported."""
+		fman_fs = task._fman_fs
+		return ({call.args[0] for call in fman_fs.notify_file_added.call_args_list},
+			{call.args[0] for call in fman_fs.notify_file_changed.call_args_list})
 
 class MemberListTest(_ArchiveFixtures):
 	def test_every_type_lists_folders_sizes_and_dates(self):
@@ -1126,7 +1134,8 @@ class ChosenItemsExtractTest(_ArchiveFixtures):
 				self.assertEqual('x', starts[0][0])
 				self.assertEqual({' lead.txt': b'L', '\u00e9t\u00e9': {'x.txt': b'X'}, '@at.txt': b'@',
 					'!bang.txt': b'!', 'a.txt': b'A'}, _read_tree(output))
-				task._fman_fs.notify_file_changed.assert_called_once_with(as_url(output))
+				self.assertEqual(({as_url(output / name) for name in (' lead.txt', '\u00e9t\u00e9', '@at.txt',
+					'!bang.txt', 'a.txt')}, set()), self.reported(task))
 	def test_a_fully_chosen_folder_passes_its_name_and_the_root_passes_none(self):
 		fs, archive = self.archives()[0]
 		output = self.root / 'out'
@@ -1154,7 +1163,7 @@ class ChosenItemsExtractTest(_ArchiveFixtures):
 		self.assertEqual(b'TTT', (output / 'top.txt').read_bytes())
 		self.assertEqual(b'appeared later', (output / '@at.txt').read_bytes())
 		self.assertEqual({'top.txt', '@at.txt'}, set(os.listdir(output)))
-		task._fman_fs.notify_file_changed.assert_called_once_with(as_url(output))
+		self.assertEqual((set(), {as_url(output / 'top.txt')}), self.reported(task))
 	def test_a_folder_or_a_linked_file_is_never_replaced(self):
 		fs, archive = self.archives()[0]
 		output = self.root / 'out'
@@ -1186,7 +1195,7 @@ class ChosenItemsExtractTest(_ArchiveFixtures):
 		self.assertEqual(1, len(renamed))
 		self.assertEqual(['top.txt'], os.listdir(output))
 		self.assertEqual(b'TTT', (output / 'top.txt').read_bytes())
-		task._fman_fs.notify_file_changed.assert_called_once_with(as_url(output))
+		self.assertEqual(({as_url(output / 'top.txt')}, set()), self.reported(task))
 	def test_a_failed_run_publishes_nothing_and_leaves_no_stage(self):
 		fs, archive = self.archives()[0]
 		output = self.root / 'out'
@@ -1196,7 +1205,15 @@ class ChosenItemsExtractTest(_ArchiveFixtures):
 			with self.assertRaises(OSError):
 				task()
 		self.assertEqual([], os.listdir(output))
-		task._fman_fs.notify_file_changed.assert_not_called()
+		self.assertEqual((set(), set()), self.reported(task))
+	def test_many_items_in_one_folder_are_reported_as_the_folder(self):
+		from core.fs.zip import _REPORTED_ITEMS, _report
+		fman_fs = Mock()
+		many = [('C:\\many\\f%d' % index, False) for index in range(_REPORTED_ITEMS + 1)]
+		_report(fman_fs, {'C:\\many': many, 'C:\\few': [('C:\\few\\new', False), ('C:\\few\\old', True)]})
+		self.assertEqual(['file://C:/few/new'], [call.args[0] for call in fman_fs.notify_file_added.call_args_list])
+		self.assertEqual(['file://C:/many', 'file://C:/few/old'],
+			[call.args[0] for call in fman_fs.notify_file_changed.call_args_list])
 	def test_a_chosen_link_is_skipped(self):
 		archive = self.root / 'links.tar.gz'
 		_write_tar(archive, 'w:gz', [('./file', b'payload'), ('./link', ('link', 'file'))])
@@ -1279,7 +1296,8 @@ class ChosenItemsExtractTest(_ArchiveFixtures):
 				self.assertRegex(raised.exception.strerror, message)
 				self.assertEqual({name: b'kept' if name in blocked else name.encode() for name in names},
 					_read_tree(output))
-				task._fman_fs.notify_file_changed.assert_called_once_with(as_url(output))
+				self.assertEqual(({as_url(output / name) for name in names if name not in blocked}, set()),
+					self.reported(task))
 	def test_a_name_part_like_a_drive_stays_inside_the_stage(self):
 		archive = self.root / 'drive.zip'
 		with ZipFile(archive, 'w') as writer:

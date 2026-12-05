@@ -1,4 +1,4 @@
-//! `_items`: native item tables (Plan/FSPaneArch003.md).
+//! `_items`: native item tables (Done/FSPaneArch003.md).
 //!
 //! Every `Listing` holds one table: an immutable column store of its entries,
 //! filled by a scan or built from Python columns, and its Name order. Python

@@ -78,7 +78,7 @@ class EverythingFolders(FileSystem):
 class IndexedFolderPath(Column):
 	display_name = 'Path'
 	keys_depend_on_external_data = False
-	# Sorted natively in natural order (Plan/FSPaneArch003.md).
+	# Sorted natively in natural order (Done/FSPaneArch003.md).
 	field = TableField(('extra', 'path'))
 
 	def text(self, listing, index):

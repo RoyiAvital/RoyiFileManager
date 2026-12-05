@@ -173,8 +173,9 @@ def child(directory, viewport, count, size, scratch=None, live_refresh=True, des
 				errors.append('Unexpected benchmark dialog: ' + type(dialog).__name__)
 				QTimer.singleShot(0, dialog.reject)
 
-		def added(url):
-			if url.startswith(as_url(destination) + '/'):
+		def added(record):
+			url = record.url
+			if record.kind == 'added' and url.startswith(as_url(destination) + '/'):
 				name = url[len(as_url(destination)) + 1:]
 				if name in expected_directories:
 					return
@@ -244,7 +245,7 @@ def child(directory, viewport, count, size, scratch=None, live_refresh=True, des
 				selection['selected_count'] = len(selected)
 				if set(selected) != {as_url(directory / name) for name in top_level} or len(selected) != row_count:
 					raise ValueError('Select All returned the wrong files')
-				context.mother_fs.file_added.add_callback(added)
+				context.mother_fs.journal.subscribe(added)
 				gui(lambda: context.main_window.before_dialog.connect(before_dialog))
 				state['f5_started'] = perf_counter()
 				gui(lambda: QTest.keyClick(view, Qt.Key_F5))

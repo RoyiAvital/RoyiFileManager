@@ -1,8 +1,10 @@
-# File System and Pane Architecture 004: Item Tables
+# File System and Pane Architecture 005: Item Tables
 
 Status: Design draft, 2026-10-26. Open for review; no implementation authorized.
 Renamed from FSPaneArch003 on 2026-12-05 (operator request): this document is
 the whole plan, and each module is planned and closed in its own document.
+Renamed again from FSPaneArch004 the same day (operator request), when P2 was
+planned on its own as [FSPaneArch004: Change Journal](../Done/FSPaneArch004.md).
 The public `fman` plug-in API may be replaced (user decision, 2026-10-26).
 Pipelines and a Rust engine were added in the second pass the same day; the
 third pass reframed pipelines as virtual folders driven from the UI.
@@ -14,8 +16,26 @@ In order of implementation:
 
 1. [Directory Enumerator 001: Native Folder Table](../Done/DirectoryEnumerator001.md): done; settles decision 1.
 2. [Directory Enumerator 002: Release Gates and Follow-ups](../Done/DirectoryEnumerator002.md): done.
-3. [FSPaneArch003: Item Table and Listing](FSPaneArch003.md): next; P1, with the table designed for per-column sort and filter.
-4. [Filter Files 002: Native Filter Bar](FilterFiles002.md): deferred until module 3 is done.
+3. [FSPaneArch003: Item Table and Listing](../Done/FSPaneArch003.md): done (v0.23.0); P1, with the table designed for per-column sort and filter.
+4. [FSPaneArch004: Change Journal](../Done/FSPaneArch004.md): done (unreleased); replaces P2's item store and change sets, makes the journal the one path for change notifications and designs virtual folders' updates for P6.
+5. [Filter Files 002: Native Filter Bar](FilterFiles002.md): the first step of P5, filtering on the display name; it was deferred until module 3 was done.
+
+Operator decisions, 2026-12-05:
+
+- **Change tracking (P2)**: rescans stay the single source of truth, since a
+  folder of 200,000 entries rescans in about 40 ms. Instead of an item store
+  with versions and deltas, a journal records the application's own changes
+  per location, so marks survive a refresh where file IDs are unknown and
+  virtual folders can follow their own operations. Planned as a modular base
+  that later uses can grow on ([FSPaneArch004](../Done/FSPaneArch004.md)).
+- **Filtering (P5)**: the Filter Bar works on the display name, a contract by
+  construction: every item has a name, and its label replaces it when the
+  source gives one. Column filtering is syntax-based, as typed terms in the
+  Filter Bar sharing the grammar of [Find Files 003](FindFiles003.md), to keep
+  the application keyboard focused; the pane gets no header filter menus. The
+  steps: the native Filter Bar on the display name
+  ([Filter Files 002](FilterFiles002.md)), multiple terms
+  ([Filter Files 003](FilterFiles003.md)), then column terms.
 
 ## Summary by Operator (Royi)
 
@@ -491,15 +511,22 @@ flags the libraries do not expose.
    Stop if the targets below are not reachable.
 2. **P1 item model**: Item, Schema, Source and Snapshot types; adapt the local
    folder source and current columns behind them with no behavior change.
-   Planned in [FSPaneArch003](FSPaneArch003.md).
+   Done in [FSPaneArch003](../Done/FSPaneArch003.md) (v0.23.0).
 3. **P2 item store and change sets**: per-location store, change journal,
    cache-invalidation split, file operations emitting deltas; panes pull by
    version (replaces the CodeReview007 deferred refresh).
+   Replaced (operator, 2026-12-05) by [FSPaneArch004: Change Journal](../Done/FSPaneArch004.md):
+   rescans stay the truth; no store, versions or deltas.
 4. **P3 native core and incremental view**: Rust kernels, binary-insertion
    updates, row insert/remove signals.
+   The incremental view served P2's deltas; revisit after FSPaneArch004, on a
+   measured need.
 5. **P4 navigation**: target/shown locations, query locations in history
    (resolves CodeReview008 F15).
 6. **P5 pane column filters and Find**: header funnel, operators per type.
+   Changed (operator, 2026-12-05): filters are typed terms in the Filter Bar,
+   not header menus, starting with the native Filter Bar on the display name
+   (Filter Files 002); see the decisions under Modules.
    Also the Text extra sort, deferred from FSPaneArch003 (operator,
    2026-12-05): 32-34 ms at 200,000 entries today; adapt the parallel Name
    sorter (ties in Name order, unknown values last, NUL) for about 10-15 ms,
@@ -1097,7 +1124,7 @@ commands themselves (reproduced on `MoveFiles` and `CopyFiles` directly).
 
 #### Review Validation
 
-- Read [Plan/FSPaneArch003.md](FSPaneArch004.md) in full and cross-checked
+- Read [Plan/FSPaneArch003.md](FSPaneArch005.md) in full and cross-checked
   referenced host/Core implementations (`fileoperations.py`, `listing.py`,
   `windows/listing.py`, `view/__init__.py`, `drag_and_drop.py`,
   `listing_icons.py`, `status_bar.py`, `widgets.py`, `zip.py`,

@@ -335,23 +335,23 @@ class BatchFileRenamerTest(TestCase):
 				raise RuntimeError('Notification error formatting failed')
 		mother = MotherFileSystem()
 		mother.add_child('file://', LocalFileSystem())
-		removed, added = Mock(), Mock()
-		mother.file_removed.add_callback(Mock(side_effect=NotificationError()))
-		mother.file_removed.add_callback(removed)
-		mother.file_added.add_callback(added)
+		later = Mock()
+		mother.journal.subscribe(Mock(side_effect=NotificationError()))
+		mother.journal.subscribe(later)
 		entries = self.engine.plan(self.captured, 'free{index}{ext}', (0, 1))
 		self.engine.preflight(self.captured, entries)
 		target = as_url(self.root / 'free0.txt')
 		with patch('fman.fs._get_mother_fs', return_value=mother), \
-				patch('core.fs.local.os.rename', wraps=os.rename) as native:
+				patch('core.fs.local.os.rename', wraps=os.rename) as native, \
+				self.assertLogs('fman.impl.journal', 'WARNING'):
 			report, confirmed = self.engine.execute(self.captured, entries, rename_no_replace)
 			native.assert_called_once()
 		self.assertEqual((target,), confirmed)
 		self.assertEqual(('IMG_2.txt', 'free0.txt',
 			'Renamed; refresh warning: Notification failed (details unavailable).'), report[0])
 		self.assertEqual(('IMG_10.txt', 'IMG_10.txt', 'Unattempted'), report[1])
-		removed.assert_called_once_with(entries[0].source.url)
-		added.assert_called_once_with(target)
+		record = later.call_args.args[0]
+		self.assertEqual(('moved', entries[0].source.url, target), (record.kind, record.url, record.destination))
 		self.assertFalse((self.root / 'IMG_2.txt').exists())
 		self.assertEqual(b'IMG_2.txt', (self.root / 'free0.txt').read_bytes())
 		self.assertEqual(b'IMG_10.txt', (self.root / 'IMG_10.txt').read_bytes())

@@ -61,13 +61,11 @@ def exercise(context, root, count, output, outcome):
 		gui(lambda: window.input.setText('renamed_{index:05d}{ext}'))
 		wait_for(lambda: not window.pending and window.mapping == tuple(range(count)), 'Mapped preview did not settle')
 		gui(lambda: window.grab().save(str(output)))
-		counts = {'added': 0, 'removed': 0, 'scans': 0}
-		def added(url):
-			counts['added'] += 1
-		def removed(url):
-			counts['removed'] += 1
-		context.mother_fs.file_added.add_callback(added)
-		context.mother_fs.file_removed.add_callback(removed)
+		counts = {'moved': 0, 'scans': 0}
+		def reported(record):
+			if record.kind == 'moved':
+				counts['moved'] += 1
+		context.mother_fs.journal.subscribe(reported)
 		models = gui(lambda: tuple(candidate._widget._model.sourceModel() for candidate in context.window.get_panes()))
 		revisions = gui(lambda: tuple(model._scan_revision for model in models))
 		def heartbeat():
@@ -93,7 +91,7 @@ def exercise(context, root, count, output, outcome):
 		for index in range(count):
 			assert not (root / ('sample_%05d.txt' % index)).exists()
 			assert (root / ('renamed_%05d.txt' % index)).read_text() == 'payload-%d' % index
-		assert counts['added'] == count and counts['removed'] == count
+		assert counts['moved'] == count
 		gap = max((later - earlier for earlier, later in zip(ticks, ticks[1:])), default=0)
 		print(json.dumps(dict(files=count, seconds=round(elapsed, 3), max_heartbeat_ms=round(gap * 1000, 2),
 			notifications=counts, selected=len(pane.get_selected_files()), capture=str(output)), indent=2), flush=True)

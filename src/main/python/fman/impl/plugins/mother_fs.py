@@ -1,29 +1,34 @@
-from fman.impl.util import Event, filenotfounderror
+from fman.impl.journal import Journal, MOVED, REMOVED, describe
+from fman.impl.util import filenotfounderror
 from fman.url import splitscheme, dirname
 from io import UnsupportedOperation
+from threading import Lock
 import logging
 
 class MotherFileSystem:
 	def __init__(self):
 		super().__init__()
-		self.file_added = Event()
-		self.file_removed = Event()
+		# Every change report goes through it (Done/FSPaneArch004.md).
+		self.journal = Journal()
 		self._children = {}
-		# Keep track of children being deleted so file_removed listeners can
-		# call remove_file_changed_callback(...):
-		self._children_being_deleted = {}
 		self._columns = {}
 	def add_child(self, scheme, child):
-		child._file_added.add_callback(self._on_file_added)
-		child._file_removed.add_callback(self._on_file_removed)
+		previous = self._children.get(scheme)
+		if previous is not None and previous is not child:
+			previous._attach(None)
+		child._attach(self.journal)
 		self._children[scheme] = child
 	def remove_child(self, scheme):
 		child = self._children.pop(scheme)
-		child._file_removed.remove_callback(self._on_file_removed)
-		child._file_added.remove_callback(self._on_file_added)
-		self._children_being_deleted[scheme] = child
-		self.file_removed.trigger(scheme)
-		del self._children_being_deleted[scheme]
+		child._attach(None)
+		# Panes in the scheme leave it.
+		self.journal.publish(REMOVED, scheme)
+	def watch(self, url):
+		"""A handle that keeps the provider watching `url` until released; bound to the
+		provider instance, so a provider registered later for the scheme is unaffected."""
+		child, path = self._split(url)
+		child._acquire_watch(path)
+		return _Watch(child, path)
 	def register_column(self, column_name, column):
 		self._columns[column_name] = column
 	def unregister_column(self, column_name):
@@ -126,26 +131,11 @@ class MotherFileSystem:
 		if not result.changed:
 			return result
 		warnings = list(result.notification_warnings)
-		def attempt(callback, *args):
-			try:
-				callback(*args)
-			except BaseException as error:
-				if len(warnings) < 16:
-					try:
-						message = (str(error) or type(error).__name__)[:512]
-					except BaseException:
-						message = 'Notification failed (details unavailable).'
-					warnings.append(message)
-		attempt(self._remove, source_url)
-		attempt(destination_fs.cache.clear, destination_path)
-		for event, url in ((self.file_removed, source_url), (self.file_added, destination_url)):
-			for callback in tuple(event._callbacks):
-				attempt(callback, url)
-		for event, url, forwarding in ((source_fs._file_removed, source_url, self._on_file_removed),
-				(destination_fs._file_added, destination_url, self._on_file_added)):
-			for callback in tuple(event._callbacks):
-				if callback != forwarding:
-					attempt(callback, url)
+		try:
+			failures = source_fs._publish(MOVED, source_path, destination_path)
+		except BaseException as error:
+			failures = [describe(error)]
+		warnings.extend(failures[:16 - len(warnings)])
 		return RenameResult(result.source_url, result.destination_url, True, tuple(warnings))
 	def move_to_trash(self, url):
 		child, path = self._writable(url)
@@ -196,19 +186,6 @@ class MotherFileSystem:
 				except Exception as e:
 					# Don't show previous UnsupportedOperation in traceback.
 					raise e from None
-	def add_file_changed_callback(self, url, callback):
-		child, path = self._split(url)
-		child._add_file_changed_callback(path, callback)
-	def remove_file_changed_callback(self, url, callback):
-		scheme, path = splitscheme(url)
-		try:
-			child = self._children[scheme]
-		except KeyError:
-			try:
-				child = self._children_being_deleted[scheme]
-			except KeyError:
-				raise filenotfounderror(url)
-		child._remove_file_changed_callback(path, callback)
 	def clear_cache(self, url):
 		child, path = self._split(url)
 		child.cache.clear(path)
@@ -217,17 +194,16 @@ class MotherFileSystem:
 		child.notify_file_added(path)
 	def notify_file_changed(self, url):
 		child, path = self._split(url)
-		# Observers must not read metadata cached before the change.
-		child.cache.clear(path)
 		child.notify_file_changed(path)
 	def notify_file_removed(self, url):
 		child, path = self._split(url)
 		child.notify_file_removed(path)
-	def _on_file_added(self, url):
-		self.file_added.trigger(url)
-	def _on_file_removed(self, url):
-		self._remove(url)
-		self.file_removed.trigger(url)
+	def notify_file_moved(self, source_url, destination_url):
+		source_fs, source_path = self._split(source_url)
+		destination_fs, destination_path = self._split(destination_url)
+		if source_fs is not destination_fs:
+			raise ValueError('A move between file systems is reported as a removal and an addition.')
+		source_fs.notify_file_moved(source_path, destination_path)
 	def _split(self, url):
 		scheme, path = splitscheme(url)
 		try:
@@ -242,6 +218,16 @@ class MotherFileSystem:
 		if message and isinstance(message, str):
 			raise UnsupportedOperation(message)
 		return child, path
-	def _remove(self, url):
-		child, path = self._split(url)
-		child.cache.clear(path)
+
+class _Watch:
+	def __init__(self, child, path):
+		self._child, self._path = child, path
+		self._lock = Lock()
+		self._released = False
+	def release(self):
+		"""Once; later calls do nothing."""
+		with self._lock:
+			if self._released:
+				return
+			self._released = True
+		self._child._release_watch(self._path)

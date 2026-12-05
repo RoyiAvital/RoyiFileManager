@@ -369,15 +369,14 @@ class FileAttributesEditorPluginIT(qt_tests.QuickCheckListFixture):
 					scheme = 'file://'
 				mother = MotherFileSystem()
 				mother.add_child('file://', Silent())
-				calls = []
-				for name, folder in (('pane 1', files), ('pane 2', files), ('pane in sub', files / 'sub')):
-					mother.add_file_changed_callback(as_url(folder), lambda url, name=name: calls.append(name))
+				reported = []
+				mother.journal.subscribe(lambda record: reported.append(record.url))
 				attributes = lambda relative: os.lstat(files / relative).st_file_attributes
 				def run(chosen, row, modifiers):
 					pane = Mock()
 					pane.get_path.return_value = as_url(files)
 					pane.get_selected_files.return_value = [as_url(files / name) for name in chosen]
-					calls.clear()
+					reported.clear()
 					with patch('fman.fs._get_mother_fs', return_value=mother), \
 							patch('fman.submit_task', side_effect=lambda task: task()), \
 							patch('fman.show_status_message') as status, patch('fman.show_alert') as alert:
@@ -396,13 +395,15 @@ class FileAttributesEditorPluginIT(qt_tests.QuickCheckListFixture):
 				self.assertIn('2 changed', message)
 				self.assertTrue(attributes('a.txt') & HIDDEN and attributes('sub') & HIDDEN)
 				self.assertFalse(attributes('sub/c.txt') & HIDDEN)
-				self.assertEqual(['pane 1', 'pane 2'], calls)
+				# Each chosen entry is reported.
+				self.assertEqual([as_url(files / 'a.txt'), as_url(files / 'sub')], reported)
 				message = run(('sub',), 2, Qt.ShiftModifier)
 				self.assertIn('4 changed', message)
 				for relative in ('sub', 'sub/c.txt', 'sub/deep', 'sub/deep/d.txt'):
 					self.assertTrue(attributes(relative) & SYSTEM, relative)
 				self.assertFalse(attributes('sub/c.txt') & HIDDEN)
-				self.assertEqual(['pane in sub', 'pane 1', 'pane 2'], calls)
+				# The walked folders when left, then the chosen entry.
+				self.assertEqual([as_url(files / 'sub/deep'), as_url(files / 'sub'), as_url(files / 'sub')], reported)
 			finally:
 				fixture._plugin.unload()
 

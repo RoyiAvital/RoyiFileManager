@@ -71,6 +71,9 @@ Significant additions compared with `fman`:
 > Open an issue for new feature requests.  
 > Feedback is highly appreciated.
 
+> [!IMPORTANT]
+> In `RoyiFileManager` performance is a measurable engineering requirement rather than a marketing statement.
+
 ## Performance
 
 > [!IMPORTANT]

@@ -7,6 +7,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-05
+
+This release focuses on building another step towards the vision of a virtualized file system based on a table object.  
+In this version we built the change journal: every change the application makes is reported once, through one journal, to the panes it concerns.  
+The journal tells which files the application changed, so marks survive a refresh even in folders without file IDs, such as network shares.  
+In the next releases we'll build the _Filter Bar_ on the native table and, later, virtual folders that follow their own operations.
+
+### Added
+
+- Marks survive a refresh in folders without file IDs, such as network shares and FAT or exFAT drives. Only an entry
+  the application changed since the shown listing, or one whose kind, size or modification time differs, loses its
+  mark (every such entry after more than 16,384 reports, if a dropped one may concern the folder). Before, any change
+  in such a folder dropped every mark.
+- Plug-in API: `fman.fs.notify_file_moved(source_url, destination_url)` and `FileSystem.notify_file_moved` report a
+  move or rename within one file system.
+
+### Changed
+
+- Every change report goes through one journal that numbers it and wakes only the panes it concerns. A failing
+  subscriber is logged and no longer fails an operation that has already finished.
+- Archive extraction, unpacking into an existing folder and the File Attributes Editor report the items they changed
+  instead of their folders (the folder above 1,024 items in one folder), so marks on the other items stay.
+- After a refresh that adds or removes a few entries, carrying marks to the new listing by file ID takes 3.1 ms
+  instead of 12-14 ms at 200,000 entries (native pass).
+
+### Fixed
+
+- A pane did not refresh when a file it showed was copied over or touched, until a manual refresh.
+- In a folder without file IDs, a mark stayed on a file the application replaced with one of the same size and date.
+- When the folder a pane shows is removed or moved, finding the nearest existing folder above no longer blocks the
+  operation's worker or the user interface on a slow or offline share.
+
+### Performance
+
+On the reference machine, with 0.23.0 measured in the same session. Carrying marks across a refresh of 200,000
+entries, medians of seven runs. Names are `Document_` and 64 digits: alike in length and start, the worst case for
+checking reported names.
+
+| Measurement, 200,000 entries (time; longest UI pause) | 0.23.0                          | 0.24.0                   |
+| ----------------------------------------------------- | ------------------------------- | ------------------------ |
+| Refresh after one removal, file IDs                   | 26.4; 7.5 ms                    | 17.0; 7.2 ms             |
+| Refresh after one removal, no file IDs                | 0.1; 1.5 ms, every mark dropped | 21.0; 6.6 ms, marks kept |
+| Unchanged rescan after one report, no file IDs        | Not checked                     | 6.7; 1.6 ms              |
+| Unchanged rescan after 16,384 renames, no file IDs    | Not checked                     | 10.9; 2.7 ms             |
+| Unchanged rescan after 16,384 renames, file IDs       | Not checked                     | 1.1; 1.6 ms              |
+
+> [!NOTE]
+> * _Not checked_: 0.23.0 kept every mark of an unchanged folder without checking. Without file IDs, that kept a mark on a file the application replaced with one of the same size and date.
+> * About 10 ms of each refresh after a removal is building the Python result of 200,000 entries.
+> * An unchanged rescan without reports costs nothing more than in 0.23.0. Pane load and refresh times of the performance suite are unchanged, within run-to-run noise.
+
+### Documentation
+
+- [PlugIn.md](PlugIn.md): a Change Notifications section (what to report, and how panes respond), `notify_file_moved`
+  and when entries without file IDs keep their marks.
+
 ## [0.23.0] - 2026-12-05
 
 This release focuses on building another step towards the vision of a virtualized file system based on a table object.  

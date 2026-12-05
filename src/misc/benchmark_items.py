@@ -1,5 +1,5 @@
 """Gauge and parity check for the native scan of `_items` (Done/DirectoryEnumerator001.md,
-Plan/FSPaneArch003.md).
+Done/FSPaneArch003.md).
 
 For each folder, compares the application's scan() from
 core/fs/local/windows/listing.py with a pure-Python reference: the folder's

@@ -237,7 +237,7 @@ class FileListView(
 	def _restore_snapshot_state(self, projection):
 		if self._snapshot_state is None:
 			return
-		previous, entry, old_row, selected, scroll = self._snapshot_state
+		_previous, entry, old_row, selected, scroll = self._snapshot_state
 		self._snapshot_state = None
 		if projection is self._restored_projection:
 			# Unchanged refresh (R03): the rows the view shows are this very
@@ -245,7 +245,7 @@ class FileListView(
 			self._resolve_pending_cursor(projection)
 			return
 		self._restored_projection = projection
-		same = previous is projection.listing or projection.remap is None
+		same = projection.remap is None
 		if not projection.complete and len(selected) > ROW_MAP_LIMIT:
 			projection.complete_rows()
 		def row_of(entry):

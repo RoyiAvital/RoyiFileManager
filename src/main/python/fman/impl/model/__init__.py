@@ -1,10 +1,18 @@
+from fman.impl.journal import GONE, concerns
 from fman.impl.util.qt.thread import run_in_main_thread
 from fman.impl.util.url import is_pardir
 from fman.url import dirname, splitscheme
 from PyQt5.QtCore import pyqtSignal, QIdentityProxyModel, Qt
+from threading import Thread
 
 import errno
 import sip
+
+
+def _discard(observation):
+	"""Close an unused ScanObservation off Qt, as releasing its watch may block."""
+	if observation is not None:
+		Thread(target=observation.close, daemon=True).start()
 
 class SortedFileSystemModel(QIdentityProxyModel):
 
@@ -19,6 +27,7 @@ class SortedFileSystemModel(QIdentityProxyModel):
 	snapshot_about_to_commit = pyqtSignal()
 	snapshot_committed = pyqtSignal(object)
 	_snapshot_ready = pyqtSignal(object, object, object)
+	_location_gone = pyqtSignal(str, object)
 
 	def __init__(self, parent, fs, null_location):
 		super().__init__(parent)
@@ -27,6 +36,11 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		self._filters = []
 		self._navigation_request = None
 		self._location_generation = 0
+		# The shown location as (url, url.lower(), the generation that showed it): the
+		# only state the journal subscriber reads on a reporting thread.
+		self._watched = (null_location, null_location.lower(), 0)
+		# (shown generation, navigation generation) of the latest leave (_leave).
+		self._leaving = None
 		self._closed = False
 		self._extra_columns = {}
 		self._default_columns = ()
@@ -38,17 +52,20 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		self._snapshot_views = LatestJobs(cooperative=True)
 		self._snapshot_icons = None
 		self._snapshot_ready.connect(self._finish_snapshot_navigation, Qt.QueuedConnection)
+		self._location_gone.connect(self._leave, Qt.QueuedConnection)
 		self.destroyed.connect(self._snapshot_scans.close)
 		self.destroyed.connect(self._snapshot_refreshes.close)
 		self.destroyed.connect(self._snapshot_views.close)
 		self.set_location(null_location)
-		self._fs.file_removed.add_callback(self._on_file_removed)
+		self._fs.journal.subscribe(self._on_record)
 	def set_location(
-		self, url, sort_column='', ascending=True, callback=None, onerror=None
+		self, url, sort_column='', ascending=True, callback=None, onerror=None, generation=None
 	):
+		"""`generation`: a navigation already begun on Qt (_leave), else a new one begins."""
 		from fman.impl.navigation import current_request
 		request = current_request()
-		generation = self._begin_navigation(request)
+		if generation is None:
+			generation = self._begin_navigation(request)
 		if request and not request.active:
 			request.cancel()
 			return
@@ -164,9 +181,7 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		url, columns, sort_index, ascending, callback, request, generation, scanner, onerror = arguments
 		listing, observation = result if result is not None else (None, None)
 		if self._closed or generation != self._location_generation or request and not request.active:
-			if observation is not None:
-				from threading import Thread
-				Thread(target=observation.close, daemon=True).start()
+			_discard(observation)
 			return
 		if error is not None:
 			if request:
@@ -198,9 +213,11 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		if generation is not None and generation != self._location_generation:
 			if request:
 				request.cancel()
+			_discard(observation)
 			return
 		if request and not request.active:
 			request.cancel()
+			_discard(observation)
 			return
 		self._default_columns = tuple(columns)
 		columns = self._with_extra_columns(url, columns)
@@ -231,6 +248,7 @@ class SortedFileSystemModel(QIdentityProxyModel):
 					request.cancel()
 		self.setSourceModel(new_model)
 		self._connect_signals(new_model)
+		self._watched = (url, url.lower(), self._location_generation)
 		self.location_changed.emit(url)
 		order = Qt.AscendingOrder if ascending else Qt.DescendingOrder
 		self.sort_order_changed.emit(sort_col_index, order)
@@ -285,7 +303,7 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		if self._snapshot_icons is not None:
 			self._snapshot_icons.close()
 		self.sourceModel().shutdown()
-		self._fs.file_removed.remove_callback(self._on_file_removed)
+		self._fs.journal.unsubscribe(self._on_record)
 	def setSourceModel(self, model):
 		# Without this call, #sourceModel() sometimes returns None on Arch:
 		sip.transferto(model, None)
@@ -322,29 +340,52 @@ class SortedFileSystemModel(QIdentityProxyModel):
 	def find_rows(self, urls):
 		# An identity proxy: source rows are its rows.
 		return self.sourceModel().find_rows(urls)
-	def _on_file_removed(self, url):
-		if is_pardir(url, self.get_location()):
-			dir_ = dirname(url)
-			if dir_ == url:
-				self.set_location(self._null_location)
-			else:
-				try:
-					self.set_location(dir_)
-				except OSError:
-					# In a perfect world, would like to only handle
-					# FileNotFoundError here. But there can of course also be
-					# other reasons. For example, when on a network share on
-					# Windows, we may get a PermissionError trying to list a
-					# parent directory we don't have access to. So catch all
-					# OSErrors and in the worst case go to null://.
-					self._on_file_removed(dir_)
+	def _on_record(self, record):
+		# On the reporting thread: reads only the immutable snapshot of the shown location.
+		location, key, generation = self._watched
+		if concerns(record, location, key) is GONE:
+			try:
+				self._location_gone.emit(record.url, generation)
+			except RuntimeError:
+				pass # Qt object already deleted
+	def _on_location_disappeared(self, url):
+		self._leave(url, self._watched[2])
+	def _leave(self, url, generation):
+		"""The location `generation` showed, or a folder above it, is gone: go to the nearest
+		existing folder above. The navigation begins here, on Qt, so a later one replaces
+		it; one per shown location until another navigation replaces it."""
+		location, _key, shown = self._watched
+		if self._closed or generation != shown or not is_pardir(url, location) \
+			or self._leaving == (shown, self._location_generation):
+			return
+		navigation = self._begin_navigation(None)
+		if navigation is not None:
+			self._leaving = shown, navigation
+			Thread(target=self._go_up, args=(url, navigation), daemon=True).start()
+	def _go_up(self, url, generation):
+		# On a worker: resolving a folder can block (an offline share).
+		def onerror(error, failed):
+			# In a perfect world, would like to only handle FileNotFoundError here. But
+			# on a network share, listing a parent we have no access to can raise a
+			# PermissionError, for example. So go up on any OSError, at worst to null://.
+			if not isinstance(error, OSError):
+				raise error
+			parent = dirname(failed)
+			return self._null_location if parent == failed else parent
+		target = dirname(url)
+		try:
+			self.set_location(self._null_location if target == url else target, onerror=onerror,
+				generation=generation)
+		except RuntimeError:
+			if not sip.isdeleted(self):
+				raise
 	def _connect_signals(self, model):
 		# Would prefer signal.connect(self.signal.emit) here. But PyQt doesn't
 		# support it. So we need Python wrappers "_emit_...":
 		model.location_loaded.connect(self._emit_location_loaded)
 		model.all_rows_loaded.connect(self._emit_all_rows_loaded)
 		model.files_changed.connect(self._emit_files_changed)
-		model.location_disappeared.connect(self._on_file_removed)
+		model.location_disappeared.connect(self._on_location_disappeared)
 		model.file_renamed.connect(self._emit_file_renamed)
 		model.files_dropped.connect(self._emit_files_dropped)
 		model.sort_order_changed.connect(self._emit_sort_order_changed)
@@ -361,7 +402,7 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		model.location_loaded.disconnect(self._emit_location_loaded)
 		model.all_rows_loaded.disconnect(self._emit_all_rows_loaded)
 		model.files_changed.disconnect(self._emit_files_changed)
-		model.location_disappeared.disconnect(self._on_file_removed)
+		model.location_disappeared.disconnect(self._on_location_disappeared)
 		model.file_renamed.disconnect(self._emit_file_renamed)
 		model.files_dropped.disconnect(self._emit_files_dropped)
 		model.sort_order_changed.disconnect(self._emit_sort_order_changed)

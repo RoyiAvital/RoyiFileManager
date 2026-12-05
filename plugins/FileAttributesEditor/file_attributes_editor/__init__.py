@@ -82,8 +82,8 @@ def _title(entries, folders):
 	return 'Attributes: %d items%s' % (len(entries), suffix)
 
 
-def _notify(folder):
-	fs.notify_file_changed(as_url(folder))
+def _notify(path):
+	fs.notify_file_changed(as_url(path))
 
 
 class _Capture(fman.Task):

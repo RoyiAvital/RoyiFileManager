@@ -741,7 +741,7 @@ static METHODS: [PyMethodDef; 14] = [
     method!(tables::folders, c"folders", c"folders(table) -> bytes of uint32 entry indices, in Name order"),
     method!(tables::find, c"find", c"find(table, name) -> entry index, or -1"),
     method!(tables::equal, c"equal", c"equal(table, other) -> bool"),
-    method!(tables::reconcile, c"reconcile", c"reconcile(previous, current) -> dict | None"),
+    method!(tables::reconcile, c"reconcile", c"reconcile(previous, current[, touched]) -> dict | None"),
     method!(natural_keys, c"natural_keys", c"natural_keys(names, is_dir, ascending) -> tuple[str]"),
     method!(parse_batches, c"parse_batches", c"parse_batches(batches, link_tags) -> 8 columns"),
     PyMethodDef { name: std::ptr::null(), method: std::ptr::null(), flags: 0, doc: std::ptr::null() },
@@ -750,7 +750,7 @@ static METHODS: [PyMethodDef; 14] = [
 static mut DEFINITION: PyModuleDef = PyModuleDef {
     base: PyModuleDefBase { refcount: 1, kind: null_mut(), init: std::ptr::null(), index: 0, copy: null_mut() },
     name: c"_items".as_ptr(),
-    doc: c"Native item tables (Plan/FSPaneArch003.md).".as_ptr(),
+    doc: c"Native item tables (Done/FSPaneArch003.md).".as_ptr(),
     size: -1,
     methods: &METHODS as *const PyMethodDef,
     slots: null_mut(),

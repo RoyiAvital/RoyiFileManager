@@ -5,6 +5,7 @@ loop. The optional qt_runner provides that event loop for the whole suite.
 """
 
 from fman.impl.util.qt.thread import run_in_thread
+from fman_integrationtest import use_windows_fonts
 from fman_integrationtest.impl.model.test___init__ import \
 	SortedFileSystemModelAT
 from fman_integrationtest.impl.util.qt.test_thread import RunInThreadAT
@@ -3638,14 +3639,13 @@ class SnapshotFilterBarIT(FilterBarIT):
 	def test_committed_content_and_reload_counts(self):
 		from fman.url import as_url
 		pane = self.panes[0]
-		model = self.run_in_app(pane._model.sourceModel)
 		self.set_query('.py$')
 		new_file = self.root / 'unmatched.txt'
 		new_file.write_bytes(b'')
-		model.notify_file_added(as_url(new_file))
+		self.filesystem.notify_file_added(as_url(new_file))
 		self.assertEqual('Filter ".py$": 1 of 6 items', self.status())
 		new_file.unlink()
-		model.notify_file_removed(as_url(new_file))
+		self.filesystem.notify_file_removed(as_url(new_file))
 		self.assertEqual('Filter ".py$": 1 of 5 items', self.status())
 		(self.root / 'other.py').write_bytes(b'')
 		pane.reload()
@@ -3671,6 +3671,235 @@ class SnapshotFilterBarIT(FilterBarIT):
 			self.filesystem.notify_file_added(as_url(late))
 		self.drain(pane)
 		self.assertEqual(before + 2, self.run_in_app(pane._model.rowCount))
+
+	def _weak_marks(self, pane):
+		"""Rescan without file IDs (the os.scandir fallback), then mark a.txt and b.txt."""
+		from fman.url import as_url
+		from unittest.mock import patch
+		self.enterContext(patch('core.fs.local.windows.listing.scan', return_value=None))
+		for name in ('a.txt', 'b.txt'):
+			(self.root / name).write_bytes(b'same')
+		pane.reload()
+		self.drain(pane)
+		urls = [as_url(self.root / name) for name in ('a.txt', 'b.txt')]
+		pane.select(urls)
+		self.assertEqual(urls, sorted(pane.get_selected_files()))
+		return urls
+
+	def _replace(self, name, report=True):
+		"""Rewrite a file keeping its size and modification time: only the report tells."""
+		from fman.url import as_url
+		import os
+		path = self.root / name
+		stat = path.stat()
+		path.write_bytes(bytes(reversed(path.read_bytes())))
+		os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+		if report:
+			self.filesystem.notify_file_changed(as_url(path))
+
+	def _wait_for(self, condition):
+		from time import monotonic
+		deadline = monotonic() + 5
+		while monotonic() < deadline:
+			if self.run_in_app(condition):
+				return
+		self.fail('Condition not reached')
+
+	def test_marks_without_file_ids_stay_on_untouched_names_only(self):
+		from fman.impl.model.file_watcher import deferred_refresh
+		from fman.url import as_url
+		import os
+		pane = self.panes[0]
+		a, b = self._weak_marks(pane)
+		added = self.root / 'added.txt'
+		added.write_bytes(b'')
+		self.filesystem.notify_file_added(as_url(added))
+		self.drain(pane)
+		self.assertEqual([a, b], sorted(pane.get_selected_files()))
+		self._replace('b.txt')
+		self.drain(pane)
+		self.assertEqual([a], pane.get_selected_files())
+		# Renamed, then a new file under the old name with the same values, in one refresh.
+		with deferred_refresh():
+			moved = self.root / 'moved.txt'
+			self.assertTrue(self.filesystem.rename_no_replace(a, as_url(moved)).changed)
+			(self.root / 'a.txt').write_bytes(b'same')
+			stat = moved.stat()
+			os.utime(self.root / 'a.txt', ns=(stat.st_atime_ns, stat.st_mtime_ns))
+			self.filesystem.notify_file_added(a)
+		self.drain(pane)
+		self.assertEqual([], pane.get_selected_files())
+
+	def test_marks_without_file_ids_see_reports_before_during_and_after_the_check(self):
+		from core.fs.local import LocalFileSystem
+		from threading import Event
+		from unittest.mock import patch
+		import fman.impl.model.listing as listing
+		pane = self.panes[0]
+		a, b = self._weak_marks(pane)
+		scan, keeps = LocalFileSystem._scan_entries, listing._keeps_rows
+		for moment in ('before the scan', 'during the scan', 'after the check'):
+			with self.subTest(moment):
+				pane.select([a, b])
+				entered, release = Event(), Event()
+				def pause():
+					entered.set()
+					if not release.wait(5):
+						raise TimeoutError('Not released')
+				def paused_scan(provider, *args):
+					pause()
+					return scan(provider, *args)
+				def paused_check(*args):
+					result = keeps(*args)
+					pause()
+					return result
+				if moment == 'before the scan':
+					self._replace('b.txt')
+				else:
+					target = (LocalFileSystem, '_scan_entries', paused_scan) if moment == 'during the scan' \
+						else (listing, '_keeps_rows', paused_check)
+					with patch.object(*target):
+						try:
+							pane.reload()
+							self.assertTrue(entered.wait(5))
+							self._replace('b.txt')
+						finally:
+							release.set()
+						self.drain(pane)
+				self.drain(pane)
+				self.assertEqual([a], pane.get_selected_files())
+
+	def test_a_report_while_a_projection_is_pending_still_drops_its_mark(self):
+		from fman.url import as_url
+		from threading import Event
+		from unittest.mock import patch
+		import fman.impl.model.listing as listing
+		pane = self.panes[0]
+		a, b = self._weak_marks(pane)
+		model = self.run_in_app(pane._model.sourceModel)
+		project = listing.project
+		entered, release = Event(), Event()
+		def paused(shown, *args, **kwargs):
+			result = project(shown, *args, **kwargs)
+			if not entered.is_set() and 'added.txt' in tuple(shown.names):
+				entered.set()
+				if not release.wait(5):
+					raise TimeoutError('Not released')
+			return result
+		with patch.object(listing, 'project', paused):
+			try:
+				scans = self.run_in_app(lambda: model._scan_revision)
+				added = self.root / 'added.txt'
+				added.write_bytes(b'')
+				self.filesystem.notify_file_added(as_url(added))
+				# The projection of the listing with added.txt reconciled the marks, then waits.
+				self.assertTrue(entered.wait(5))
+				self._replace('b.txt')
+				self._wait_for(lambda: model._scan_revision >= scans + 2 and not model._scanning and not model._dirty)
+			finally:
+				release.set()
+			self.drain(pane)
+		self.assertEqual([a], pane.get_selected_files())
+
+	def test_a_listing_object_reused_by_the_provider_still_drops_a_reported_mark(self):
+		from core.fs.local import LocalFileSystem
+		from unittest.mock import patch
+		scan, returned = LocalFileSystem._scan_entries, {}
+		def reused(provider, path, *args):
+			result = scan(provider, path, *args)
+			if returned.get(path) == result:
+				return returned[path]
+			returned[path] = result
+			return result
+		self.enterContext(patch.object(LocalFileSystem, '_scan_entries', reused))
+		pane = self.panes[0]
+		a, b = self._weak_marks(pane)
+		model = self.run_in_app(pane._model.sourceModel)
+		shown = self.run_in_app(lambda: model._displayed)
+		self._replace('b.txt')
+		self.drain(pane)
+		self.assertIs(shown, self.run_in_app(lambda: model._displayed))
+		self.assertEqual([a], pane.get_selected_files())
+
+	def test_marks_without_file_ids_go_when_a_report_about_their_folder_left_the_window(self):
+		from fman.impl.journal import WINDOW
+		from fman.impl.model.file_watcher import deferred_refresh
+		from fman.url import as_url
+		pane = self.panes[0]
+		a, b = self._weak_marks(pane)
+		elsewhere = as_url(self.root / 'elsewhere')
+		def overflow():
+			# One record more than the window holds, so the oldest leave it.
+			for index in range(WINDOW + 8):
+				self.filesystem.journal.publish('added', '%s/%d' % (elsewhere, index))
+		# Records about another folder only: the marks stay.
+		overflow()
+		pane.reload()
+		self.drain(pane)
+		self.assertEqual([a, b], sorted(pane.get_selected_files()))
+		# A report about this folder left the window: only marks with file IDs could stay.
+		with deferred_refresh():
+			self._replace('b.txt')
+			overflow()
+		self.drain(pane)
+		self.assertEqual([], pane.get_selected_files())
+
+	def test_a_stale_leave_never_replaces_a_later_navigation(self):
+		from fman.impl.model import SortedFileSystemModel
+		from fman.url import as_url
+		from threading import Event
+		from unittest.mock import patch
+		pane = self.panes[0]
+		shown, other = self.root / 'shown', self.root / 'other'
+		shown.mkdir()
+		other.mkdir()
+		self.navigate(pane, shown)
+		go_up, calls, errors = SortedFileSystemModel._go_up, [], []
+		entered, release, done = Event(), Event(), Event()
+		def paused(model, url, generation):
+			calls.append(url)
+			entered.set()
+			release.wait(5)
+			try:
+				go_up(model, url, generation)
+			except BaseException as error:
+				errors.append(error)
+			finally:
+				done.set()
+		with patch.object(SortedFileSystemModel, '_go_up', paused):
+			try:
+				shown.rmdir()
+				self.filesystem.notify_file_removed(as_url(shown))
+				self.assertTrue(entered.wait(5))
+				# One leave per shown location.
+				self.filesystem.notify_file_removed(as_url(shown))
+				self.navigate(pane, other)
+				shown.mkdir()
+				self.navigate(pane, shown)
+			finally:
+				release.set()
+			self.assertTrue(done.wait(5))
+		self.drain(pane)
+		self.assertEqual(([as_url(shown)], []), (calls, errors))
+		self.assertEqual(as_url(shown), pane.get_location())
+
+	def test_leave_work_ends_quietly_on_a_closed_or_deleted_pane_model(self):
+		from fman.impl.model import SortedFileSystemModel
+		from fman.url import as_url
+		import sip
+		for ending in ('shutdown', 'delete'):
+			with self.subTest(ending):
+				model = self.run_in_app(lambda: SortedFileSystemModel(None, self.filesystem, 'null://'))
+				if ending == 'shutdown':
+					self.run_in_app(model.shutdown)
+				else:
+					def delete():
+						model.sourceModel().shutdown()
+						sip.delete(model)
+					self.run_in_app(delete)
+					self.filesystem.journal.unsubscribe(model._on_record)
+				# On this thread, as on the leave worker.
+				model._go_up(as_url(self.root / 'gone'), 1)
 
 	def test_two_panes_and_unfiltered_noop(self):
 		from unittest.mock import patch
@@ -3763,8 +3992,7 @@ class SnapshotFilterBarIT(FilterBarIT):
 		self.assertEqual(as_url(nested / 'report.new'), pane.get_file_under_cursor())
 		new_file = nested / 'nonmatching.txt'
 		new_file.write_bytes(b'')
-		model = self.run_in_app(pane._model.sourceModel)
-		model.notify_file_added(as_url(new_file))
+		self.filesystem.notify_file_added(as_url(new_file))
 		self.drain(pane)
 		self.assertEqual('Filter "re": 1 of 3 items', self.status())
 		self.window.show_status_message('Another command')
@@ -11562,6 +11790,7 @@ class _QtApp:
 		if QApplication.instance() is not None:
 			cls._app = QApplication.instance()
 			return
+		use_windows_fonts()
 		cls._app = QApplication([])
 		cls._app.setQuitOnLastWindowClosed(False)
 	@classmethod

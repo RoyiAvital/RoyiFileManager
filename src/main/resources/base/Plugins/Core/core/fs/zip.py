@@ -544,6 +544,19 @@ class _DestinationExists(FileExistsError):
 		super().__init__('Destination already exists: ' + name)
 		self.errno = EEXIST
 
+# Above this many items in one folder, the folder is reported instead (Done/FSPaneArch004.md).
+_REPORTED_ITEMS = 1024
+
+def _report(fman_fs, placed):
+	"""Report placed items, {folder: [(OS path, replaced)]}, to the panes: each item, or the
+	folder when it holds more than _REPORTED_ITEMS of them."""
+	for folder, items in placed.items():
+		if len(items) > _REPORTED_ITEMS:
+			fman_fs.notify_file_changed(as_url(folder))
+			continue
+		for path, replaced in items:
+			(fman_fs.notify_file_changed if replaced else fman_fs.notify_file_added)(as_url(path))
+
 class Extract(_7zipTaskWithProgress):
 	"""Extract from one archive with one 7-Zip run, then move the output into place.
 
@@ -616,7 +629,7 @@ class Extract(_7zipTaskWithProgress):
 				args += ['-ssc', '-scsUTF-8', '-i@' + _write_list(Path(temporary.name, 'names.txt'), names)]
 			self._extract(args, 90)
 			self.check_canceled()
-			folders = {}
+			placed = {}
 			failures = []
 			attempted = 0
 			try:
@@ -641,12 +654,11 @@ class Extract(_7zipTaskWithProgress):
 						reason = 'not extracted' if not os.path.lexists(source) else error.strerror or str(error)
 						failures.append('%s: %s' % (os.path.basename(destination), reason))
 						continue
-					folders.setdefault(os.path.dirname(destination), None)
+					placed.setdefault(os.path.dirname(destination), []).append((destination, replaces))
 					self._advance(90 + 10 * (index + 1) // len(self._pairs), 99)
 			finally:
 				# Also when publishing stops early, panes must show what was moved.
-				for folder in folders:
-					self._fman_fs.notify_file_changed(as_url(folder))
+				_report(self._fman_fs, placed)
 			self.set_progress(self.get_size())
 			self._report_links(len(links))
 			if failures:
@@ -678,7 +690,7 @@ class Extract(_7zipTaskWithProgress):
 				raise OSError(EIO, 'Archive output is not an ordinary directory')
 			self.check_canceled()
 			if into:
-				moved = False
+				moved = []
 				try:
 					for name in os.listdir(output):
 						self.check_canceled()
@@ -686,10 +698,9 @@ class Extract(_7zipTaskWithProgress):
 							os.rename(os.path.join(output, name), os.path.join(destination, name))
 						except OSError as error:
 							raise OSError(error.errno, '%s: %s' % (name, error.strerror or error)) from error
-						moved = True
+						moved.append((os.path.join(destination, name), False))
 				finally:
-					if moved:
-						fman.fs.notify_file_changed(as_url(destination))
+					_report(fman.fs, {destination: moved})
 			else:
 				# The folders between the existing one and the destination, top first.
 				created = []

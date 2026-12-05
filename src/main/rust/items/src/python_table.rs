@@ -1,4 +1,4 @@
-//! Tables and Python (Plan/FSPaneArch003.md): `build` turns a Listing's
+//! Tables and Python (Done/FSPaneArch003.md): `build` turns a Listing's
 //! columns into a table, with the validation messages of `fman.listing`;
 //! the other functions read a table: whole columns, single values, sorts,
 //! filters, name lookups, equality and reconciliation. A child module of
@@ -15,7 +15,7 @@
 
 use super::*;
 use crate::segment::{Text, Texts, MAX_UNITS, MISSING, SEG_SHIFT};
-use crate::table::{has_duplicates, name_index, reconcile as reconciled, vector, Extra, Key};
+use crate::table::{has_duplicates, name_index, reconcile as reconciled, vector, Extra, Key, Touched};
 
 /// The module constants that name fields; `EXTRA + i` is provider column `i`.
 pub(super) const FIELDS: [(&CStr, c_long); 10] = [(c"NAMES", 0), (c"DISPLAY_NAMES", 1), (c"IS_DIR", 2),
@@ -627,17 +627,39 @@ pub(super) unsafe extern "C" fn equal(_module: *mut PyObject, args: *const *mut 
     })
 }
 
-/// reconcile(previous, current) -> {old entry: new entry} | None: the pairs
-/// that may carry marks and the cursor across a refresh, None when every
-/// entry keeps its index (`fman.listing.reconcile`).
+/// reconcile(previous, current[, touched]) -> {old entry: new entry} | None:
+/// the pairs that may carry marks and the cursor across a refresh, None when
+/// every entry keeps its index (`fman.listing.reconcile`). `touched`: None, or
+/// a sequence of names that turns on pairing by name; a name no table could
+/// hold turns it off again, the safe side. The names are read only when an
+/// entry of `previous` lacks a verifiable identity; under the GIL they are
+/// only copied, in time slices, and hashed without it.
 pub(super) unsafe extern "C" fn reconcile(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t)
     -> *mut PyObject {
     boundary(|| unsafe {
-        let [previous, current] = *arguments::<2>(args, count, c"reconcile() takes 2 arguments")?;
-        let (previous, current) = (table_of(previous)?.clone(), table_of(current)?.clone());
+        if count != 2 && count != 3 {
+            return Err(Error::Type(c"reconcile() takes 2 or 3 arguments"));
+        }
+        let args = std::slice::from_raw_parts(args, count as usize);
+        let (previous, current) = (table_of(args[0])?.clone(), table_of(args[1])?.clone());
+        let names = match args.get(2) {
+            Some(&names) if names != globals().none => {
+                let names = sequence(names)?;
+                let weak = PyTuple_Size(names.0) == 0 || {
+                    let _released = Released::new();
+                    previous.has_unverifiable()
+                };
+                if weak { touched_texts(&names)? } else { None }
+            }
+            _ => None,
+        };
         let pairs = {
             let _released = Released::new();
-            reconciled(&previous, &current)
+            let touched = match &names {
+                Some((bytes, spans)) => Some(touched_of(bytes, spans)?),
+                None => None,
+            };
+            reconciled(&previous, &current, touched.as_ref())
         }?;
         let Some(pairs) = pairs else { return Ok(new_none()) };
         let result = Owned::new(PyDict_New())?;
@@ -652,4 +674,43 @@ pub(super) unsafe extern "C" fn reconcile(_module: *mut PyObject, args: *const *
         }
         Ok(result.into_raw())
     })
+}
+
+/// The stored texts of touched names, concatenated, with each one's end and
+/// storage (true for Latin-1); None when a name is not a text a table could
+/// hold, so it cannot be compared.
+unsafe fn touched_texts(names: &Owned) -> Result<Option<(Vec<u8>, Vec<(usize, bool)>)>> {
+    unsafe {
+        let total = PyTuple_Size(names.0) as usize;
+        let (mut points, mut encoded) = (Vec::new(), Vec::new());
+        let (mut bytes, mut spans) = (Vec::new(), vector(total)?);
+        let mut slices = Slices::new();
+        for index in 0..total {
+            let Some(text) = stored_text(PyTuple_GetItem(names.0, index as Py_ssize_t), &mut points, &mut encoded)? else {
+                return Ok(None);
+            };
+            let (stored, latin1) = match text {
+                Text::Latin1(stored) => (stored, true),
+                Text::Utf16(stored) => (stored, false),
+            };
+            bytes.try_reserve(stored.len()).map_err(|_| Failure::Memory)?;
+            bytes.extend_from_slice(stored);
+            spans.push((bytes.len(), latin1));
+            slices.tick(1 + stored.len() / 64);
+        }
+        Ok(Some((bytes, spans)))
+    }
+}
+
+/// Touched names from `touched_texts`: without the GIL.
+fn touched_of(bytes: &[u8], spans: &[(usize, bool)]) -> std::result::Result<Touched, Failure> {
+    let mut touched = Touched::new();
+    let mut start = 0;
+    for &(end, latin1) in spans {
+        let stored = &bytes[start..end];
+        touched.insert(if latin1 { Text::Latin1(stored) } else { Text::Utf16(stored) })?;
+        start = end;
+    }
+    touched.seal()?;
+    Ok(touched)
 }
