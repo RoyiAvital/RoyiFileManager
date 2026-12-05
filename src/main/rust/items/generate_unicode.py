@@ -1,6 +1,6 @@
 """Write src/unicode.rs: the Unicode tables natural keys need, from this Python.
 
-    python src/main/rust/fsenum/generate_unicode.py [--check]
+    python src/main/rust/items/generate_unicode.py [--check]
 
 Natural keys must equal fman.impl.util.natural.natural_key for every name, so
 the tables come from the interpreter the application ships with, not from
@@ -12,7 +12,7 @@ Rust's own Unicode data:
 * decimal digits (re's \\d): str.isdecimal() and unicodedata.decimal().
 
 --check exits 1 when src/unicode.rs differs from what this Python generates.
-Rebuild _fsenum.pyd after regenerating (README.md).
+Rebuild _items.pyd after regenerating (README.md).
 """
 
 import argparse

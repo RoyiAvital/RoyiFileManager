@@ -1,11 +1,15 @@
-//! `_fsenum`: native NTFS/ReFS folder tables (Done/DirectoryEnumerator001.md).
+//! `_items`: native item tables (Plan/FSPaneArch003.md).
+//!
+//! Every `Listing` holds one table: an immutable column store of its entries,
+//! filled by a scan or built from Python columns, and its Name order. Python
+//! objects are created only for what is read.
 //!
 //! A scan runs as a pipeline: the enumerator thread reads and validates the
 //! folder's records (pipeline.rs), the key thread builds natural keys and the
 //! Name order while later records are still being read (keys.rs, sort.rs),
-//! and the calling thread creates the `Listing` objects from finished
-//! segments (python.rs). The result is a `Listing` plus a native table that
-//! keeps the order, so the pane does not sort 200,000 names in Python.
+//! and the calling thread waits with the GIL released (python.rs). Queries on
+//! a table (sort by any field, filters, name lookup, equality, reconciliation)
+//! are in table.rs; python_table.rs builds tables from Python and reads them.
 //!
 //! Read-only: the module opens folders and links for attribute reads only.
 
@@ -14,6 +18,7 @@ pub mod pipeline;
 pub mod record;
 pub mod segment;
 pub mod sort;
+pub mod table;
 pub mod unicode;
 pub mod win;
 

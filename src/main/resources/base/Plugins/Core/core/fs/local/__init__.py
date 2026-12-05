@@ -32,8 +32,8 @@ class LocalFileSystem(FileSystem):
 
 	def __init__(self):
 		super().__init__()
-		# The last native Listing of each location, so a rescan can reuse its
-		# objects; weak, so it never keeps a snapshot alive.
+		# The last scanned Listing of each location, so an unchanged rescan
+		# returns it; weak, so it never keeps a snapshot alive.
 		self._native_listings = WeakValueDictionary()
 		self._native_listings_lock = Lock()
 	def get_default_columns(self, path):
@@ -75,15 +75,8 @@ class LocalFileSystem(FileSystem):
 				modified.append(metadata.st_mtime_ns)
 				attributes.append(getattr(own, 'st_file_attributes', 2 if entry.name.startswith('.') else 0))
 		check_canceled()
-		location = self.scheme + path
-		if len(set(names)) != len(names):
-			# Not expected from one OS enumeration; let validation report it.
-			return Listing.create(location, names, is_dir=directories,
-				sizes=sizes, mtimes_ns=modified, attributes=attributes)
-		count = len(names)
-		# scandir names and Core-built columns already satisfy Listing's checks.
-		return Listing._trusted(location, tuple(names), tuple(directories), tuple(sizes),
-			tuple(modified), tuple(attributes), (0,) * count, bytes(16 * count), (0, bytes(16)))
+		return Listing.create(self.scheme + path, names, is_dir=directories, sizes=sizes, mtimes_ns=modified,
+			attributes=attributes)
 	def exists(self, path):
 		os_path = self._url_to_os_path(path)
 		return self._isabs(os_path) and Path(os_path).exists()

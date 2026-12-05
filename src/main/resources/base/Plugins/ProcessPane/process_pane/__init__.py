@@ -1,5 +1,6 @@
 from fman import DirectoryPaneCommand, DirectoryPaneListener, Task, YES, NO, show_alert, show_status_message, submit_task
 from fman.fs import FileSystem, Column, query
+from fman.impl.model.listing import TableField
 from fman.ui import QuickTableColumn, QuickTableRow, show_quick_table
 from fman.url import splitscheme
 from .processes import ProcessError, Snapshot, WindowsApi, get_provider
@@ -59,12 +60,11 @@ class Processes(FileSystem):
 
 class Pid(Column):
 	display_name = 'PID'
+	# Sorted natively (Plan/FSPaneArch003.md).
+	field = TableField(('extra', 'pid'))
 
 	def text(self, listing, index):
-		return str(listing.column('pid')[index])
-
-	def keys(self, listing, ascending):
-		return listing.column('pid')
+		return str(listing.column_at('pid', index))
 
 
 

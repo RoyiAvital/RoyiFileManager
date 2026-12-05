@@ -55,6 +55,11 @@ def get_value(url):
 	return format_result(result), size
 
 
+def is_enabled():
+	service = _service
+	return service is not None and service._active and service.enabled
+
+
 class _Delivery(QObject):
 	changed = pyqtSignal(int, object)
 

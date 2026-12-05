@@ -40,7 +40,16 @@ class StubDirectoryPaneWidget:
 			self._location = url
 			self._columns = self._fs.get_columns(url)
 			listing = self._fs.scan(url, lambda: None)
-			keys = [(column.keys(listing, True), column.keys(listing, False)) for column in self._columns]
+			from fman.impl.model.listing import sort_order
+			keys = []
+			for column in self._columns:
+				ranks = []
+				for ascending in (True, False):
+					rank = [0] * len(listing)
+					for position, entry in enumerate(sort_order(listing, column, ascending)):
+						rank[entry] = position
+					ranks.append(rank)
+				keys.append(ranks)
 			self._rows = [
 				(join(url, name), listing.is_dir[index], [
 					(column.text(listing, index), ascending[index], descending[index])

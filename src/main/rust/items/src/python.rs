@@ -1,26 +1,30 @@
 //! The CPython side (limited API, python3.dll): the calling thread of a scan
-//! (P) and the module functions. Every exported function runs under
-//! `boundary`, which turns a Rust panic into RuntimeError, because PyO3-style
-//! PanicException (a BaseException) would bypass the scan workers' handlers.
+//! and the module functions; python_table.rs builds tables from Python columns
+//! and reads them. Every exported function runs under `boundary`, which turns
+//! a Rust panic into RuntimeError, because PyO3-style PanicException (a
+//! BaseException) would bypass the scan workers' handlers.
 //!
-//! P holds the GIL only to create objects, at most BUDGET at a time, then
-//! releases it and sleeps briefly so the Qt thread can paint: a bare release
-//! does not hand the GIL over (Done/FSPaneArch002.md R04, LatestJobs).
+//! Work that holds the GIL over many objects hands it to the Qt thread about
+//! every BUDGET and sleeps briefly so Qt can paint: a bare release does not
+//! hand the GIL over (Done/FSPaneArch002.md R04, LatestJobs).
 
 #![allow(non_snake_case, non_camel_case_types, clippy::missing_safety_doc)]
 
-use crate::keys::{self, Points, Scratch, Wtf8};
+use crate::keys::{self, Points, Scratch};
 use crate::pipeline::{self, Request, Shared};
-use crate::record::{self, filetime_ns, HEADER};
-use crate::segment::{Name, Segment, Table, Values, SEG, SEG_SHIFT};
-use crate::sort::Sorter;
-use crate::win::{format_message, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT};
+use crate::record::{self, HEADER};
+use crate::segment::{Segment, Table, Values, SEG};
+use crate::table::name_order;
+use crate::win::{format_message, FILE_ATTRIBUTE_REPARSE_POINT};
 use crate::Failure;
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::null_mut;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+
+#[path = "python_table.rs"]
+mod tables;
 
 type Py_ssize_t = isize;
 
@@ -105,14 +109,14 @@ unsafe extern "C" {
     fn PyErr_NoMemory() -> *mut PyObject;
     fn PyErr_Occurred() -> *mut PyObject;
     fn PyErr_Clear();
-    fn PyErr_GetRaisedException() -> *mut PyObject;
-    fn PyErr_SetRaisedException(exception: *mut PyObject);
     fn PyEval_SaveThread() -> *mut PyThreadState;
     fn PyEval_RestoreThread(state: *mut PyThreadState);
     fn PyLong_FromLongLong(value: i64) -> *mut PyObject;
     fn PyLong_FromUnsignedLongLong(value: u64) -> *mut PyObject;
-    fn PyLong_FromString(text: *const c_char, end: *mut *mut c_char, base: c_int) -> *mut PyObject;
     fn PyLong_AsUnsignedLong(object: *mut PyObject) -> c_ulong;
+    fn PyLong_AsLongLongAndOverflow(object: *mut PyObject, overflow: *mut c_int) -> i64;
+    fn PyFloat_FromDouble(value: f64) -> *mut PyObject;
+    fn PyFloat_AsDouble(object: *mut PyObject) -> f64;
     fn PyBool_FromLong(value: c_long) -> *mut PyObject;
     fn PyUnicode_DecodeLatin1(text: *const c_char, size: Py_ssize_t, errors: *const c_char) -> *mut PyObject;
     fn PyUnicode_DecodeUTF16(text: *const c_char, size: Py_ssize_t, errors: *const c_char,
@@ -123,6 +127,7 @@ unsafe extern "C" {
     fn PyUnicode_FromString(text: *const c_char) -> *mut PyObject;
     fn PyUnicode_AsWideCharString(object: *mut PyObject, size: *mut Py_ssize_t) -> *mut u16;
     fn PyUnicode_AsUCS4(object: *mut PyObject, buffer: *mut u32, length: Py_ssize_t, copy_null: c_int) -> *mut u32;
+    fn PyUnicode_AsUTF8AndSize(object: *mut PyObject, size: *mut Py_ssize_t) -> *const c_char;
     fn PyUnicode_GetLength(object: *mut PyObject) -> Py_ssize_t;
     fn PyMem_Free(memory: *mut c_void);
     fn PyBytes_FromStringAndSize(text: *const c_char, size: Py_ssize_t) -> *mut PyObject;
@@ -134,24 +139,36 @@ unsafe extern "C" {
     fn PyTuple_GetItem(tuple: *mut PyObject, index: Py_ssize_t) -> *mut PyObject;
     fn PyTuple_Size(tuple: *mut PyObject) -> Py_ssize_t;
     fn PySequence_Tuple(object: *mut PyObject) -> *mut PyObject;
+    fn PyDict_New() -> *mut PyObject;
+    fn PyDict_SetItem(dict: *mut PyObject, key: *mut PyObject, value: *mut PyObject) -> c_int;
+    fn PyDict_Next(dict: *mut PyObject, position: *mut Py_ssize_t, key: *mut *mut PyObject,
+        value: *mut *mut PyObject) -> c_int;
     fn PyCapsule_New(pointer: *mut c_void, name: *const c_char, destructor: Option<Destructor>) -> *mut PyObject;
     fn PyCapsule_GetPointer(capsule: *mut PyObject, name: *const c_char) -> *mut c_void;
     fn PyCapsule_IsValid(capsule: *mut PyObject, name: *const c_char) -> c_int;
 }
 
-/// Longest GIL hold while creating or releasing objects; then the GIL is handed to Qt.
+/// Longest GIL hold while creating or reading objects; then the GIL is handed to Qt.
 const BUDGET: Duration = Duration::from_millis(4);
 const HAND_OVER: Duration = Duration::from_millis(1);
-/// P wakes at least this often to call `check_canceled`.
+/// The scan wakes at least this often to call `check_canceled`.
 const WAKE: Duration = Duration::from_millis(10);
 /// Win32 errors that send the caller to its fallback scanner, as before.
 const UNSUPPORTED: [u32; 5] = [1, 50, 87, 120, 124];
-const CAPSULE: &CStr = c"_fsenum.Table";
+const CAPSULE: &CStr = c"_items.Table";
 
 struct Globals {
     none: *mut PyObject,
+    true_: *mut PyObject,
+    false_: *mut PyObject,
+    str_type: *mut PyObject,
+    int_type: *mut PyObject,
+    float_type: *mut PyObject,
+    bytes_type: *mut PyObject,
+    dict_type: *mut PyObject,
     value_error: *mut PyObject,
     type_error: *mut PyObject,
+    index_error: *mut PyObject,
     runtime_error: *mut PyObject,
     os_error: *mut PyObject,
 }
@@ -162,7 +179,20 @@ unsafe impl Sync for Globals {}
 static GLOBALS: OnceLock<Globals> = OnceLock::new();
 
 fn globals() -> &'static Globals {
-    GLOBALS.get().expect("_fsenum is initialized")
+    GLOBALS.get().expect("_items is initialized")
+}
+
+/// The head every object has in a CPython build with the GIL, as the stable ABI lays it out.
+#[repr(C)]
+struct ObjectHead {
+    _refcount: Py_ssize_t,
+    kind: *mut PyObject,
+}
+
+/// The exact type of `object`, as `type(object)`.
+#[inline]
+unsafe fn type_of(object: *mut PyObject) -> *mut PyObject {
+    unsafe { (*object.cast::<ObjectHead>()).kind }
 }
 
 enum Error {
@@ -171,6 +201,7 @@ enum Error {
     Failure(Failure),
     Type(&'static CStr),
     Value(&'static CStr),
+    Index(&'static CStr),
 }
 
 impl From<Failure> for Error {
@@ -218,6 +249,7 @@ unsafe fn raise(error: Error) {
             Error::Python => {}
             Error::Type(message) => PyErr_SetString(globals.type_error, message.as_ptr()),
             Error::Value(message) => PyErr_SetString(globals.value_error, message.as_ptr()),
+            Error::Index(message) => PyErr_SetString(globals.index_error, message.as_ptr()),
             Error::Failure(Failure::Memory) => {
                 PyErr_NoMemory();
             }
@@ -227,8 +259,8 @@ unsafe fn raise(error: Error) {
             }
             Error::Failure(Failure::Win32(code)) => raise_os_error(code),
             Error::Failure(Failure::Thread(message)) => runtime_error(&format!("can't start new thread: {message}")),
-            Error::Failure(Failure::Panic(message)) => runtime_error(&format!("_fsenum internal error: {message}")),
-            Error::Failure(Failure::Unsupported | Failure::Canceled) => runtime_error("_fsenum: work stopped"),
+            Error::Failure(Failure::Panic(message)) => runtime_error(&format!("_items internal error: {message}")),
+            Error::Failure(Failure::Unsupported | Failure::Canceled) => runtime_error("_items: work stopped"),
         }
     }
 }
@@ -269,7 +301,7 @@ fn boundary(work: impl FnOnce() -> Result<*mut PyObject>) -> *mut PyObject {
         Err(payload) => {
             let message = payload.downcast_ref::<&str>().map(|text| text.to_string())
                 .or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into());
-            unsafe { runtime_error(&format!("_fsenum internal error: {message}")) };
+            unsafe { runtime_error(&format!("_items internal error: {message}")) };
             null_mut()
         }
     }
@@ -363,192 +395,33 @@ unsafe fn bytes_of_u32(values: &[u32]) -> Result<*mut PyObject> {
     unsafe { object(PyBytes_FromStringAndSize(values.as_ptr().cast(), (values.len() * 4) as Py_ssize_t)) }
 }
 
-unsafe fn nanoseconds(filetime: i64) -> *mut PyObject {
-    let value = filetime_ns(filetime);
-    unsafe {
-        match i64::try_from(value) {
-            Ok(fast) => PyLong_FromLongLong(fast),
-            Err(_) => {
-                let text = std::ffi::CString::new(value.to_string()).unwrap();
-                PyLong_FromString(text.as_ptr(), null_mut(), 10)
-            }
-        }
+/// Hands the GIL to Qt about every BUDGET while a loop over entries holds it.
+/// Work is counted in units (one per entry plus its text's length), so long
+/// texts are checked as often as many short entries.
+struct Slices {
+    started: Instant,
+    work: usize,
+}
+
+/// Units of work between two reads of the clock.
+const CHECK: usize = 4096;
+
+impl Slices {
+    fn new() -> Slices {
+        Slices { started: Instant::now(), work: 0 }
     }
-}
 
-// ---- Listing columns ----
-
-/// One reused object per column while the raw value repeats (identical sizes
-/// or timestamps are common); ints are immutable, so sharing is invisible.
-struct Last {
-    raw: i128,
-    object: *mut PyObject,
-}
-
-impl Default for Last {
-    fn default() -> Last {
-        Last { raw: 0, object: null_mut() }
-    }
-}
-
-impl Last {
+    /// Call once per entry with its units of work.
     #[inline]
-    unsafe fn get(&mut self, raw: i128, create: impl FnOnce() -> *mut PyObject) -> Result<*mut PyObject> {
-        unsafe {
-            if !self.object.is_null() && self.raw == raw {
-                Py_IncRef(self.object);
-                return Ok(self.object);
-            }
-            let created = object(create())?;
-            self.raw = raw;
-            self.object = created;
-            Ok(created)
-        }
-    }
-}
-
-/// The six object columns of a `Listing`, as owned references.
-#[derive(Default)]
-struct Columns {
-    columns: [Vec<*mut PyObject>; 6],
-    sizes: Last,
-    modified: Last,
-    created: Last,
-    attributes: Last,
-}
-
-impl Columns {
-    fn reserve(&mut self, additional: usize) -> Result<()> {
-        for column in &mut self.columns {
-            column.try_reserve(additional).map_err(|_| Error::Failure(Failure::Memory))?;
-        }
-        Ok(())
-    }
-
-    #[inline]
-    unsafe fn push_new(&mut self, segment: &Segment, local: usize) -> Result<()> {
-        unsafe {
-            let name = match segment.name(local) {
-                Name::Latin1(bytes) => PyUnicode_DecodeLatin1(bytes.as_ptr().cast(), bytes.len() as Py_ssize_t, null_mut()),
-                Name::Utf16(bytes) => {
-                    let mut order: c_int = -1;
-                    PyUnicode_DecodeUTF16(bytes.as_ptr().cast(), bytes.len() as Py_ssize_t, c"surrogatepass".as_ptr(), &mut order)
-                }
-            };
-            self.columns[0].push(object(name)?);
-            let values: Values = segment.values(local);
-            self.columns[1].push(PyBool_FromLong(values.is_dir as c_long));
-            let size = self.sizes.get(values.size as i128, || PyLong_FromUnsignedLongLong(values.size))?;
-            self.columns[2].push(size);
-            let modified = self.modified.get(values.modified as i128, || nanoseconds(values.modified))?;
-            self.columns[3].push(modified);
-            let attributes = self.attributes.get(values.attributes as i128, || PyLong_FromLongLong(values.attributes as i64))?;
-            self.columns[4].push(attributes);
-            let created = self.created.get(values.created as i128, || nanoseconds(values.created))?;
-            self.columns[5].push(created);
-        }
-        Ok(())
-    }
-
-    /// Entry `index` of the previous `Listing`: the same values, shared.
-    #[inline]
-    unsafe fn push_previous(&mut self, previous: &Previous, index: usize) {
-        for (column, tuple) in self.columns.iter_mut().zip(&previous.columns) {
-            unsafe {
-                let item = PyTuple_GetItem(tuple.0, index as Py_ssize_t);
-                Py_IncRef(item);
-                column.push(item);
-            }
-        }
-    }
-
-    /// Moves the references into tuples, handing the GIL over between columns.
-    /// The tuples hold only `str`, `int` and `bool`, so they cannot be in a
-    /// cycle: untracked, as the collector would leave them after visiting
-    /// their items once (33 ms at 1,000,000 entries, in the next collection).
-    unsafe fn into_tuples(&mut self, started: &mut Instant) -> Result<Tuples> {
-        let mut tuples = Tuples(Vec::with_capacity(6));
-        for column in &mut self.columns {
-            unsafe {
-                let tuple = Owned::new(PyTuple_New(column.len() as Py_ssize_t))?;
-                for (index, &item) in column.iter().enumerate() {
-                    PyTuple_SetItem(tuple.0, index as Py_ssize_t, item);
-                }
-                PyObject_GC_UnTrack(tuple.0.cast());
-                column.clear();
-                tuples.0.push(tuple);
-            }
-            if started.elapsed() > BUDGET {
+    fn tick(&mut self, work: usize) {
+        self.work += work;
+        if self.work >= CHECK {
+            self.work = 0;
+            if self.started.elapsed() > BUDGET {
                 hand_over();
-                *started = Instant::now();
+                self.started = Instant::now();
             }
         }
-        Ok(tuples)
-    }
-}
-
-impl Drop for Columns {
-    /// Releases what did not become tuples: cancellation or a failure.
-    fn drop(&mut self) {
-        unsafe {
-            release_sliced(self.columns.iter().map(Vec::len), |part, index| Py_DecRef(self.columns[part][index]));
-        }
-    }
-}
-
-/// The six column tuples of a complete scan.
-struct Tuples(Vec<Owned>);
-
-impl Tuples {
-    fn into_inner(mut self) -> Vec<Owned> {
-        std::mem::take(&mut self.0)
-    }
-}
-
-impl Drop for Tuples {
-    /// Tuples that are not returned (cancellation while the order is awaited,
-    /// a failed sort) give up their items first, so they are released like `Columns`.
-    fn drop(&mut self) {
-        unsafe {
-            release_sliced(self.0.iter().map(|tuple| PyTuple_Size(tuple.0) as usize), |part, index| {
-                PyTuple_SetItem(self.0[part].0, index as Py_ssize_t, null_mut());
-            });
-        }
-    }
-}
-
-/// Calls `release(part, index)` for every index below each part's count, in
-/// GIL-bounded slices: releasing the objects of 200,000 entries at once would
-/// hold the GIL for tens of milliseconds. A pending exception stays pending.
-unsafe fn release_sliced(counts: impl Iterator<Item = usize>, release: impl Fn(usize, usize)) {
-    unsafe {
-        let pending = PyErr_GetRaisedException();
-        let mut started = Instant::now();
-        for (part, count) in counts.enumerate() {
-            for start in (0..count).step_by(SEG) {
-                (start..(start + SEG).min(count)).for_each(|index| release(part, index));
-                if started.elapsed() > BUDGET {
-                    hand_over();
-                    started = Instant::now();
-                }
-            }
-        }
-        if !pending.is_null() {
-            PyErr_SetRaisedException(pending);
-        }
-    }
-}
-
-unsafe fn identities(segments: &[Arc<Segment>], count: usize) -> Result<Owned> {
-    unsafe {
-        let result = Owned::new(PyBytes_FromStringAndSize(std::ptr::null(), (count * 16) as Py_ssize_t))?;
-        let mut target = PyBytes_AsString(result.0).cast::<u8>();
-        for segment in segments {
-            let length = segment.identities.len() * 16;
-            std::ptr::copy_nonoverlapping(segment.identities.as_ptr().cast::<u8>(), target, length);
-            target = target.add(length);
-        }
-        Ok(result)
     }
 }
 
@@ -580,98 +453,46 @@ unsafe fn table_capsule(table: Arc<Table>) -> Result<*mut PyObject> {
 unsafe fn table_of<'a>(capsule: *mut PyObject) -> Result<&'a Arc<Table>> {
     unsafe {
         if PyCapsule_IsValid(capsule, CAPSULE.as_ptr()) == 0 {
-            return Err(Error::Type(c"expected a _fsenum table"));
+            return Err(Error::Type(c"expected an _items table"));
         }
         Ok(&*PyCapsule_GetPointer(capsule, CAPSULE.as_ptr()).cast::<Arc<Table>>())
     }
 }
 
-/// The previous `Listing` of the location, when it can be reused.
-struct Previous {
-    table: Arc<Table>,
-    columns: Vec<Owned>,
-}
-
-const COLUMN_NAMES: [&CStr; 6] = [c"names", c"is_dir", c"sizes", c"mtimes_ns", c"attributes", c"created_ns"];
-
-unsafe fn previous_of(listing: *mut PyObject) -> Result<Option<Previous>> {
+/// The scanned table of a previous `Listing` of the location, for unchanged-refresh detection.
+unsafe fn previous_of(listing: *mut PyObject) -> Result<Option<Arc<Table>>> {
     unsafe {
         if listing == globals().none {
             return Ok(None);
         }
-        let native = Owned::new(PyObject_GetAttrString(listing, c"_native".as_ptr()))?;
-        if PyCapsule_IsValid(native.0, CAPSULE.as_ptr()) == 0 {
+        let capsule = Owned::new(PyObject_GetAttrString(listing, c"_table".as_ptr()))?;
+        if PyCapsule_IsValid(capsule.0, CAPSULE.as_ptr()) == 0 {
             return Ok(None);
         }
-        let table = table_of(native.0)?.clone();
-        let mut columns = Vec::with_capacity(6);
-        for name in COLUMN_NAMES {
-            let column = Owned::new(PyObject_GetAttrString(listing, name.as_ptr()))?;
-            let size = PyTuple_Size(column.0);
-            if size < 0 {
-                PyErr_Clear();
-                return Ok(None);
-            }
-            if size as usize != table.count {
-                return Ok(None);
-            }
-            columns.push(column);
-        }
-        Ok(Some(Previous { table, columns }))
+        let table = table_of(capsule.0)?;
+        Ok(table.scope.is_some().then(|| table.clone()))
     }
 }
 
 // ---- scan ----
 
-enum Materialized {
-    Unchanged,
-    /// Since this instant P holds the GIL.
-    Complete(Instant),
-}
-
-/// P: creates the column objects of every published segment, entries before
-/// the first difference taken from the previous `Listing`.
-unsafe fn materialize(shared: &Shared, check: *mut PyObject, previous: Option<&Previous>, columns: &mut Columns)
-    -> Result<Materialized> {
-    let mut next = 0usize;
+/// Waits with the GIL released until the enumeration ends, calling
+/// `check_canceled` every WAKE. False: the folder equals the previous table.
+unsafe fn await_enumeration(shared: &Shared, check: *mut PyObject) -> Result<bool> {
     loop {
-        let (segments, difference, enumerated) = {
+        let (enumerated, changed) = {
             let _released = Released::new();
-            shared.wait(Some(WAKE),
-                |state| state.enumerated.is_some() || (state.difference.is_some() && state.segments.len() > next),
-                |state| (if state.difference.is_some() { state.segments[next..].to_vec() } else { Vec::new() },
-                    state.difference, state.enumerated.as_ref().map(|outcome| outcome.is_ok())))
+            shared.wait(Some(WAKE), |state| state.enumerated.is_some(),
+                |state| (state.enumerated.as_ref().map(|outcome| outcome.is_ok()), state.difference.is_some()))
         };
-        let mut started = Instant::now();
         unsafe { call_check(check)? };
         match enumerated {
+            Some(true) => return Ok(changed),
             Some(false) => {
                 let failure = shared.lock().enumerated.take().and_then(|outcome| outcome.err());
                 return Err(Error::Failure(failure.unwrap_or(Failure::Canceled)));
             }
-            Some(true) if difference.is_none() => return Ok(Materialized::Unchanged),
-            _ => {}
-        }
-        let Some(difference) = difference else { continue };
-        for segment in &segments {
-            columns.reserve(segment.len())?;
-            let start = next << SEG_SHIFT;
-            for local in 0..segment.len() {
-                if start + local < difference {
-                    unsafe { columns.push_previous(previous.unwrap(), start + local) };
-                } else {
-                    unsafe { columns.push_new(segment, local)? };
-                }
-            }
-            next += 1;
-            if started.elapsed() > BUDGET {
-                hand_over();
-                started = Instant::now();
-                unsafe { call_check(check)? };
-            }
-        }
-        if enumerated == Some(true) && next == shared.lock().segments.len() {
-            return Ok(Materialized::Complete(started));
+            None => {}
         }
     }
 }
@@ -700,7 +521,7 @@ impl Drop for CancelOnDrop<'_> {
     }
 }
 
-/// scan(path, join_prefix, link_tags, check_canceled, previous)
+/// scan(path, join_prefix, link_tags, check_canceled, previous) -> None | previous | (scope, table)
 unsafe extern "C" fn scan(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t) -> *mut PyObject {
     boundary(|| unsafe { scan_folder(args, count) })
 }
@@ -723,9 +544,8 @@ unsafe fn scan_folder(args: *const *mut PyObject, count: Py_ssize_t) -> Result<*
         return Err(Error::Type(c"check_canceled must be callable"));
     }
     let previous = unsafe { previous_of(previous_listing)? };
-    let request = Request { path: request_path, join_prefix, link_tags, previous: previous.as_ref().map(|p| p.table.clone()) };
+    let request = Request { path: request_path, join_prefix, link_tags, previous };
     let shared = Shared::default();
-    let mut columns = Columns::default();
     let opened = {
         let _released = Released::new();
         pipeline::open(&request)
@@ -743,23 +563,19 @@ unsafe fn scan_folder(args: *const *mut PyObject, count: Py_ssize_t) -> Result<*
                 pipeline::enumerate(shared, request, opened);
                 pipeline::order(shared);
             } else {
-                threads.push(std::thread::Builder::new().name("fsenum-enumerate".into())
+                threads.push(std::thread::Builder::new().name("items-enumerate".into())
                     .spawn_scoped(scope, move || pipeline::enumerate(shared, request, opened))
                     .map_err(|error| Failure::Thread(error.to_string()))?);
-                threads.push(std::thread::Builder::new().name("fsenum-order".into())
+                threads.push(std::thread::Builder::new().name("items-order".into())
                     .spawn_scoped(scope, move || pipeline::order(shared))
                     .map_err(|error| Failure::Thread(error.to_string()))?);
             }
-            // Kept here, so tuples left by a failure are released after the threads have stopped.
-            let mut tuples = None;
             let outcome = (|| -> Result<Option<Owned>> {
-                let materialized = unsafe { materialize(shared, check, previous.as_ref(), &mut columns)? };
-                if let Materialized::Complete(mut started) = materialized {
-                    tuples = Some(unsafe { columns.into_tuples(&mut started)? });
+                if !unsafe { await_enumeration(shared, check)? } {
+                    return Ok(None);
                 }
                 unsafe { await_order(shared, check)? };
-                // Built before the threads are joined: the key thread frees its keys meanwhile.
-                tuples.take().map(|tuples| unsafe { columns_and_table(shared, tuples) }).transpose()
+                unsafe { scope_and_table(shared) }.map(Some)
             })();
             if outcome.is_err() {
                 shared.cancel();
@@ -773,7 +589,6 @@ unsafe fn scan_folder(args: *const *mut PyObject, count: Py_ssize_t) -> Result<*
             outcome
         }),
     };
-    // On a failure, `columns` and the tuples have released their objects in slices.
     match built {
         Err(Error::Failure(Failure::Unsupported)) => Ok(unsafe { new_none() }),
         Err(Error::Failure(Failure::Win32(code))) if UNSUPPORTED.contains(&code) => Ok(unsafe { new_none() }),
@@ -786,9 +601,9 @@ unsafe fn scan_folder(args: *const *mut PyObject, count: Py_ssize_t) -> Result<*
     }
 }
 
-/// The result of a complete scan: the six column tuples, the identities, the
-/// scope and the table, which takes the segments and the order from `shared`.
-unsafe fn columns_and_table(shared: &Shared, tuples: Tuples) -> Result<Owned> {
+/// The result of a complete scan: the scope and the table, which takes the
+/// segments and the order from `shared`.
+unsafe fn scope_and_table(shared: &Shared) -> Result<Owned> {
     let mut state = shared.lock();
     let ordered = match state.ordered.take() {
         Some(Ok(Some(ordered))) => ordered,
@@ -796,83 +611,26 @@ unsafe fn columns_and_table(shared: &Shared, tuples: Tuples) -> Result<Owned> {
         _ => return Err(Error::Failure(Failure::Panic("the order is missing".into()))),
     };
     let segments = std::mem::take(&mut state.segments);
-    let scope_value = state.scope.expect("scope is set before entries");
+    let scope = state.scope.expect("scope is set before entries");
     drop(state);
-    let total = segments.iter().map(|segment| segment.len()).sum();
-    let table = Arc::new(Table { segments, count: total, scope: scope_value, ordered });
+    let table = Arc::new(Table::new(segments, Some(scope), ordered, None, Vec::new()));
     unsafe {
-        let identities = identities(&table.segments, total)?;
         let scope_tuple = Owned::new(PyTuple_New(2))?;
-        PyTuple_SetItem(scope_tuple.0, 0, object(PyLong_FromUnsignedLongLong(scope_value.0))?);
-        PyTuple_SetItem(scope_tuple.0, 1, object(PyBytes_FromStringAndSize(scope_value.1.as_ptr().cast(), 16))?);
+        PyTuple_SetItem(scope_tuple.0, 0, object(PyLong_FromUnsignedLongLong(scope.0))?);
+        PyTuple_SetItem(scope_tuple.0, 1, object(PyBytes_FromStringAndSize(scope.1.as_ptr().cast(), 16))?);
         let capsule = Owned::new(table_capsule(table)?)?;
-        let result = Owned::new(PyTuple_New(9))?;
-        for (index, item) in tuples.into_inner().into_iter().chain([identities, scope_tuple, capsule]).enumerate() {
-            PyTuple_SetItem(result.0, index as Py_ssize_t, item.into_raw());
-        }
+        let result = Owned::new(PyTuple_New(2))?;
+        PyTuple_SetItem(result.0, 0, scope_tuple.into_raw());
+        PyTuple_SetItem(result.0, 1, capsule.into_raw());
         Ok(result)
     }
 }
 
-// ---- Table queries ----
-
-/// order(table, ascending) -> bytes of native-endian uint32 entry indices.
-unsafe extern "C" fn order(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t) -> *mut PyObject {
-    boundary(|| unsafe {
-        let [table, ascending] = *arguments::<2>(args, count, c"order() takes 2 arguments")?;
-        let table = table_of(table)?;
-        if truth(ascending)? {
-            bytes_of_u32(&table.ordered.order)
-        } else {
-            bytes_of_u32(&table.ordered.descending()?)
-        }
-    })
-}
-
-/// without_attributes(table, order, mask) -> bytes: the entries of `order`
-/// (a uint32 buffer) whose own attributes share no bit with `mask`.
-unsafe extern "C" fn without_attributes(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t) -> *mut PyObject {
-    boundary(|| unsafe {
-        let [table, order, mask] = *arguments::<3>(args, count, c"without_attributes() takes 3 arguments")?;
-        let table = table_of(table)?;
-        let mask = PyLong_AsUnsignedLong(mask);
-        if mask == c_ulong::MAX && !PyErr_Occurred().is_null() {
-            return Err(Error::Python);
-        }
-        let mut view: Py_buffer = std::mem::zeroed();
-        if PyObject_GetBuffer(order, &mut view, 0) != 0 {
-            return Err(Error::Python);
-        }
-        let result = (|| {
-            if view.len % 4 != 0 {
-                return Err(Error::Value(c"order must be a buffer of uint32 values"));
-            }
-            // An exporter may leave `buf` null for an empty buffer; a slice needs a pointer.
-            let entries = if view.len == 0 { &[][..] } else {
-                std::slice::from_raw_parts(view.buf.cast::<u8>(), view.len as usize)
-            };
-            let mut kept = Vec::new();
-            kept.try_reserve_exact(entries.len() / 4).map_err(|_| Error::Failure(Failure::Memory))?;
-            for chunk in entries.chunks_exact(4) {
-                let entry = u32::from_ne_bytes(chunk.try_into().unwrap());
-                if entry as usize >= table.count {
-                    return Err(Error::Value(c"order entry out of range"));
-                }
-                if table.attributes(entry as usize) & mask == 0 {
-                    kept.push(entry);
-                }
-            }
-            bytes_of_u32(&kept)
-        })();
-        PyBuffer_Release(&mut view);
-        result
-    })
-}
-
-// ---- Keys for listings without a table ----
+// ---- Test hooks ----
 
 /// natural_keys(names, is_dir, ascending) -> tuple[str]: per entry,
-/// ('1' if is_dir ^ ascending else '0') + natural_key(name).
+/// ('1' if is_dir ^ ascending else '0') + natural_key(name); the key's
+/// reference check against Python, over every code point.
 unsafe extern "C" fn natural_keys(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t) -> *mut PyObject {
     boundary(|| unsafe {
         let [names, flags, ascending] = *arguments::<3>(args, count, c"natural_keys() takes 3 arguments")?;
@@ -906,44 +664,10 @@ unsafe extern "C" fn natural_keys(_module: *mut PyObject, args: *const *mut PyOb
     })
 }
 
-/// name_order(names, is_dir, ascending) -> bytes: the order a native table of
-/// these names would have; the sort's reference check against Python.
-unsafe extern "C" fn name_order(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t) -> *mut PyObject {
-    boundary(|| unsafe {
-        let [names, flags, ascending] = *arguments::<3>(args, count, c"name_order() takes 3 arguments")?;
-        let names = sequence(names)?;
-        let flags = sequence(flags)?;
-        let ascending = truth(ascending)?;
-        let total = PyTuple_Size(names.0) as usize;
-        if PyTuple_Size(flags.0) as usize != total {
-            return Err(Error::Value(c"names and is_dir differ in length"));
-        }
-        let mut sorter = Sorter::default();
-        let (mut scratch, mut text, mut directories) = (Scratch::default(), Vec::new(), Vec::new());
-        for start in (0..total).step_by(SEG) {
-            directories.clear();
-            for index in start..(start + SEG).min(total) {
-                directories.push(truth(PyTuple_GetItem(flags.0, index as Py_ssize_t))? as u8);
-            }
-            sorter.add(start >> SEG_SHIFT, &directories, |local, bytes| {
-                code_points(PyTuple_GetItem(names.0, (start + local) as Py_ssize_t), &mut text)?;
-                // The sort pads keys with NUL; folder names never hold one.
-                if text.contains(&0) {
-                    return Err(Error::Value(c"names must not contain NUL"));
-                }
-                keys::code_points(&text, &mut scratch, &mut Wtf8(bytes));
-                Ok(())
-            })?;
-        }
-        let ordered = Sorter::finish(&[sorter], pipeline::threads())?;
-        if ascending { bytes_of_u32(&ordered.order) } else { bytes_of_u32(&ordered.descending()?) }
-    })
-}
-
 /// parse_batches(batches, link_tags) -> (names, is_dir, sizes, mtimes_ns,
 /// attributes, created_ns, identities, link_indices): the scan's record
-/// decoding and object creation on given buffers, without link follow-up;
-/// the parity check against records().
+/// decoding on given buffers, without link follow-up, read back through a
+/// table; the parity check against records().
 unsafe extern "C" fn parse_batches(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t) -> *mut PyObject {
     boundary(|| unsafe {
         let [batches, tags] = *arguments::<2>(args, count, c"parse_batches() takes 2 arguments")?;
@@ -971,41 +695,26 @@ unsafe extern "C" fn parse_batches(_module: *mut PyObject, args: *const *mut PyO
                 if record.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && link_tags.contains(&record.tag) {
                     links.push(total);
                 }
-                let values = Values {
-                    is_dir: record.attributes & FILE_ATTRIBUTE_DIRECTORY != 0,
-                    size: record.size as u64,
-                    modified: record.modified,
-                    created: record.created,
-                    attributes: record.attributes,
-                    identity: *record.identity,
-                };
                 if segments.last().unwrap().is_full() {
                     segments.push(Segment::new()?);
                 }
-                segments.last_mut().unwrap().push(&record, &values)?;
+                segments.last_mut().unwrap().push(&record, &Values::of(&record))?;
                 total += 1;
                 Ok(())
             })?;
         }
         let segments: Vec<Arc<Segment>> = segments.into_iter().map(Arc::new).collect();
-        let mut columns = Columns::default();
-        columns.reserve(total)?;
-        for segment in &segments {
-            for local in 0..segment.len() {
-                columns.push_new(segment, local)?;
-            }
+        let ordered = name_order(&segments, None)?;
+        let table = Table::new(segments, None, ordered, None, Vec::new());
+        let result = Owned::new(PyTuple_New(8))?;
+        for (index, field) in tables::SCAN_FIELDS.into_iter().enumerate() {
+            PyTuple_SetItem(result.0, index as Py_ssize_t, tables::column_object(&table, field)?);
         }
-        let mut started = Instant::now();
-        let tuples = columns.into_tuples(&mut started)?;
-        let identities = identities(&segments, total)?;
         let indices = Owned::new(PyTuple_New(links.len() as Py_ssize_t))?;
         for (position, &link) in links.iter().enumerate() {
             PyTuple_SetItem(indices.0, position as Py_ssize_t, object(PyLong_FromUnsignedLongLong(link as u64))?);
         }
-        let result = Owned::new(PyTuple_New(8))?;
-        for (index, item) in tuples.into_inner().into_iter().chain([identities, indices]).enumerate() {
-            PyTuple_SetItem(result.0, index as Py_ssize_t, item.into_raw());
-        }
+        PyTuple_SetItem(result.0, 7, indices.into_raw());
         Ok(result.into_raw())
     })
 }
@@ -1014,26 +723,34 @@ unsafe extern "C" fn parse_batches(_module: *mut PyObject, args: *const *mut PyO
 
 const FASTCALL: c_int = 0x80;
 
-static METHODS: [PyMethodDef; 7] = [
-    PyMethodDef { name: c"scan".as_ptr(), method: scan as *const c_void, flags: FASTCALL,
-        doc: c"scan(path, join_prefix, link_tags, check_canceled, previous) -> None | previous | columns".as_ptr() },
-    PyMethodDef { name: c"order".as_ptr(), method: order as *const c_void, flags: FASTCALL,
-        doc: c"order(table, ascending) -> bytes of uint32 entry indices".as_ptr() },
-    PyMethodDef { name: c"without_attributes".as_ptr(), method: without_attributes as *const c_void, flags: FASTCALL,
-        doc: c"without_attributes(table, order, mask) -> bytes of uint32 entry indices".as_ptr() },
-    PyMethodDef { name: c"natural_keys".as_ptr(), method: natural_keys as *const c_void, flags: FASTCALL,
-        doc: c"natural_keys(names, is_dir, ascending) -> tuple[str]".as_ptr() },
-    PyMethodDef { name: c"name_order".as_ptr(), method: name_order as *const c_void, flags: FASTCALL,
-        doc: c"name_order(names, is_dir, ascending) -> bytes of uint32 entry indices".as_ptr() },
-    PyMethodDef { name: c"parse_batches".as_ptr(), method: parse_batches as *const c_void, flags: FASTCALL,
-        doc: c"parse_batches(batches, link_tags) -> 8 columns".as_ptr() },
+macro_rules! method {
+    ($function:path, $name:literal, $doc:literal) => {
+        PyMethodDef { name: $name.as_ptr(), method: $function as *const c_void, flags: FASTCALL, doc: $doc.as_ptr() }
+    };
+}
+
+static METHODS: [PyMethodDef; 14] = [
+    method!(scan, c"scan", c"scan(path, join_prefix, link_tags, check_canceled, previous) -> None | previous | (scope, table)"),
+    method!(tables::build, c"build",
+        c"build(names, is_dir, sizes, mtimes_ns, attributes, created_ns, identities, labels, extras) -> table"),
+    method!(tables::count, c"count", c"count(table) -> int"),
+    method!(tables::column, c"column", c"column(table, field) -> tuple, bytes for IDENTITIES, or None for LABELS without labels"),
+    method!(tables::get, c"get", c"get(table, field, index) -> one value of the field"),
+    method!(tables::sort, c"sort", c"sort(table, field, ascending, overlay) -> bytes of uint32 entry indices"),
+    method!(tables::filter, c"filter", c"filter(table, order, (field, operator, operand)) -> bytes of uint32 entry indices"),
+    method!(tables::folders, c"folders", c"folders(table) -> bytes of uint32 entry indices, in Name order"),
+    method!(tables::find, c"find", c"find(table, name) -> entry index, or -1"),
+    method!(tables::equal, c"equal", c"equal(table, other) -> bool"),
+    method!(tables::reconcile, c"reconcile", c"reconcile(previous, current) -> dict | None"),
+    method!(natural_keys, c"natural_keys", c"natural_keys(names, is_dir, ascending) -> tuple[str]"),
+    method!(parse_batches, c"parse_batches", c"parse_batches(batches, link_tags) -> 8 columns"),
     PyMethodDef { name: std::ptr::null(), method: std::ptr::null(), flags: 0, doc: std::ptr::null() },
 ];
 
 static mut DEFINITION: PyModuleDef = PyModuleDef {
     base: PyModuleDefBase { refcount: 1, kind: null_mut(), init: std::ptr::null(), index: 0, copy: null_mut() },
-    name: c"_fsenum".as_ptr(),
-    doc: c"Native NTFS/ReFS folder tables (Done/DirectoryEnumerator001.md).".as_ptr(),
+    name: c"_items".as_ptr(),
+    doc: c"Native item tables (Plan/FSPaneArch003.md).".as_ptr(),
     size: -1,
     methods: &METHODS as *const PyMethodDef,
     slots: null_mut(),
@@ -1049,8 +766,16 @@ unsafe fn initialize() -> Result<*mut PyObject> {
             let get = |name: &CStr| object(PyObject_GetAttrString(builtins.0, name.as_ptr()));
             let _ = GLOBALS.set(Globals {
                 none: object(Py_BuildValue(c"".as_ptr()))?,
+                true_: get(c"True")?,
+                false_: get(c"False")?,
+                str_type: get(c"str")?,
+                int_type: get(c"int")?,
+                float_type: get(c"float")?,
+                bytes_type: get(c"bytes")?,
+                dict_type: get(c"dict")?,
                 value_error: get(c"ValueError")?,
                 type_error: get(c"TypeError")?,
+                index_error: get(c"IndexError")?,
                 runtime_error: get(c"RuntimeError")?,
                 os_error: get(c"OSError")?,
             });
@@ -1060,7 +785,8 @@ unsafe fn initialize() -> Result<*mut PyObject> {
         let text = Owned::new(PyUnicode_FromString(version.as_ptr()))?;
         if PyModule_AddObjectRef(module.0, c"UNICODE_VERSION".as_ptr(), text.0) != 0
             || PyModule_AddIntConstant(module.0, c"HEADER_SIZE".as_ptr(), HEADER as c_long) != 0
-            || PyModule_AddIntConstant(module.0, c"SEGMENT_SIZE".as_ptr(), SEG as c_long) != 0 {
+            || PyModule_AddIntConstant(module.0, c"SEGMENT_SIZE".as_ptr(), SEG as c_long) != 0
+            || tables::FIELDS.iter().any(|&(name, code)| PyModule_AddIntConstant(module.0, name.as_ptr(), code) != 0) {
             return Err(Error::Python);
         }
         Ok(module.into_raw())
@@ -1068,7 +794,7 @@ unsafe fn initialize() -> Result<*mut PyObject> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn PyInit__fsenum() -> *mut PyObject {
+pub unsafe extern "C" fn PyInit__items() -> *mut PyObject {
     match catch_unwind(|| unsafe { initialize() }) {
         Ok(Ok(module)) => module,
         Ok(Err(error)) => {

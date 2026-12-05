@@ -1,23 +1,23 @@
-"""Source/binary pairing of _fsenum.pyd (Done/DirectoryEnumerator001.md).
+"""Source/binary pairing of _items.pyd (Done/DirectoryEnumerator001.md).
 
 The source digest covers every file that shapes the binary: the manifest and
 lock file, the build helper, the Unicode generator and every Rust source.
 Each file is hashed by its relative path and its bytes with CRLF normalised to
 LF, so Git line-ending conversion cannot change it. The binary is hashed byte
-for byte. The sidecar `fsenum.sha256` is plain text.
+for byte. The sidecar `items.sha256` is plain text.
 """
 
 import hashlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BINARY = HERE / '_fsenum.pyd'
-SIDECAR = HERE / 'fsenum.sha256'
+BINARY = HERE / '_items.pyd'
+SIDECAR = HERE / 'items.sha256'
 LFS_POINTER_PREFIX = b'version https://git-lfs.github.com/spec/v1'
 
 
 def source_files():
-	files = [HERE / name for name in ('Cargo.toml', 'Cargo.lock', 'build_fsenum.py', 'generate_unicode.py')]
+	files = [HERE / name for name in ('Cargo.toml', 'Cargo.lock', 'build_items.py', 'generate_unicode.py')]
 	return files + sorted((HERE / 'src').glob('*.rs'))
 
 
@@ -41,8 +41,8 @@ def is_lfs_pointer(path):
 def write_hashes():
 	source, binary = source_hash(), binary_hash()
 	text = (
-		'# SHA-256 pairing of the fsenum sources (fsenum_hashes.py) and _fsenum.pyd (raw bytes).\n'
-		'# Written by build_fsenum.py; checked by check_hashes.py.\n'
+		'# SHA-256 pairing of the items sources (items_hashes.py) and _items.pyd (raw bytes).\n'
+		'# Written by build_items.py; checked by check_hashes.py.\n'
 		'source %s\n'
 		'binary %s\n' % (source, binary)
 	)
@@ -76,11 +76,11 @@ def check():
 	problems = []
 	actual_source = source_hash()
 	if actual_source != expected_source:
-		problems.append('fsenum sources changed since the binary was built (%s, recorded %s): '
-			'run build_fsenum.py' % (actual_source[:12], expected_source[:12]))
+		problems.append('items sources changed since the binary was built (%s, recorded %s): '
+			'run build_items.py' % (actual_source[:12], expected_source[:12]))
 	if is_lfs_pointer(BINARY):
-		problems.append('_fsenum.pyd is a Git LFS pointer, not the module: run `git lfs pull`')
+		problems.append('_items.pyd is a Git LFS pointer, not the module: run `git lfs pull`')
 	elif binary_hash() != expected_binary:
-		problems.append('_fsenum.pyd does not match the recorded build (%s, recorded %s)'
+		problems.append('_items.pyd does not match the recorded build (%s, recorded %s)'
 			% (binary_hash()[:12], expected_binary[:12]))
 	return problems

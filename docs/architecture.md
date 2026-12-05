@@ -5,25 +5,31 @@ sorting, filtering and heavy previews off the UI thread.
 
 ## Snapshot Pane Pipeline
 
-Each file pane displays an immutable columnar snapshot (`fman.listing.Listing`)
-instead of querying files one by one on the UI thread.
+Each file pane displays an immutable snapshot (`fman.listing.Listing`) backed
+by a native item table, instead of querying files one by one on the UI thread.
 
 ```mermaid
 flowchart LR
-    FS["NTFS / ReFS Volume"] -->|"GetFileInformationByHandleEx"| Rust["Rust fsenum<br/>(Native Threads)"]
-    Other["Archives / Drives /<br/>Network / Plug-ins"] -->|"FileSystem.scan()"| Listing
-    Rust -->|"Decode, Key & Sort<br/>(Reuse Unchanged)"| Listing["Immutable Listing<br/>(Columnar Tuples)"]
-    Listing --> Proj["Cooperative Worker<br/>(Filter, Sort, Reconcile)"]
+    FS["NTFS / ReFS Volume"] -->|"GetFileInformationByHandleEx"| Rust["Rust items scan<br/>(Native Threads)"]
+    Other["Archives / Drives /<br/>Network / Plug-ins"] -->|"FileSystem.scan()<br/>Listing.create()"| Table
+    Rust -->|"Decode, Key & Sort<br/>(Reuse Unchanged)"| Table["Native Item Table<br/>(One Copy, Name Order)"]
+    Table --> Listing["Immutable Listing<br/>(View of the Table)"]
+    Listing --> Proj["Cooperative Worker<br/>(Native Sort, Filter, Reconcile)"]
     Proj -->|"Queued Signal"| Qt["ListingModel &<br/>FileListView (Qt Thread)"]
 ```
 
-- **Native Rust Enumerator (`fsenum`)**: On local NTFS and ReFS folders, native
+- **Native Item Tables (`_items`)**: On local NTFS and ReFS folders, native
   threads overlap Windows kernel directory calls with UTF-16 decoding and
-  natural-order sorting. Unchanged refreshes reuse the displayed snapshot without
-  rebuilding objects or resetting the table.
-- **Immutable Snapshots**: Every provider produces a `Listing` of plain tuples
-  (`names`, `is_dir`, `sizes`, `mtimes_ns`, `attributes`, `created_ns`,
-  128-bit `identities`). No Qt objects cross thread boundaries.
+  natural-order sorting. Every other provider's columns are validated and
+  stored in the same table. Unchanged refreshes reuse the displayed snapshot
+  without rebuilding the table or resetting the view.
+- **Immutable Snapshots**: A `Listing` is a view of its table: entries are
+  stored once, natively, and Python objects are created only for what is read.
+  Its column attributes (`names`, `is_dir`, `sizes`, `mtimes_ns`, `attributes`,
+  `created_ns`, 128-bit `identities`) are built on first read. No Qt objects
+  cross thread boundaries.
+- **Native Sorting**: Name, Size and Modified, and typed plug-in columns, sort
+  natively on every source, in a few milliseconds at 200,000 entries.
 - **Cooperative Projections**: Filtering, sorting and selection reconciliation
   run on worker threads that yield once per frame so keyboard input stays
   responsive even in folders with 200,000+ entries.

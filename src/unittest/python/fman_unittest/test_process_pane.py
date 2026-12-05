@@ -319,8 +319,9 @@ class FilesystemTest(TestCase):
 			self.assertEqual(('core.Name', 'process_pane.Pid'), filesystem.get_default_columns(''))
 			listing = filesystem.scan('', Mock())
 			self.assertEqual(('report.exe',), listing.display_names)
-			self.assertEqual((123,), Pid().keys(listing, True))
-			self.assertEqual((123,), Pid().keys(listing, False))
+			self.assertEqual((123,), listing.column('pid'))
+			from fman.impl.model.listing import TableField
+			self.assertEqual(TableField(('extra', 'pid')), Pid.field)
 			self.assertEqual('123', Pid().text(listing, 0))
 			with self.assertRaises(NotADirectoryError):
 				filesystem.iterdir(path)

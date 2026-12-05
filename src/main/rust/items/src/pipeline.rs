@@ -3,8 +3,8 @@
 //! python.rs) creates the `Listing` objects from the segments they publish.
 
 use crate::keys::{self, Scratch, Wtf8};
-use crate::record::{self, Record, EPOCH};
-use crate::segment::{Name, Segment, Table, Values};
+use crate::record::{self, filetime_ns, Record};
+use crate::segment::{Segment, Table, Text, Values, MISSING};
 use crate::sort::{Ordered, Sorter};
 use crate::win::*;
 use crate::Failure;
@@ -184,7 +184,7 @@ fn follow_link(prefix: &[u16], record: &Record<'_>, path: &mut Vec<u16>, values:
         let attributes = unsafe { GetFileAttributesW(path.as_ptr()) };
         values.is_dir = attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
         values.size = 0;
-        values.modified = EPOCH;
+        values.modified = 0;
         return;
     }
     let mut information = ByHandleFileInformation::default();
@@ -196,13 +196,13 @@ fn follow_link(prefix: &[u16], record: &Record<'_>, path: &mut Vec<u16>, values:
     };
     if ok {
         values.is_dir = information.attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-        values.size = (information.size_high as u64) << 32 | information.size_low as u64;
-        values.modified = basic.write;
+        values.size = i64::try_from((information.size_high as u64) << 32 | information.size_low as u64).unwrap_or(MISSING);
+        values.modified = filetime_ns(basic.write).unwrap_or(MISSING);
     } else if matches!(last_error(), ERROR_INVALID_FUNCTION | ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED) {
         // A volume or disk: os.stat reports a zeroed block device.
         values.is_dir = false;
         values.size = 0;
-        values.modified = EPOCH;
+        values.modified = 0;
     }
 }
 
@@ -298,7 +298,7 @@ pub fn enumerate(shared: &Shared, request: &Request, opened: Opened) {
 fn enumerate_opened(shared: &Shared, request: &Request, opened: Opened) -> Result<(), Failure> {
     let complete = opened.complete();
     let Opened { handle, scope, batches: first } = opened;
-    let previous = request.previous.as_deref().filter(|table| table.scope == scope);
+    let previous = request.previous.as_deref().filter(|table| table.scope == Some(scope));
     shared.update(|state| {
         state.scope = Some(scope);
         if previous.is_none() {
@@ -314,7 +314,7 @@ fn enumerate_opened(shared: &Shared, request: &Request, opened: Opened) -> Resul
             drop(full);
         } else {
             let (handle, stop) = (&handle, &stop);
-            std::thread::Builder::new().name("fsenum-read".into())
+            std::thread::Builder::new().name("items-read".into())
                 .spawn_scoped(scope, move || read_batches(handle, free, full, shared, stop))
                 .map_err(|error| Failure::Thread(error.to_string()))?;
         }
@@ -343,14 +343,7 @@ fn decode_batches(shared: &Shared, request: &Request, mut previous: Option<&Tabl
         };
         let data = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), BUFFER_BYTES) };
         record::for_each(data, |record| -> Result<(), Failure> {
-            let mut values = Values {
-                is_dir: record.attributes & FILE_ATTRIBUTE_DIRECTORY != 0,
-                size: record.size as u64,
-                modified: record.modified,
-                created: record.created,
-                attributes: record.attributes,
-                identity: *record.identity,
-            };
+            let mut values = Values::of(&record);
             if record.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && request.link_tags.contains(&record.tag) {
                 if shared.canceled() {
                     return Err(Failure::Canceled);
@@ -386,6 +379,7 @@ fn decode_batches(shared: &Shared, request: &Request, mut previous: Option<&Tabl
     }
     shared.update(|state| {
         if segment.len() > 0 {
+            segment.shrink_to_fit();
             state.segments.push(Arc::new(std::mem::take(&mut segment)));
         }
         if let Some(table) = previous {
@@ -399,13 +393,12 @@ fn decode_batches(shared: &Shared, request: &Request, mut previous: Option<&Tabl
 
 // ---- K: natural keys and order ----
 
-/// Appends the natural key of the segment's entry `local`. A name unit yields
-/// at most 7 key bytes (a lone digit becomes "000000d"), so both paths
-/// reserve before they write.
-pub fn append_key(segment: &Segment, local: usize, scratch: &mut Scratch, bytes: &mut Vec<u8>) -> Result<(), Failure> {
-    match segment.name(local) {
-        Name::Latin1(name) => keys::latin1_wtf8(name, bytes),
-        Name::Utf16(name) => {
+/// Appends the natural key of a stored text. A unit yields at most 7 key
+/// bytes (a lone digit becomes "000000d"), so both paths reserve before they write.
+pub fn append_key(text: Text<'_>, scratch: &mut Scratch, bytes: &mut Vec<u8>) -> Result<(), Failure> {
+    match text {
+        Text::Latin1(name) => keys::latin1_wtf8(name, bytes),
+        Text::Utf16(name) => {
             bytes.try_reserve(name.len() / 2 * 7 + 8).map_err(|_| Failure::Memory)?;
             keys::utf16(name.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])), scratch,
                 &mut Wtf8(bytes));
@@ -440,7 +433,7 @@ fn order_entries(shared: &Shared, builders: &mut Vec<Sorter>) -> Result<Option<O
     let built = std::thread::scope(|scope| {
         // A helper that cannot start leaves its segments to the others.
         let helpers: Vec<_> = (0..helpers).filter_map(|_| std::thread::Builder::new()
-            .name("fsenum-keys".into())
+            .name("items-keys".into())
             .spawn_scoped(scope, || guarded(|| build_keys(shared, &claimed))).ok()).collect();
         let mut built = vec![build_keys(shared, &claimed)];
         built.extend(helpers.into_iter()
@@ -474,7 +467,7 @@ fn build_keys(shared: &Shared, claimed: &AtomicUsize) -> Result<Option<Sorter>, 
         }
         // Without a segment the enumeration has finished and every segment is claimed.
         let Some(segment) = segment else { return Ok(Some(sorter)) };
-        sorter.add(index, &segment.is_dir, |local, bytes| append_key(&segment, local, &mut scratch, bytes))?;
+        sorter.add(index, &segment.is_dir, |local, bytes| append_key(segment.name(local), &mut scratch, bytes))?;
     }
 }
 
@@ -509,18 +502,13 @@ mod tests {
 
     fn table(shared: &Shared) -> Arc<Table> {
         let mut state = shared.lock();
-        let segments = state.segments.clone();
-        Arc::new(Table {
-            count: segments.iter().map(|segment| segment.len()).sum(),
-            segments,
-            scope: state.scope.unwrap(),
-            ordered: state.ordered.take().unwrap().unwrap().unwrap(),
-        })
+        let ordered = state.ordered.take().unwrap().unwrap().unwrap();
+        Arc::new(Table::new(state.segments.clone(), state.scope, ordered, None, Vec::new()))
     }
 
     #[test]
     fn enumerates_a_temporary_folder_and_detects_changes() {
-        let folder = std::env::temp_dir().join(format!("fsenum-test-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("items-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         for index in 0..5000 {
             std::fs::write(folder.join(format!("file{index}.txt")), b"x").unwrap();
@@ -548,15 +536,15 @@ mod tests {
 
     #[test]
     fn missing_folder_is_a_win32_error() {
-        let (_, outcome) = run(&std::env::temp_dir().join("fsenum-missing-folder-x"), None);
+        let (_, outcome) = run(&std::env::temp_dir().join("items-missing-folder-x"), None);
         assert!(matches!(outcome, Err(Failure::Win32(2 | 3))));
     }
 
-    /// FSENUM_BENCH=<folder> cargo test --release -- --ignored --nocapture
+    /// ITEMS_BENCH=<folder> cargo test --release -- --ignored --nocapture
     #[test]
     #[ignore]
     fn bench_keys_and_sort() {
-        let Some(folder) = std::env::var_os("FSENUM_BENCH") else { return };
+        let Some(folder) = std::env::var_os("ITEMS_BENCH") else { return };
         let (shared, outcome) = run(std::path::Path::new(&folder), None);
         outcome.unwrap();
         let segments = shared.lock().segments.clone();
@@ -565,7 +553,7 @@ mod tests {
             let mut scratch = Scratch::default();
             let mut builders = [Sorter::default()];
             for (index, segment) in segments.iter().enumerate() {
-                builders[0].add(index, &segment.is_dir, |local, bytes| append_key(segment, local, &mut scratch, bytes))
+                builders[0].add(index, &segment.is_dir, |local, bytes| append_key(segment.name(local), &mut scratch, bytes))
                     .unwrap();
             }
             let keyed = started.elapsed();

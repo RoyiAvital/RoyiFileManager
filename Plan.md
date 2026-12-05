@@ -4,7 +4,8 @@
 
 - [Code Review 099: Deferred Work and Release Gates](Plan/CodeReview099.md)
 - [Date Format: Locale or ISO](Plan/DateFormat.md)
-- [File System and Pane Architecture 003: Item Tables](Plan/FSPaneArch003.md)
+- [File System and Pane Architecture 003: Item Table and Listing](Plan/FSPaneArch003.md)
+- [File System and Pane Architecture 004: Item Tables](Plan/FSPaneArch004.md)
 - [Filter Files 002: Native Filter Bar](Plan/FilterFiles002.md)
 - [Filter Files 003: Multiple Terms (AND)](Plan/FilterFiles003.md)
 - [Filesystem Link Operation Policy](Plan/LinkOperationPolicy.md)

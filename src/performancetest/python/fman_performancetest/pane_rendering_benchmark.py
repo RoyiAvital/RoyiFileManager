@@ -208,7 +208,8 @@ def child(directory, label, mode, show_hidden, rows_output=None, interactions=Fa
 		result = original_scan(provider, path, check)
 		if 'file://' + path == target and result is not None:
 			state['enumeration_ms'] = (perf_counter() - begin) * 1000
-			state['entries'] = len(result.names)
+			# Item-table listings build `names` on first read; older ones have no __len__.
+			state['entries'] = len(result) if hasattr(result, '__len__') else len(result.names)
 		return result
 	if mode == 'snapshot':
 		LocalFileSystem.scan = scan

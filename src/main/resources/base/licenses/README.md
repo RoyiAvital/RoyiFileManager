@@ -1,7 +1,7 @@
-# Core Notices
+# Notices
 
-`core/fs/local/windows/_fsenum.pyd`, the native directory enumerator built from
-[src/main/rust/fsenum](../../../../../rust/fsenum/README.md), statically links:
+`_items.pyd`, the native item table module built from
+[src/main/rust/items](../../../rust/items/README.md), statically links:
 
 | Component | License | Notice |
 | --- | --- | --- |

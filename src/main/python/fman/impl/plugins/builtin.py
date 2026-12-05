@@ -107,5 +107,5 @@ class NullColumn(Column):
 	def text(self, listing, index):
 		return ''
 	def keys(self, listing, ascending):
-		return (0,) * len(listing.names)
+		return (0,) * len(listing)
 

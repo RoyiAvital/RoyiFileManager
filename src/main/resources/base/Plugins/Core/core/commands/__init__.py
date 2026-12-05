@@ -1267,12 +1267,11 @@ class SelectSameExtension(DirectoryPaneCommand):
 		if listing is None or not cursor or dirname(cursor) != listing.location:
 			show_status_message('Highlight a file with an extension.', timeout_secs=3)
 			return
-		try:
-			index = listing.names.index(url_basename(cursor))
-		except ValueError:
+		index = listing.index_of(url_basename(cursor))
+		if index < 0:
 			return
-		extension = os.path.splitext(listing.names[index])[1].casefold()
-		if listing.is_dir[index] or not extension:
+		extension = os.path.splitext(listing.name_at(index))[1].casefold()
+		if listing.is_dir_at(index) or not extension:
 			show_status_message('Highlight a file with an extension.', timeout_secs=3)
 			return
 		self.pane.select([join(listing.location, name) for name, directory in zip(listing.names, listing.is_dir)
@@ -1369,19 +1368,12 @@ def _hidden_file_filter(url):
 
 def _snapshot_hidden_file_filter():
 	from array import array
-	from core.fs.local.windows.listing import _fsenum
 	def predicate(listing, index):
-		return not listing.attributes[index] & 2
+		return not listing.attributes_at(index) & 2
 	def filter_indices(listing, order, check):
-		if listing._native is not None and isinstance(order, array) and order.typecode == 'I':
-			return array('I', _fsenum.without_attributes(listing._native, order, 2))
-		attributes = listing.attributes
-		visible = []
-		for start in range(0, len(order), 256):
-			check()
-			batch = order[start:start + 256]
-			visible.extend([index for index in batch if not attributes[index] & 2])
-		return visible
+		check()
+		return listing._without_attributes(order if isinstance(order, array) and order.typecode == 'I'
+			else array('I', order), 2)
 	predicate.filter_indices = filter_indices
 	return predicate
 

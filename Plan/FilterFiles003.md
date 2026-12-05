@@ -165,3 +165,73 @@ python -c "import build, os, subprocess, sys; sys.exit(subprocess.call([sys.exec
   level of the compiled pattern instead of more Python `re` searches per row.
   Revise Ownership And Data Flow, Threading and Runtime Effects against 002
   before implementation. No other text changed.
+
+### Review - Gemini 4 Neon
+
+- Date: 2026_12_05
+- Agent: GitHub Copilot
+- Model: Gemini 4 Neon
+- Effort: High
+- Context Window: 1M
+
+- **Verdict**: Changes requested before implementation.
+- **Findings**:
+  1. **Negation scope (`!a b`) conflicts with Fuzzy Find and Everything**:
+     The plan specifies whole-expression negation (`NOT (a AND b)`), so a user
+     cannot express `report !tmp` ("contains `report` and does not contain
+     `tmp`") or `!tmp !bak` ("excludes both"). Both `SearchFileFuzzy` (`fzf`
+     syntax) and `Everything` apply `!` **per term**, which is strictly more
+     useful, consistent across the app and 100% compatible with single-term
+     `!tmp` from 001.
+  2. **Pattern Selection shares `compile_filter` and is unaccounted for**:
+     [selection_preview](../src/main/python/fman/impl/filter_pattern.py) calls
+     `compile_filter(text)`, and `selection_pattern` does not escape spaces.
+     Changing `compile_filter` automatically changes **Select/Deselect by
+     pattern** (`Num+`/`Num-`), where Space already edits the input. Clarify
+     whether Pattern Selection adopts multi-term AND (recommended) and escape
+     spaces in `selection_pattern` if so.
+  3. **Cursor prefix jump (`snapshot_prefix`) breaks on multi-term and trailing-space input**:
+     [FilterBar.snapshot_prefix](../src/main/python/fman/impl/widgets.py) returns
+     `self._input.text().lower()`, which [project](../src/main/python/fman/impl/model/listing.py)
+     matches with `startswith(prefix)`. For `rep 2024` or even `rep ` (as soon as
+     Space is pressed), `startswith` misses `report_2024.txt` and scans every
+     visible row uselessly. Define the rule explicitly (e.g., use the first
+     unnegated plain/start-anchored term, or disable prefix jump when multiple or
+     negated terms are present).
+  4. **Stale architecture, threading and ordering assumptions**:
+     - Threading/Cancellation sections still describe pre-snapshot synchronous
+       Qt-thread matching; matching now runs off Qt on cooperative `LatestJobs`
+       workers (`ListingModel._view_jobs` and `FilterBar._selection_jobs`).
+     - The 2026-12-04 note assumed [FilterFiles002](FilterFiles002.md) would
+       come first, but 002 was deferred on 2026-12-05 pending
+       [FSPaneArch003](FSPaneArch003.md). Decide whether 003 implements on the
+       current Python `FilterMatcher` now or waits for the native item table.
+     - Compatibility still cites `fman 1.7.5` (remove per `AGENTS.md`).
+  5. **Unresolved tokenization/edge-case rules**:
+     - Confirm tokenization-level splitting so `\ ` (escaped space) and `[ ]`
+       (space inside a character class) stay inside a term.
+     - Define spaces-only input (e.g., typing `a`, `Space`, `Backspace` leaving
+       `' '`): should the bar stay open matching all entries, or close?
+     - Define standalone per-term operators (`!`, `^`, `$`, `^$`, `!^`, `!$`,
+       `!^$`) as literal within that term, matching 001's `if not tokens:` rule.
+     - Clarify whether an invalid range (`[z-a]`) falls back to literal for
+       **that term only** (recommended) or the whole expression.
+  6. **Space-key UX and stale test/doc targets**:
+     - Intercepting unmodified Space while filtering removes Space-to-select on
+       filtered panes (users must use `Insert`, `Shift+Down`, `Ctrl+A` or mouse).
+       `SnapshotFilterBarIT.test_keyboard_prefix_space_and_plain_status`
+       ([test_qt.py](../src/integrationtest/python/fman_integrationtest/test_qt.py))
+       explicitly asserts Space toggles selection while filtering and must be
+       updated alongside `docs/basics.md`, `docs/search.md`, `docs/shortcuts.md`
+       and `Core/README.md`.
+     - Replace `FilterBarIT` in the test command with `SnapshotFilterBarIT` and
+       `PatternSelectionIT`, and update the 1k/10k benchmark note to reference
+       `build.py measure` (`filter.large` at 200,000 entries).
+- **Recommendations**:
+  - Adopt **per-term `!` negation** (`rep !tmp`, `!tmp !bak`), tokenize before
+    splitting on unescaped spaces, fall back per term on `re.error`, include
+    Pattern Selection (escaping `' '` in `selection_pattern`), and define
+    `snapshot_prefix` for multi-term queries.
+  - Refresh the plan into the current `AGENTS.md` structure once the operator
+    decides on: (a) per-term vs. whole-expression `!`, (b) Space-while-filtering
+    approval, and (c) implementing on Python now vs. waiting for `FSPaneArch003`.

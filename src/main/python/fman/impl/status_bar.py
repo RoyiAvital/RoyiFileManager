@@ -23,20 +23,20 @@ StatusEntry = namedtuple(
 
 
 class StatusEntries:
-	"""Displayed rows captured from immutable listing tuples; entries are built on iteration."""
+	"""Displayed rows captured from an immutable listing; entries are built on iteration."""
 
-	__slots__ = ('_location', '_names', '_is_dir', '_visible', '_selected')
+	__slots__ = ('_location', '_listing', '_visible', '_selected')
 
-	def __init__(self, location, names, is_dir, visible, selected_urls):
-		self._location, self._names, self._is_dir = location, names, is_dir
+	def __init__(self, location, listing, visible, selected_urls):
+		self._location, self._listing = location, listing
 		self._visible, self._selected = visible, selected_urls
 	def __len__(self):
 		return len(self._visible)
 	def __iter__(self):
-		location, names, is_dir, selected = self._location, self._names, self._is_dir, self._selected
+		location, listing, selected = self._location, self._listing, self._selected
 		for index in self._visible:
-			url = join(location, names[index])
-			yield StatusEntry(url, is_dir[index], True, url in selected)
+			url = join(location, listing.name_at(index))
+			yield StatusEntry(url, listing.is_dir_at(index), True, url in selected)
 StatusSummary = namedtuple(
 	'StatusSummary', (
 		'directory_count', 'file_count', 'size_bytes', 'size_complete',

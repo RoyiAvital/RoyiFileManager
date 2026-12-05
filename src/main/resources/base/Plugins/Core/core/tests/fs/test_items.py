@@ -1,6 +1,6 @@
-"""Tests for the native directory enumerator `_fsenum` (Done/DirectoryEnumerator001.md).
+"""Tests for the native item table module `_items` and Core's native scanner.
 
-The module under test is the one the scanner loaded (`listing._fsenum`).
+The module under test is the one the host loaded (`fman.impl.native._items`).
 """
 
 import _winapi
@@ -15,11 +15,11 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 
 from core.fs.local.windows import listing
+from fman.impl.native import _items
 from fman.impl.util.natural import natural_key
 from fman.listing import Listing
 
-_fsenum = listing._fsenum
-CRATE = Path(__file__).resolve().parents[9] / 'src' / 'main' / 'rust' / 'fsenum'
+CRATE = Path(__file__).resolve().parents[9] / 'src' / 'main' / 'rust' / 'items'
 INT64_MIN, INT64_MAX = -2**63, 2**63 - 1
 EPOCH = listing._EPOCH
 FILE_ATTRIBUTE_HIDDEN = 0x2
@@ -30,20 +30,20 @@ CLOUD_TAG = 0x9000601A
 IDENTITY = bytes(range(16))
 
 
-@skipUnless((CRATE / 'fsenum.sha256').is_file(), 'repository checkout required')
+@skipUnless((CRATE / 'items.sha256').is_file(), 'repository checkout required')
 class SourceBinaryPairingTest(TestCase):
-	"""src/main/rust/fsenum/_fsenum.pyd is the build of its sources recorded in fsenum.sha256."""
+	"""src/main/rust/items/_items.pyd is the build of its sources recorded in items.sha256."""
 
-	def test_hashes_match_and_scanner_loaded_that_binary(self):
+	def test_hashes_match_and_the_host_loaded_that_binary(self):
 		import sys
 		sys.path.insert(0, str(CRATE))
 		try:
-			from fsenum_hashes import BINARY, check, is_lfs_pointer
+			from items_hashes import BINARY, check, is_lfs_pointer
 		finally:
 			sys.path.remove(str(CRATE))
 		self.assertEqual([], check())
 		self.assertFalse(is_lfs_pointer(BINARY))
-		self.assertEqual(str(BINARY).lower(), _fsenum.__file__.lower())
+		self.assertEqual(str(BINARY).lower(), _items.__file__.lower())
 
 
 def record(name, size=0, modified=EPOCH, created=EPOCH, attributes=0x20, tag=0,
@@ -129,7 +129,7 @@ class ParseBatchesTest(TestCase):
 
 	def assertParity(self, *batches):
 		expected = python_parse(*batches)
-		actual = _fsenum.parse_batches(batches, LINK_TAGS)
+		actual = _items.parse_batches(batches, LINK_TAGS)
 		self.assertEqual(expected[6], actual[6], 'identities')
 		for label, left, right in zip(('names', 'is_dir', 'sizes', 'mtimes', 'attributes', 'created', 'links'),
 			expected[:6] + expected[7:], actual[:6] + actual[7:]):
@@ -138,14 +138,14 @@ class ParseBatchesTest(TestCase):
 			self.assertEqual([type(value) for value in left], [type(value) for value in right], label)
 
 	def test_header_size(self):
-		self.assertEqual(listing._RECORD.size, _fsenum.HEADER_SIZE)
+		self.assertEqual(listing._RECORD.size, _items.HEADER_SIZE)
 
 	def test_mixed_records_and_link_indices(self):
 		self.assertParity(MIXED)
-		self.assertEqual((2, 3), _fsenum.parse_batches((MIXED,), LINK_TAGS)[7])
+		self.assertEqual((2, 3), _items.parse_batches((MIXED,), LINK_TAGS)[7])
 
 	def test_batches_crossing_segments(self):
-		count = _fsenum.SEGMENT_SIZE + 700
+		count = _items.SEGMENT_SIZE + 700
 		names = ['n%05d \xe9' % index if index % 3 else 'n%05d \u0100' % index for index in range(count)]
 		self.assertParity(*(batch(*(record(name, size=index) for index, name in enumerate(names[start:start + 700])))
 			for start in range(0, count, 700)))
@@ -169,14 +169,14 @@ class ParseBatchesTest(TestCase):
 				with self.assertRaises(ValueError) as expected:
 					list(listing.records(data))
 				with self.assertRaises(ValueError) as actual:
-					_fsenum.parse_batches((batch(record('first')), data), LINK_TAGS)
+					_items.parse_batches((batch(record('first')), data), LINK_TAGS)
 				self.assertEqual(str(expected.exception), str(actual.exception))
 
 	def test_rejects_non_bytes(self):
 		data = batch(record('a'))
 		for bad in (bytearray(data), memoryview(data), data.decode('latin-1')):
 			with self.assertRaises(TypeError):
-				_fsenum.parse_batches((bad,), LINK_TAGS)
+				_items.parse_batches((bad,), LINK_TAGS)
 
 
 class NaturalKeysTest(TestCase):
@@ -194,29 +194,29 @@ class NaturalKeysTest(TestCase):
 	def test_matches_python_reference_on_edge_names(self):
 		is_dir = [index % 3 == 0 for index in range(len(self.EDGE_NAMES))]
 		for ascending in (True, False):
-			keys = _fsenum.natural_keys(self.EDGE_NAMES, is_dir, ascending)
+			keys = _items.natural_keys(self.EDGE_NAMES, is_dir, ascending)
 			self.assertIsInstance(keys, tuple)
 			self.assertEqual(self.reference(self.EDGE_NAMES, is_dir, ascending), keys)
 
 	def test_matches_python_reference_on_every_code_point(self):
-		self.assertEqual(unicodedata.unidata_version, _fsenum.UNICODE_VERSION)
+		self.assertEqual(unicodedata.unidata_version, _items.UNICODE_VERSION)
 		for start in range(0, 0x110000, 0x10000):
 			names = [chr(code) + 'x\u03a3 9' + chr(code) for code in range(start, start + 0x10000)]
 			flags = [False] * len(names)
-			self.assertEqual(self.reference(names, flags, True), _fsenum.natural_keys(names, flags, True))
+			self.assertEqual(self.reference(names, flags, True), _items.natural_keys(names, flags, True))
 
 	def test_accepts_sequences_and_truthy_flags(self):
-		self.assertEqual(('0b', '1a'), _fsenum.natural_keys(iter(['b', 'a']), (1, 0), True))
-		self.assertEqual((), _fsenum.natural_keys([], [], False))
+		self.assertEqual(('0b', '1a'), _items.natural_keys(iter(['b', 'a']), (1, 0), True))
+		self.assertEqual((), _items.natural_keys([], [], False))
 
 	def test_rejects_bad_arguments(self):
 		with self.assertRaises(ValueError):
-			_fsenum.natural_keys(['a', 'b'], [False], True)
+			_items.natural_keys(['a', 'b'], [False], True)
 		for names in (['a', 1], ['a', b'b'], [None]):
 			with self.assertRaises(TypeError):
-				_fsenum.natural_keys(names, [False] * len(names), True)
+				_items.natural_keys(names, [False] * len(names), True)
 		with self.assertRaises(TypeError):
-			_fsenum.natural_keys(['a'], [False])
+			_items.natural_keys(['a'], [False])
 
 
 def reference_order(names, is_dir, ascending):
@@ -225,19 +225,22 @@ def reference_order(names, is_dir, ascending):
 
 
 class NameOrderTest(TestCase):
-	"""The native sort equals Python's stable sorted() over the Name keys, ties included."""
+	"""A built table's Name order equals Python's stable sorted() over the Name keys,
+	ties included. Labels may repeat, so they carry the names under test."""
 
 	def assertOrder(self, names, is_dir):
+		listing = Listing.create('test://', ['e%d' % index for index in range(len(names))], is_dir=is_dir,
+			labels=names)
 		for ascending in (True, False):
 			with self.subTest(ascending=ascending):
-				order = array('I', _fsenum.name_order(names, is_dir, ascending))
+				order = listing._sort('name', ascending)
 				self.assertEqual(reference_order(names, is_dir, ascending), list(order))
 
 	def test_shared_stems_duplicate_keys_and_segments(self):
 		generator = random.Random(7)
 		stems = ('IMG_2024', 'common_' + 'a' * 40, 'File', 'file', '\u03a3\u03c3', '\U0001F600', 'x\udc80', '')
 		names = [generator.choice(stems) + generator.choice(('', '0', '007', '7', '1' * 9, '.txt', ' \xe9'))
-			+ str(generator.randrange(50)) for _ in range(2 * _fsenum.SEGMENT_SIZE + 300)]
+			+ str(generator.randrange(50)) for _ in range(2 * _items.SEGMENT_SIZE + 300)]
 		self.assertOrder(names, [generator.random() < 0.2 for _ in names])
 
 	def test_code_points_across_planes(self):
@@ -251,13 +254,8 @@ class NameOrderTest(TestCase):
 		generator = random.Random(11)
 		for stem in ('', 'IMG_', 'a stem longer than one chunk '):
 			names = [stem + str(generator.randrange(10 ** generator.randrange(1, 9))) + '.jpg'
-				for _ in range(_fsenum.SEGMENT_SIZE + 500)]
+				for _ in range(_items.SEGMENT_SIZE + 500)]
 			self.assertOrder(names, [False] * len(names))
-
-	def test_rejects_nul(self):
-		# The sort pads keys with NUL, so 'a\0' would order before 'a'; folder names never hold one.
-		with self.assertRaises(ValueError):
-			_fsenum.name_order(['a\x00', 'a'], [False, False], True)
 
 
 def junction(link, target):
@@ -321,7 +319,7 @@ class ScanTest(TestCase):
 		if result is None:
 			self.skipTest('Temporary directory is not on NTFS/ReFS')
 		self.assertEqual(sorted(os.listdir(self.folder)), sorted(result.names))
-		self.assertIsNotNone(result._native)
+		self.assertEqual(len(result.names), len(result))
 		for index, name in enumerate(result.names):
 			with self.subTest(name=name):
 				own = os.lstat(self.folder / name)
@@ -359,6 +357,7 @@ class ScanTest(TestCase):
 	def test_native_order_and_hidden_filter(self):
 		from core import Name
 		from core.commands import _hidden_file_filter
+		from fman.impl.model.listing import sort_order
 		names = ['File%d' % index for index in range(30)] + ['file02', 'file2', 'Zeta', 'alpha']
 		for name in names:
 			(self.folder / name).write_bytes(b'')
@@ -372,7 +371,7 @@ class ScanTest(TestCase):
 		hidden = _hidden_file_filter.snapshot_filter()
 		for ascending in (True, False):
 			with self.subTest(ascending=ascending):
-				order = Name().order(result, ascending)
+				order = sort_order(result, Name(), ascending)
 				self.assertEqual('I', order.typecode)
 				self.assertEqual(reference_order(result.names, result.is_dir, ascending), list(order))
 				visible = hidden.filter_indices(result, order, lambda: None)
@@ -398,29 +397,33 @@ class ScanTest(TestCase):
 		self.assertEqual(['a', 'B9', 'b10'], [result.names[index] for index in projection.visible])
 		self.assertEqual({index: row for row, index in enumerate(projection.visible)}, projection.rows)
 
-	def test_empty_folder_and_listings_without_a_table(self):
-		from dataclasses import replace
+	def test_empty_folder_and_built_listings_sort_alike(self):
+		from copy import replace
 		from core import Name
 		from core.commands import _hidden_file_filter
+		from fman.impl.model.listing import sort_order
 		result = self.scan()
 		if result is None:
 			self.skipTest('Temporary directory is not on NTFS/ReFS')
 		self.assertEqual((), result.names)
 		self.assertEqual(b'', result.identities)
 		for ascending in (True, False):
-			order = Name().order(result, ascending)
+			order = sort_order(result, Name(), ascending)
 			self.assertEqual(array('I'), order)
 			self.assertEqual(array('I'), _hidden_file_filter.snapshot_filter().filter_indices(result, order, lambda: None))
-		# Only the scan attaches a table; every other listing sorts by keys().
-		(self.folder / 'b').write_bytes(b'')
+		# Every listing has a table and its Name order; labels sort as display names.
+		for name in ('b', 'a10', 'a9'):
+			(self.folder / name).write_bytes(b'')
 		result = self.scan()
-		self.assertEqual(array('I', [0]), Name().order(result, True))
-		self.assertIsNone(Name().order(replace(result, labels=('a',)), True))
-		self.assertIsNone(Name().order(Listing.create(self.location, ['b']), True))
+		self.assertEqual(['a9', 'a10', 'b'], [result.names[index] for index in sort_order(result, Name(), True)])
+		built = Listing.create(self.location, result.names)
+		self.assertEqual(['a9', 'a10', 'b'], [built.names[index] for index in sort_order(built, Name(), True)])
+		labelled = replace(result, labels=tuple('z' + name for name in reversed(result.names)))
+		self.assertEqual(sorted(labelled.labels, key=natural_key),
+			[labelled.labels[index] for index in sort_order(labelled, Name(), True)])
 
 	def test_unchanged_rescan_returns_previous_and_changes_equal_a_fresh_scan(self):
-		from core import Name
-		self.populate(_fsenum.SEGMENT_SIZE + 200)
+		self.populate(_items.SEGMENT_SIZE + 200)
 		first = self.scan()
 		if first is None:
 			self.skipTest('Temporary directory is not on NTFS/ReFS')
@@ -441,7 +444,7 @@ class ScanTest(TestCase):
 				self.assertEqual(fresh, reused)
 				self.assertEqual(fresh.identities, reused.identities)
 				for ascending in (True, False):
-					self.assertEqual(Name().order(fresh, ascending), Name().order(reused, ascending))
+					self.assertEqual(fresh._sort('name', ascending), reused._sort('name', ascending))
 				# Atomic values only: the collector need not visit a million items once.
 				for result in (fresh, reused):
 					self.assertFalse(any(gc.is_tracked(getattr(result, column)) for column in
@@ -454,16 +457,19 @@ class ScanTest(TestCase):
 	def test_local_file_system_reuses_its_last_listing(self):
 		from core.fs.local import LocalFileSystem
 		self.populate(3)
+		if self.scan() is None:
+			self.skipTest('Temporary directory is not on NTFS/ReFS')
 		provider = LocalFileSystem()
 		path = self.location[len('file://'):]
 		first = provider.scan(path, lambda: None)
-		if first._native is None:
-			self.skipTest('Temporary directory is not on NTFS/ReFS')
 		self.assertIs(first, provider.scan(path, lambda: None))
 		(self.folder / 'new.txt').write_bytes(b'')
 		second = provider.scan(path, lambda: None)
 		self.assertIsNot(first, second)
 		self.assertIn('new.txt', second.names)
+		# A listing a plug-in retained keeps its values across the refresh.
+		self.assertEqual(3, len(first))
+		self.assertNotIn('new.txt', first.names)
 		del first, second
 		self.assertEqual(0, len(provider._native_listings))
 
@@ -481,7 +487,7 @@ class ScanTest(TestCase):
 	def test_cancellation_propagates_the_check_exception(self):
 		class Stop(Exception):
 			pass
-		self.populate(_fsenum.SEGMENT_SIZE + 10)
+		self.populate(_items.SEGMENT_SIZE + 10)
 		# Call 1 is Python's check before the native scan; the native calls follow.
 		# Every one of them stops the scan, until a scan needs no further call.
 		for allowed in range(1000):

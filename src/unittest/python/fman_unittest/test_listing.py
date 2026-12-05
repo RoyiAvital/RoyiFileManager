@@ -1,4 +1,5 @@
-from dataclasses import FrozenInstanceError, replace
+from copy import replace
+from dataclasses import FrozenInstanceError
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -88,6 +89,139 @@ class ListingTest(TestCase):
 			with self.subTest(changes=changes), self.assertRaises(ValueError):
 				replace(listing, **changes)
 
+	def test_value_rules_raise_the_column_messages(self):
+		long_text = 'x' * 32768
+		for bad, message in (
+			(dict(sizes=(2**63,)), 'Invalid numeric listing column: sizes'),
+			(dict(attributes=(2**32,)), 'Invalid numeric listing column: attributes'),
+			(dict(attributes=(-1,)), 'Invalid numeric listing column: attributes'),
+			(dict(created_ns=(None,)), 'Invalid numeric listing column: created_ns'),
+			(dict(names=('\ud83d\ude00',)), 'Invalid directory entry name'),
+			(dict(names=(long_text,)), 'Invalid directory entry name'),
+			(dict(labels=('\ud83d\ude00',)), 'Invalid display labels'),
+			(dict(labels=(long_text,)), 'Invalid display labels'),
+			(dict(labels=('a\x00',)), 'Invalid display labels'),
+			(dict(extra=(('x', (long_text,)),)), 'Invalid provider column'),
+			(dict(extra=(('x', (float('nan'),)),)), 'Invalid provider column'),
+			(dict(extra=(('x', (b'bytes',)),)), 'Invalid provider column'),
+			(dict(names=('a', 'b'), extra=(('x', (1, 1.5)),)), 'Invalid provider column'),
+			(dict(names=('a', 'b'), extra=(('x', (1, True)),)), 'Invalid provider column'),
+			(dict(names=('a', 'b'), extra=(('x', ('text', 1)),)), 'Invalid provider column'),
+			(dict(extra=(('x', (2**63,)),)), 'Invalid provider column')):
+			with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, '^%s$' % message):
+				Listing.create('process://', bad.pop('names', ('a',)), **bad)
+
+	def test_values_read_back_and_dates_outside_64_bits_read_as_unknown(self):
+		names = ('plain', 'caf\xe9', '\U0001f600 emoji', 'lone\udc80', 'x' * 32767)
+		listing = Listing.create('process://', names, is_dir=(True, False, False, False, False),
+			sizes=(0, 2**63 - 1, None, 5, 6), mtimes_ns=(-2**63 + 1, 2**63 - 1, 2**63, -2**63, None),
+			attributes=(0, 2**32 - 1, 2, 3, 4), created_ns=(-1, 2**70, -2**70, 7, 8),
+			labels=('', 'B', '\U0001f600', 'x\udc80y', '\ud800'),
+			extra=(('int', (1, None, -2**63, 2**63 - 1, 0)), ('float', (0.5, -0.0, None, 1e308, -1.0)),
+				('bool', (True, False, None, True, False)), ('text', ('t', None, '\U0001f600', '', 'x' * 32767)),
+				('none', (None,) * 5)))
+		self.assertEqual(names, listing.names)
+		self.assertEqual((0, 2**63 - 1, None, 5, 6), listing.sizes)
+		self.assertEqual((-2**63 + 1, 2**63 - 1, None, None, None), listing.mtimes_ns)
+		self.assertEqual((-1, 0, 0, 7, 8), listing.created_ns)
+		self.assertEqual(('', 'B', '\U0001f600', 'x\udc80y', '\ud800'), listing.labels)
+		self.assertEqual((('int', (1, None, -2**63, 2**63 - 1, 0)), ('float', (0.5, -0.0, None, 1e308, -1.0)),
+			('bool', (True, False, None, True, False)), ('text', ('t', None, '\U0001f600', '', 'x' * 32767)),
+			('none', (None,) * 5)), listing.extra)
+		self.assertEqual([[type(value) for value in values] for key, values in listing.extra],
+			[[int, type(None), int, int, int], [float, float, type(None), float, float],
+				[bool, bool, type(None), bool, bool], [str, type(None), str, str, str], [type(None)] * 5])
+		for index, name in enumerate(names):
+			self.assertEqual(name, listing.name_at(index))
+			self.assertEqual(listing.labels[index], listing.display_name_at(index))
+			self.assertEqual(index, listing.index_of(name))
+		self.assertEqual(-1, listing.index_of('\ud83d\ude00 emoji'))
+		self.assertEqual(-0.0, listing.column_at('float', 1))
+		with self.assertRaises(IndexError):
+			listing.name_at(5)
+		with self.assertRaises(KeyError):
+			listing.column_at('missing', 0)
+
+	def test_single_reads_and_sorts_build_no_column(self):
+		from core import Modified, Name, Size
+		from fman.impl.model.listing import project
+		listing = Listing.create('file://C:/fixture', ('b', 'a'), sizes=(1, None), extra=(('pid', (2, 1)),))
+		with patch('fman.listing._items.column', side_effect=AssertionError('A whole column was built')):
+			for column in (Name(), Size(), Modified()):
+				project(listing, None, column, 0, False, (), lambda: None)
+				column.text(listing, 0)
+			self.assertEqual((2, 'b', 'b', False, 1, None, 0), (listing.column_at('pid', 0), listing.name_at(0),
+				listing.display_name_at(0), listing.is_dir_at(0), listing.size_at(0), listing.mtime_ns_at(0),
+				listing.attributes_at(0)))
+		self.assertIs(listing.names, listing.names)
+
+	def test_column_builds_only_the_requested_provider_column(self):
+		from fman.impl.native import _items
+		listing = Listing.create('process://', ('a', 'b'), extra=(('pid', (2, 1)), ('path', ('x', 'y'))))
+		with patch('fman.listing._items.column', wraps=_items.column) as built:
+			with self.assertRaises(KeyError):
+				listing.column('missing')
+			self.assertEqual(0, built.call_count)
+			self.assertEqual((2, 1), listing.column('pid'))
+			self.assertIs(listing.column('pid'), listing.column('pid'))
+			self.assertEqual(1, built.call_count)
+			self.assertEqual((('pid', (2, 1)), ('path', ('x', 'y'))), listing.extra)
+			self.assertEqual(2, built.call_count)
+
+	def test_plug_in_field_and_overlay_attributes_keep_their_own_sort(self):
+		from fman.fs import Column
+		from fman.impl.model.listing import sort_order
+		listing = Listing.create('test://', ('a', 'b'), sizes=(1, 2), extra=(('pid', (1, 2)),))
+		for field in ('size', 'my_plugin_metric', ('extra', 'pid')):
+			column = type('Metric', (Column,), dict(field=field, overlay=lambda self, listing: {},
+				keys=lambda self, listing, ascending: (1, 0)))()
+			with self.subTest(field=field):
+				self.assertEqual([1, 0], list(sort_order(listing, column, True)))
+
+	def test_view_is_immutable_weakly_referable_and_replaceable(self):
+		import weakref
+		listing = self.listing()
+		for name in ('names', 'location', 'anything'):
+			with self.assertRaises(FrozenInstanceError):
+				setattr(listing, name, None)
+			with self.assertRaises(FrozenInstanceError):
+				delattr(listing, name)
+		self.assertIs(listing, weakref.ref(listing)())
+		changed = replace(listing, sizes=(3, 4))
+		self.assertEqual((3, 4), changed.sizes)
+		self.assertEqual(listing.names, changed.names)
+		self.assertNotEqual(listing, changed)
+		self.assertEqual(listing, replace(listing))
+		self.assertEqual(hash(listing), hash(replace(listing)))
+		self.assertNotEqual(listing, replace(listing, location='file://C:/other'))
+		self.assertNotEqual(listing, object())
+		with self.assertRaises(TypeError):
+			replace(listing, unknown=1)
+		empty = Listing.create('file://C:/fixture', ())
+		self.assertEqual(0, len(empty))
+		self.assertTrue(empty)
+
+	def test_extra_named_size_and_built_in_sizes_sort_separately(self):
+		listing = Listing.create('test://', ('a', 'b', 'c'), sizes=(3, 1, 2), extra=(('size', (None, 5, 4)),))
+		self.assertEqual([1, 2, 0], list(listing._sort('size', True)))
+		self.assertEqual([2, 1, 0], list(listing._sort(('extra', 'size'), True)))
+		self.assertEqual([1, 2, 0], list(listing._sort(('extra', 'size'), False)))
+		with self.assertRaises(KeyError):
+			listing._sort(('extra', 'pid'), True)
+
+	def test_extras_sort_by_type_with_unknown_values_last(self):
+		names = ('a', 'b', 'c', 'd')
+		listing = Listing.create('test://', names, extra=(('int', (3, None, -1, 3)), ('float', (0.0, -0.0, -1.5, None)),
+			('bool', (True, False, None, False)), ('text', ('x10', None, 'X9', 'y')), ('none', (None,) * 4)))
+		for key, ascending, expected in (('int', True, 'cadb'), ('int', False, 'adcb'), ('float', True, 'cabd'),
+			('float', False, 'abcd'), ('bool', True, 'bdac'), ('bool', False, 'abdc'), ('text', True, 'cadb'),
+			('text', False, 'dacb'), ('none', False, 'abcd')):
+			with self.subTest(key=key, ascending=ascending):
+				self.assertEqual(expected, ''.join(names[index] for index in listing._sort(('extra', key), ascending)))
+		# Text extras may hold NUL: it sorts after the end of a shorter text.
+		nul = Listing.create('test://', ('a', 'b'), extra=(('text', ('x\x00', 'x')),))
+		self.assertEqual(([1, 0], [0, 1]), (list(nul._sort(('extra', 'text'), True)), list(nul._sort(('extra', 'text'), False))))
+
 	def test_exact_rename_and_hardlink_identity(self):
 		self.assertEqual({0: 1, 1: 0}, reconcile(self.listing(),
 			self.listing(('second', 'renamed'), (2, 1))))
@@ -100,6 +234,18 @@ class ListingTest(TestCase):
 		self.assertEqual({}, reconcile(self.listing(), self.listing(ids=(3, 4))))
 		self.assertEqual({}, reconcile(self.listing(), self.listing(created=(6, 6))))
 		self.assertEqual({}, reconcile(self.listing(ids=(0, 0)), self.listing(ids=(0, 0))))
+
+	def test_unknown_creation_times_never_carry_state(self):
+		# Outside 64-bit nanoseconds, or the marker -2**63 itself: read back as 0 but unverifiable,
+		# under the same name or renamed. A known 0 still verifies.
+		for old, new in ((2**64, 2**65), (-2**63, -2**63)):
+			for names in (('first', 'second'), ('replacement', 'second')):
+				with self.subTest(created=(old, new), names=names):
+					current = self.listing(names, created=(new, 5))
+					self.assertEqual((0, 5), current.created_ns)
+					self.assertEqual({1: 1}, reconcile(self.listing(created=(old, 5)), current))
+		self.assertEqual({0: 1, 1: 0}, reconcile(self.listing(created=(0, 0)),
+			self.listing(('second', 'renamed'), (2, 1), created=(0, 0))))
 
 	def test_changed_reconciliation_distinguishes_zero_and_sparse_ids(self):
 		for byte_index in range(16):
@@ -137,15 +283,6 @@ class ListingTest(TestCase):
 				self.assertEqual({index: index for index in range(len(names)) if index != unknown},
 					reconcile(previous, replace(previous)))
 
-	def test_sentinel_scan_cancels_between_cross_boundary_zero_runs(self):
-		from fman.impl.model.listing import Canceled
-		from unittest.mock import Mock
-		previous = self.listing(tuple('entry%d' % index for index in range(600)), (1, 1 << 120) * 300)
-		check = Mock(side_effect=[None, Canceled()])
-		with self.assertRaises(Canceled):
-			reconcile(previous, replace(previous), check)
-		self.assertEqual(2, check.call_count)
-
 	def test_other_directory_or_volume_does_not_inherit_state(self):
 		listing = self.listing()
 		for changes in ({'location': 'file://C:/other'},
@@ -171,31 +308,28 @@ class ListingTest(TestCase):
 
 
 class NativeListingTest(TestCase):
-	def test_native_scan_requires_the_extension(self):
-		from core.fs.local.windows import listing as native
-		self.assertIsNotNone(native._fsenum)
+	def test_the_host_requires_the_module(self):
+		from fman.impl import native
+		self.assertIsNotNone(native._items)
 		with patch.object(native.Path, 'is_file', return_value=False):
-			with self.assertRaisesRegex(ImportError, 'git lfs pull'):
-				native._load_native_enumerator()
-
-	def test_native_loader_handles_shallow_layout_and_lfs_pointer(self):
-		from core.fs.local.windows import listing as native
-		# Frozen layout at a drive root: fewer than nine parents, no checkout candidate, no IndexError.
-		root_layout = 'C:\\_internal\\resources\\Plugins\\Core\\core\\fs\\local\\windows\\listing.py'
-		with patch.object(native, '__file__', root_layout):
-			self.assertEqual([Path(root_layout).parent / '_fsenum.pyd'], list(native._native_enumerator_candidates()))
 			with self.assertRaisesRegex(ImportError, 'not found.*git lfs pull'):
-				native._load_native_enumerator()
-		with TemporaryDirectory() as temporary:
-			module_dir = Path(temporary) / 'windows'
-			module_dir.mkdir()
-			(module_dir / '_fsenum.pyd').write_bytes(b'version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n')
-			with patch.object(native, '__file__', str(module_dir / 'listing.py')):
-				with self.assertRaisesRegex(ImportError, 'Git LFS pointer.*git lfs pull'):
-					native._load_native_enumerator()
+				native._load()
 
-	def test_trusted_listing_is_private_and_public_constructors_still_validate(self):
+	def test_loader_candidates_and_lfs_pointer(self):
+		from fman.impl import native
+		with patch.object(native.sys, 'frozen', True, create=True), \
+			patch.object(native.sys, '_MEIPASS', 'C:\\_internal', create=True):
+			self.assertEqual([Path('C:\\_internal\\_items.pyd')], native._candidates())
+		with TemporaryDirectory() as temporary:
+			pointer = Path(temporary) / '_items.pyd'
+			pointer.write_bytes(b'version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n')
+			with patch.object(native, '_candidates', return_value=[pointer]):
+				with self.assertRaisesRegex(ImportError, 'Git LFS pointer.*git lfs pull'):
+					native._load()
+
+	def test_public_constructors_validate_and_have_no_trusted_path(self):
 		self.assertFalse(hasattr(Listing, 'trusted'))
+		self.assertFalse(hasattr(Listing, '_trusted'))
 		for bad in (
 			dict(names=('a/b',)), dict(names=('',)), dict(names=('.',)), dict(names=('a', 'a')),
 			dict(names=('a',), is_dir=(1,)), dict(names=('a',), sizes=(-1,)), dict(names=('a',), sizes=('1',))):
@@ -203,33 +337,24 @@ class NativeListingTest(TestCase):
 				with self.assertRaises(ValueError):
 					Listing.create('file://C:/fixture', **bad)
 		columns = (('a', 'b'), (False, True), (1, 0), (2, 3), (32, 16), (4, 5), bytes(32), (1, bytes(16)))
-		trusted = Listing._trusted('file://C:/fixture', *columns)
-		validated = Listing('file://C:/fixture', *columns)
-		self.assertEqual(validated, trusted)
-		with self.assertRaises(FrozenInstanceError):
-			trusted.names = ()
+		self.assertEqual(Listing('file://C:/fixture', *columns), Listing('file://C:/fixture', *columns))
 
-	def test_modified_keys_preserve_datetime_order_and_unknown_values(self):
+	def test_modified_sorts_by_instant_with_unknown_values_last(self):
 		from core import Modified
-		from datetime import datetime
+		from fman.impl.model.listing import sort_order
 		values = tuple(value for value in (None, -1, 0, 1, 10**30, 1700000000000000000, None)
 			for repeat in range(4))
 		listing = Listing.create('file://C:/fixture', ['entry%d' % index for index in range(len(values))], mtimes_ns=values)
+		# 10**30 is beyond 64-bit nanoseconds: unknown, like None.
+		known = [index for index, value in enumerate(values) if value is not None and value < 2**63]
+		unknown = [index for index in range(len(values)) if index not in known]
 		for ascending in (True, False):
-			expected = []
-			for value in values:
-				try:
-					modified = datetime.min if value is None else datetime.fromtimestamp(value / 1_000_000_000)
-				except (OSError, OverflowError, ValueError):
-					modified = datetime.min
-				expected.append((ascending, modified))
-			with patch('core.datetime', wraps=datetime) as conversion:
-				conversion.min = datetime.min
-				self.assertEqual(tuple(expected), Modified().keys(listing, ascending))
-				self.assertEqual(20, conversion.fromtimestamp.call_count)
+			# sorted() is stable in both directions: equal times keep Name order, as the pane does.
+			expected = sorted(known, key=values.__getitem__, reverse=not ascending)
+			self.assertEqual(expected + unknown, list(sort_order(listing, Modified(), ascending)))
 
 	def test_unreadable_link_targets_keep_own_metadata_in_the_fallback_scanner(self):
-		# The native scanner's case is core.tests.fs.test_fsenum (dangling junction).
+		# The native scanner's case is core.tests.fs.test_items (dangling junction).
 		from core.fs.local import LocalFileSystem
 		from stat import S_IFDIR, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT
 		from unittest.mock import Mock
@@ -264,12 +389,10 @@ class NativeListingTest(TestCase):
 			self.assertEqual(7, listing.sizes[listing.names.index('entry.txt')])
 			self.assertTrue(listing.is_dir[listing.names.index('directory')])
 
-	def test_fallback_scan_matches_validated_listing(self):
+	def test_fallback_scan_is_a_validated_listing(self):
 		from core.fs.local import LocalFileSystem
-		from fman.listing import Listing
 		from fman.url import as_url
 		from unittest.mock import Mock, patch
-		from dataclasses import fields
 		with TemporaryDirectory() as temporary:
 			folder = Path(temporary).resolve()
 			(folder / 'entry.txt').write_bytes(b'payload')
@@ -277,11 +400,10 @@ class NativeListingTest(TestCase):
 			(folder / 'directory').mkdir()
 			location = as_url(folder)
 			with patch('core.fs.local.windows.listing.scan', return_value=None):
-				trusted = LocalFileSystem().scan(location[7:], Mock())
-			validated = Listing(*(getattr(trusted, field.name) for field in fields(Listing) if field.init))
-			self.assertEqual(validated, trusted)
+				listing = LocalFileSystem().scan(location[7:], Mock())
+			self.assertEqual(listing, replace(listing))
 			for name in ('names', 'is_dir', 'sizes', 'mtimes_ns', 'attributes', 'created_ns'):
-				self.assertIs(tuple, type(getattr(trusted, name)), name)
+				self.assertIs(tuple, type(getattr(listing, name)), name)
 			entry = Mock(path=str(folder / 'same'))
 			entry.name = 'same'
 			entry.is_symlink.return_value = False
@@ -303,7 +425,7 @@ class NativeListingTest(TestCase):
 			listing = Processes().scan('', Mock())
 		self.assertEqual(('Example.exe',), listing.display_names)
 		self.assertEqual('123', Pid().text(listing, 0))
-		self.assertEqual((123,), Pid().keys(listing, True))
+		self.assertEqual((123,), listing.column('pid'))
 		self.assertEqual((123).to_bytes(16, 'little'), listing.identity(0)[0])
 		with TemporaryDirectory() as temporary:
 			archive = Path(temporary) / 'test.zip'
@@ -322,12 +444,13 @@ class NativeListingTest(TestCase):
 	def test_provider_labels_and_unknown_metadata_render_without_io(self):
 		from core import Name, Size, Modified
 		from core.fs.local.windows.drives import DrivesFileSystem, DriveName
+		from fman.impl.model.listing import sort_order
 		from fman.impl.plugins.builtin import NullFileSystem, NullColumn
 		from unittest.mock import Mock, patch
 		listing = Listing.create('process://', ['entry'], labels=['Example'])
 		for column, expected in ((Name(), 'Example'), (Size(), ''), (Modified(), '')):
 			self.assertEqual(expected, column.text(listing, 0))
-			self.assertEqual(1, len(column.keys(listing, True)))
+			self.assertEqual([0], list(sort_order(listing, column, True)))
 		with patch.object(DrivesFileSystem, '_get_drives', return_value=['C:']), \
 			patch.object(DrivesFileSystem, '_get_volume_name', return_value='System'):
 			listing = DrivesFileSystem().scan('', Mock())
@@ -361,39 +484,34 @@ class NativeListingTest(TestCase):
 		self.assertEqual(32 * 32 * 4, len(pixels))
 		self.assertTrue(any(pixels))
 
-	def test_name_keys_preserve_padding_and_unicode_digit_semantics(self):
+	def test_name_sort_preserves_padding_and_unicode_digit_semantics(self):
 		from core import Name
+		from fman.impl.model.listing import sort_order
 		names = ('file999999', 'file1000000', 'file02', 'file2', '002a09b',
 			'no-digits', 'FILE0000000', 'v\u0662\u0663', 'v\uff12', '9' * 80)
-		listing = Listing.create('file://C:/fixture', names,
-			is_dir=tuple(index % 2 == 0 for index in range(len(names))), labels=tuple(reversed(names)))
-		expected = ('file0999999', 'file11071000000', 'file0000002', 'file0000002',
-			'0000002a0000009b', 'no-digits', 'file0000000', 'v0000023', 'v0000002', '111080' + '9' * 80)
-		column = Name()
+		labels = tuple(reversed(names))
+		listing = Listing.create('file://C:/fixture', names, labels=labels)
 		for ascending in (True, False):
-			keys = column.keys(listing, ascending)
-			self.assertEqual(tuple(('1' if is_dir ^ ascending else '0') + minor
-				for is_dir, minor in zip(listing.is_dir, reversed(expected))), keys)
-			minor = dict(zip(listing.display_names, (key[1:] for key in keys)))
-			self.assertLess(minor['file999999'], minor['file1000000'])
-			self.assertEqual(minor['file02'], minor['file2'])
-			self.assertLess(minor['v\uff12'], minor['v\u0662\u0663'])
+			shown = [labels[index] for index in sort_order(listing, Name(), ascending)]
+			for first, second in (('file999999', 'file1000000'), ('v\uff12', 'v\u0662\u0663')):
+				self.assertEqual(ascending, shown.index(first) < shown.index(second))
 
-	def test_name_keys_match_python_reference(self):
+	def test_name_sort_matches_python_reference(self):
 		from core import Name
+		from fman.impl.model.listing import sort_order
 		from fman.impl.util.natural import natural_key
 		names = ('File2.txt', 'a' + '9' * 80, '000', 'Straße_café_CAFÉ_12', 'İstanbul 5',
 			'K 7', 'lone\udc80 3', '\U0001F600 42', '\U0001D7CE\U0001D7D7', '\u0660\u0661\u0662 3')
 		is_dir = tuple(index % 3 == 0 for index in range(len(names)))
 		listing = Listing.create('file://C:/fixture', names, is_dir=is_dir)
 		for ascending in (True, False):
-			expected = tuple(('1' if d ^ ascending else '0') + natural_key(name)
-				for name, d in zip(names, is_dir))
-			self.assertEqual(expected, Name().keys(listing, ascending))
+			keys = tuple(('1' if d ^ ascending else '0') + natural_key(name) for name, d in zip(names, is_dir))
+			expected = sorted(range(len(names)), key=keys.__getitem__, reverse=not ascending)
+			self.assertEqual(expected, list(sort_order(listing, Name(), ascending)))
 
 	def test_core_column_goldens_both_sort_directions(self):
 		from core import LocalFileSystem, Name, Size, Modified
-		from datetime import datetime
+		from fman.impl.model.listing import sort_order
 		from fman.url import as_url, splitscheme
 		from PyQt5.QtCore import QDateTime, QLocale
 		provider = LocalFileSystem()
@@ -407,29 +525,36 @@ class NativeListingTest(TestCase):
 				os.utime(entry, (1473339042, 1473339042))
 			location = as_url(folder)
 			listing = provider.scan(splitscheme(location)[1], lambda: None)
-			natural = {'file999999': 'file0999999', 'file1000000': 'file11071000000',
-				'file02': 'file0000002', 'file2': 'file0000002', 'Zeta': 'zeta', 'alpha': 'alpha',
-				'directory02': 'directory0000002', 'Directory1': 'directory0000001'}
-			modified = datetime.fromtimestamp(1473339042)
 			date_text = QDateTime.fromMSecsSinceEpoch(1473339042000).toString(
 				QLocale().dateTimeFormat(QLocale.ShortFormat).replace('yyyy', 'yy'))
+			by_name = ['Directory1', 'directory02', 'alpha', 'file02', 'file2', 'file999999', 'file1000000', 'Zeta']
+			# 'file02' and 'file2' have equal natural keys: they keep their enumeration order in both directions.
+			enumerated = [name for name in listing.names if name in ('file02', 'file2')]
+			by_name[3:5] = enumerated
+			expected = {
+				(Name, True): by_name,
+				(Name, False): ['directory02', 'Directory1', 'Zeta', 'file1000000', 'file999999'] + enumerated + ['alpha'],
+				# Folders have no size of their own: Name order; files by size (7 bytes per character).
+				(Size, True): by_name[:2] + ['Zeta', 'alpha', 'file2', 'file02', 'file999999', 'file1000000'],
+				(Size, False): by_name[:2] + ['file1000000', 'file999999', 'file02', 'alpha', 'file2', 'Zeta'],
+				# Equal times: Name order in both directions.
+				(Modified, True): by_name,
+				(Modified, False): by_name,
+			}
 			for column in (Name(), Size(), Modified()):
 				for ascending in (True, False):
-					keys = column.keys(listing, ascending)
-					for index, name in enumerate(listing.names):
-						is_dir = name in ('directory02', 'Directory1')
-						if isinstance(column, Name):
-							text = name
-							expected = ('1' if is_dir ^ ascending else '0') + natural[name]
-						elif isinstance(column, Size):
-							text = '' if is_dir else '%d B' % (7 * len(name))
-							minor = tuple(ord(character) if ascending else -ord(character) for character in name.lower()) if is_dir else 7 * len(name)
-							expected = (is_dir ^ ascending, minor)
-						else:
-							text, expected = date_text, (is_dir ^ ascending, modified)
-						with self.subTest(column=type(column).__name__, ascending=ascending, name=name):
-							self.assertEqual(text, column.text(listing, index))
-							self.assertEqual(expected, keys[index])
+					with self.subTest(column=type(column).__name__, ascending=ascending):
+						self.assertEqual(expected[type(column), ascending],
+							[listing.names[index] for index in sort_order(listing, column, ascending)])
+				for index, name in enumerate(listing.names):
+					is_dir = name in ('directory02', 'Directory1')
+					if isinstance(column, Name):
+						text = name
+					elif isinstance(column, Size):
+						text = '' if is_dir else '%d B' % (7 * len(name))
+					else:
+						text = date_text
+					self.assertEqual(text, column.text(listing, index))
 
 	def test_record_bounds_and_128_bit_identity(self):
 		from core.fs.local.windows.listing import _RECORD, records
@@ -521,7 +646,7 @@ class SnapshotJobsTest(TestCase):
 		from fman.impl.model.listing_icons import ListingIcons
 		icons = SimpleNamespace(_folder=None, _file=None, _cache={}, _pending=OrderedDict(),
 			_inflight=set(), _lock=Lock(), _closed=False, _running=False, key=Mock(return_value='.txt'), _run=Mock())
-		listing = SimpleNamespace(location='file://C:/root', attributes=(0,), is_dir=(False,))
+		listing = SimpleNamespace(location='file://C:/root', attributes_at=lambda index: 0, is_dir_at=lambda index: False)
 		with patch('fman.impl.model.listing_icons.Thread') as thread:
 			thread.return_value.start.side_effect = [RuntimeError('start failed'), None]
 			with self.assertRaises(RuntimeError):
@@ -536,7 +661,7 @@ class SnapshotJobsTest(TestCase):
 		from fman.impl.model.listing import ListingModel
 		from fman.url import join
 		model = SimpleNamespace(_location='file://C:/root', _visible=(0, 1),
-			_displayed=SimpleNamespace(names=('one', 'two'), is_dir=(False, True)))
+			_displayed=Listing.create('file://C:/root', ('one', 'two'), is_dir=(False, True)))
 		with patch('fman.impl.status_bar.join', wraps=join) as joined:
 			entries = ListingModel.get_status_entries(model, {'file://C:/root/one'})
 			self.assertEqual(0, joined.call_count)
@@ -625,15 +750,27 @@ class SnapshotJobsTest(TestCase):
 			(predicate, lambda snapshot, index: snapshot.names[index] != 'visible'), Mock(), order=order)
 		self.assertEqual((), result.visible)
 
-	def test_batch_hidden_filter_checks_cancellation_between_chunks(self):
+	def test_batch_hidden_filter_checks_cancellation_before_the_native_pass(self):
 		from core.commands import _hidden_file_filter
 		from fman.impl.model.listing import Canceled
 		from unittest.mock import Mock
 		listing = Listing.create('file://C:/fixture', ['entry%d' % index for index in range(600)])
-		check = Mock(side_effect=[None, Canceled()])
+		check = Mock(side_effect=[Canceled()])
 		with self.assertRaises(Canceled):
 			_hidden_file_filter.snapshot_filter().filter_indices(listing, tuple(range(600)), check)
-		self.assertEqual(2, check.call_count)
+		self.assertEqual(1, check.call_count)
+
+	def test_sorting_with_the_hidden_filter_then_clearing_it_recovers_every_row(self):
+		from core import Name
+		from core.commands import _hidden_file_filter
+		from fman.impl.model.listing import project
+		names = ('c', 'b', 'a', 'd')
+		listing = Listing.create('file://C:/fixture', names, attributes=(2, 0, 2, 0))
+		hidden = _hidden_file_filter.snapshot_filter()
+		filtered = project(listing, None, Name(), 0, False, (hidden,), lambda: None)
+		self.assertEqual(['d', 'b'], [names[index] for index in filtered.visible])
+		cleared = project(listing, listing, Name(), 0, False, (), lambda: None, order=filtered.order)
+		self.assertEqual(['d', 'c', 'b', 'a'], [names[index] for index in cleared.visible])
 
 	def test_projection_cancellation_is_bounded_by_visited_rows(self):
 		from core import Name
@@ -655,6 +792,39 @@ class SnapshotJobsTest(TestCase):
 		result = project(listing, None, Name(), 0, True, (), lambda: None, order=order)
 		self.assertIs(order, result.visible)
 		self.assertEqual({1: 0, 0: 1}, result.rows)
+
+	def test_find_rows_locates_many_urls_in_one_pass(self):
+		from core import Name
+		from fman.impl.model.listing import ListingModel, Projection, project
+		from types import SimpleNamespace
+		names = tuple('file%02d' % index for index in range(40))
+		listing = Listing.create('file://C:/fixture', names)
+		odd = lambda snapshot, index: index % 2 == 1
+		projection = project(listing, None, Name(), 0, False, (odd,), lambda: None, wanted=frozenset())
+		model = SimpleNamespace(_location='file://C:/fixture', _displayed=listing, _last_projection=projection)
+		urls = ['file://C:/fixture/' + name for name in names] + ['file://C:/other/file01', 'file://C:/fixture/missing']
+		with patch.object(Projection, 'row_of', side_effect=AssertionError('One search per URL')):
+			rows = ListingModel.find_rows(model, urls)
+		# Filtered-out entries, other folders and unknown names have no row.
+		self.assertEqual({urls[index]: list(projection.visible).index(index) for index in range(1, 40, 2)}, rows)
+		self.assertEqual({urls[3]: rows[urls[3]]}, ListingModel.find_rows(model, urls[2:4]))
+
+	def test_unchanged_rescan_drops_the_cached_order_of_an_external_sort(self):
+		from types import SimpleNamespace
+		from unittest.mock import Mock
+		from fman.impl.model.listing import ListingModel
+		listing = Listing.create('file://C:/root', ('a',))
+		for external in (True, False):
+			with self.subTest(external=external):
+				cache = (listing, 0, True, (0,))
+				model = SimpleNamespace(_shutdown=False, _scan_revision=1, _scanning=True, _dirty=False,
+					_listing=listing, _displayed=listing, _projecting=False, _revision=2, _committed_revision=2,
+					_last_projection=object(), _sort_column=0, _order_cache=cache, _successful_scan_revision=0,
+					_columns=(SimpleNamespace(keys_depend_on_external_data=external),),
+					update=Mock(), _refresh_unchanged=Mock())
+				ListingModel._receive(model, 'scan', 1, listing, None)
+				self.assertEqual(None if external else cache, model._order_cache)
+				self.assertEqual((external, not external), (model.update.called, model._refresh_unchanged.called))
 
 	def test_provider_watch_failure_allows_clean_retry(self):
 		from fman.fs import FileSystem
@@ -889,5 +1059,5 @@ class SnapshotJobsTest(TestCase):
 			(lambda snapshot, index: index == 0,), lambda: None)
 		column = Mock(keys=Mock(side_effect=AssertionError('Unnecessary sort')))
 		second = project(listing, listing, column, 0, True, (), lambda: None, order=first.order)
-		self.assertEqual((0, 1), second.visible)
+		self.assertEqual((0, 1), tuple(second.visible))
 		self.assertIs(first.order, second.order)

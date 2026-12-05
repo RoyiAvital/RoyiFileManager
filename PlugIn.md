@@ -555,12 +555,23 @@ receive full source/destination URLs so they can negotiate cross-scheme transfer
 
 Return `Listing.create(location, names, ...)`. Names are unique immediate child
 keys without separators, NUL, `.` or `..`; they form action URLs. `labels` can
-provide separate display strings. All columns are detached into immutable tuples.
+provide separate display strings. A listing stores its columns once, in a native
+table; its column attributes are immutable tuples built on first read, so reading
+a whole column costs one object per entry, once per listing. `len(listing)`
+counts the entries. `copy.replace(listing, field=value, ...)` returns a changed,
+validated copy (`dataclasses.replace` does not apply: a listing is not a dataclass).
 This is a Windows-first contract: both `/` and `\` are rejected, including a
 literal backslash in an otherwise valid POSIX filename.
 Use `is_dir`, `sizes`, `mtimes_ns`, own `attributes`, `created_ns`, and optional
 `extra=((column_name, scalar_values), ...)`. Missing size/time is `None`, not zero.
-Provider extras allow only `None`, strings, numbers, booleans and bytes.
+Integers fit 64 bits and attributes 32 bits. A time outside 64-bit nanoseconds
+(years 1677-2262), or exactly `-2**63`, reads back as unknown: `None` in
+`mtimes_ns`, 0 in `created_ns`. An unknown creation time never carries marks.
+Texts (names, labels, extras) hold at most 32,767 UTF-16 units; a surrogate pair
+written as two code points is rejected, since Windows treats it as the character
+it encodes. Names and labels hold no NUL. Each provider extra holds one type,
+`int`, `float` (not NaN), `bool` or `str`, with `None` anywhere; mixed types and
+other types raise `ValueError`. `listing.column(key)` builds only that extra.
 
 Stable identity is optional: `identities` contains exactly 16 bytes per entry,
 and `scope` is `(volume_id, directory_id_bytes16)`. Unknown IDs are zero. Only
@@ -608,7 +619,7 @@ Subclass `fman.fs.Column` and expose the class in your package namespace.
 | --- | --- |
 | `text(listing, index)` | Required display string; called lazily on Qt. Read snapshot/configuration data only; no I/O or widget mutation. |
 | `keys(listing, ascending)` | Required sequence of one comparable key per entry; computed on a worker. The host reverses order for descending sorts. Direction-dependent grouping must account for that reversal. |
-| `order(listing, ascending)` | Optional; computed on a worker. Return every entry index exactly once, in display order for that direction (a sequence such as `array('I')`), or `None` to sort by `keys`. The host trusts the result. Bundled Name returns the order the native NTFS/ReFS scan already sorted. |
+| `order(listing, ascending)` | Optional; computed on a worker. Return every entry index exactly once, in display order for that direction (a sequence such as `array('I')`), or `None` to sort by `keys`. The host trusts the result. Bundled columns (Name, Size, Modified, Process Pane's PID and Everything's Path) sort natively instead: folders first, unknown values last, equal values in Name order. |
 | `keys_depend_on_external_data` | Defaults to `True`. Set `False` only when keys depend solely on the snapshot and direction; external metadata delivery then repaints without re-sorting or resetting the pane. Bundled Name/Modified opt out; Size remains dependent. |
 | `display_name` | Property used for the heading; defaults to the class name. |
 

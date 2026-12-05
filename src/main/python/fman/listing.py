@@ -1,5 +1,7 @@
-from collections import Counter
-from dataclasses import dataclass, field, fields
+from dataclasses import FrozenInstanceError, dataclass
+from array import array
+
+from fman.impl.native import _items
 
 NATIVE_LOCAL = 'native_local'
 NETWORK = 'network'
@@ -12,22 +14,47 @@ class LocationInfo:
 	access_hint: str
 
 
-@dataclass(frozen=True, slots=True, weakref_slot=True)
+_FIELDS = ('location', 'names', 'is_dir', 'sizes', 'mtimes_ns', 'attributes', 'created_ns', 'identities', 'scope',
+	'labels', 'extra')
+_SORT_FIELDS = {'name': _items.DISPLAY_NAMES, 'size': _items.SIZES, 'modified': _items.MTIMES_NS}
+_COLUMNS = {'names': _items.NAMES, 'is_dir': _items.IS_DIR, 'sizes': _items.SIZES, 'mtimes_ns': _items.MTIMES_NS,
+	'attributes': _items.ATTRIBUTES, 'created_ns': _items.CREATED_NS, 'identities': _items.IDENTITIES,
+	'labels': _items.LABELS}
+
+
 class Listing:
-	location: str
-	names: tuple
-	is_dir: tuple
-	sizes: tuple
-	mtimes_ns: tuple
-	attributes: tuple
-	created_ns: tuple
-	identities: bytes
-	scope: tuple
-	labels: object = None
-	extra: tuple = ()
-	# Core's native folder table (Done/DirectoryEnumerator001.md); only
-	# _trusted sets it, so replace() and the constructors give None.
-	_native: object = field(default=None, init=False, repr=False, compare=False)
+	"""An immutable snapshot of a location's entries (Plan/FSPaneArch003.md).
+
+	The entries live in one native item table. The column attributes
+	(`names`, `is_dir`, `sizes`, `mtimes_ns`, `attributes`, `created_ns`,
+	`identities`, `labels`, `extra`) build their tuples on first read and keep
+	them, so reading a whole column costs its objects once per listing. The
+	`*_at(index)` readers return single values without building a column; a
+	listing that is only shown and sorted holds no column objects.
+
+	Values: `int`, `float`, `bool` or `str`, with None for unknown. Integers
+	fit 64 bits and attributes 32 bits. A date outside 64-bit nanoseconds
+	(1677-2262), or exactly -2**63, reads back as unknown: None in `mtimes_ns`,
+	0 in `created_ns`. Texts hold at most 32,767 UTF-16 units and survive
+	UTF-16 unchanged (no surrogate pair written as two code points); names and
+	labels hold no NUL. Each provider column holds one type; NaN is rejected.
+	"""
+
+	__slots__ = ('location', 'scope', '_table', '_count', '_keys', '_extras', 'names', 'is_dir', 'sizes', 'mtimes_ns',
+		'attributes', 'created_ns', 'identities', 'labels', 'extra', 'display_names', '__weakref__')
+
+	def __init__(self, location, names, is_dir, sizes, mtimes_ns, attributes, created_ns, identities, scope,
+		labels=None, extra=()):
+		if type(scope) is not tuple or len(scope) != 2 or type(scope[0]) is not int or \
+			type(scope[1]) is not bytes or len(scope[1]) != 16:
+			raise ValueError('Invalid directory identity scope')
+		extra = tuple((key, values) for key, values in extra)
+		keys = tuple(key for key, values in extra)
+		if any(type(key) is not str or not key for key in keys) or len(set(keys)) != len(keys):
+			raise ValueError('Invalid provider column')
+		table = _items.build(names, is_dir, sizes, mtimes_ns, attributes, created_ns, identities, labels,
+			tuple(values for key, values in extra))
+		_initialize(self, location, scope, table, keys)
 
 	@classmethod
 	def create(cls, location, names, *, is_dir=None, sizes=None, mtimes_ns=None,
@@ -44,143 +71,139 @@ class Listing:
 			(0, bytes(16)) if scope is None else scope, labels, extra)
 
 	@classmethod
-	def _trusted(cls, location, names, is_dir, sizes, mtimes_ns, attributes, created_ns, identities, scope,
-		native=None):
-		"""Safe path: a Listing from columns Core's local scanners already guarantee.
-
-		Equivalent to ``Listing(location, names, is_dir, ...)`` minus ``__post_init__``:
-		no tuple() copies and none of the validation below. Reserved for
-		``core.fs.local.windows.listing.scan`` with the ``_fsenum`` extension
-		(Done/DirectoryEnumerator001.md), which also passes its folder table as
-		``native``, and Core's ``os.scandir`` fallback in
-		``LocalFileSystem._scan_entries`` (Done/CodeReview009.md, F13); every other
-		producer - plug-ins, zip://, network://, drives://, Everything, ProcessPane -
-		is the regular path and must use ``Listing(...)`` or ``Listing.create(...)``
-		so its columns are checked.
-
-		Why each skipped check holds: names come from the kernel (non-empty, no
-		'/', '\\\\' or NUL; '.' and '..' dropped natively or by scandir; the fallback
-		checks for exact duplicates); is_dir/int values are created natively or
-		from ``os.stat`` results; sizes are >= 0; identities are 16 bytes per entry
-		by construction; scope comes from the directory handle or is unknown. The
-		columns must already be tuples.
-		"""
+	def _from_table(cls, location, scope, table):
+		"""A listing of a table the native scan filled (core.fs.local.windows.listing):
+		its entries are valid by construction."""
 		listing = object.__new__(cls)
-		values = (location, names, is_dir, sizes, mtimes_ns, attributes, created_ns, identities, scope, None, (),
-			native)
-		for field_, value in zip(fields(cls), values, strict=True):
-			object.__setattr__(listing, field_.name, value)
+		_initialize(listing, location, scope, table, ())
 		return listing
 
-	@property
-	def display_names(self):
-		return self.names if self.labels is None else self.labels
+	def __getattr__(self, name):
+		"""Builds a column attribute on its first read; its slot then answers every later read
+		directly. Two threads may both build it; either result is the same."""
+		field = _COLUMNS.get(name)
+		if field is not None:
+			value = _items.column(self._table, field)
+		elif name == 'extra':
+			value = tuple((key, self.column(key)) for key in self._keys)
+		elif name == 'display_names':
+			value = self.names if self.labels is None else self.labels
+		else:
+			raise AttributeError('%r object has no attribute %r' % (type(self).__name__, name))
+		object.__setattr__(self, name, value)
+		return value
 
 	def column(self, name):
-		for key, values in self.extra:
-			if key == name:
-				return values
-		raise KeyError(name)
+		"""Provider column `name` as a tuple, built on its first read; the other columns stay unread."""
+		values = self._extras.get(name)
+		if values is None:
+			values = self._extras.setdefault(name, _items.column(self._table, _items.EXTRA + self._key_index(name)))
+		return values
 
-	def __post_init__(self):
-		for field in ('names', 'is_dir', 'sizes', 'mtimes_ns', 'attributes', 'created_ns'):
-			object.__setattr__(self, field, tuple(getattr(self, field)))
-		count = len(self.names)
-		if any(len(getattr(self, field)) != count for field in
-			('is_dir', 'sizes', 'mtimes_ns', 'attributes', 'created_ns')):
-			raise ValueError('Listing column lengths differ')
-		if any(type(name) is not str or not name or name in ('.', '..') or
-			'/' in name or '\\' in name or '\x00' in name for name in self.names):
-			raise ValueError('Invalid directory entry name')
-		if len(set(self.names)) != count:
-			raise ValueError('Duplicate directory entry name')
-		if any(type(value) is not bool for value in self.is_dir):
-			raise ValueError('Invalid directory flag')
-		for field in ('sizes', 'mtimes_ns', 'attributes', 'created_ns'):
-			if any(type(value) is not int and not (value is None and field in ('sizes', 'mtimes_ns'))
-				for value in getattr(self, field)):
-				raise ValueError('Invalid numeric listing column: ' + field)
-		if any(value is not None and value < 0 for value in self.sizes):
-			raise ValueError('Negative file size')
-		if type(self.identities) is not bytes or len(self.identities) != count * 16:
-			raise ValueError('Expected packed 128-bit identities')
-		if type(self.scope) is not tuple or len(self.scope) != 2 or \
-			type(self.scope[0]) is not int or type(self.scope[1]) is not bytes or \
-			len(self.scope[1]) != 16:
-			raise ValueError('Invalid directory identity scope')
-		if self.labels is not None:
-			object.__setattr__(self, 'labels', tuple(self.labels))
-			if len(self.labels) != count or any(type(value) is not str for value in self.labels):
-				raise ValueError('Invalid display labels')
-		object.__setattr__(self, 'extra', tuple((key, tuple(values)) for key, values in self.extra))
-		keys = set()
-		for key, values in self.extra:
-			if type(key) is not str or not key or key in keys or len(values) != count or \
-				any(value is not None and type(value) not in (str, int, float, bool, bytes) for value in values):
-				raise ValueError('Invalid provider column')
-			keys.add(key)
+	def name_at(self, index):
+		return _items.get(self._table, _items.NAMES, index)
+
+	def display_name_at(self, index):
+		return _items.get(self._table, _items.DISPLAY_NAMES, index)
+
+	def is_dir_at(self, index):
+		return _items.get(self._table, _items.IS_DIR, index)
+
+	def size_at(self, index):
+		return _items.get(self._table, _items.SIZES, index)
+
+	def mtime_ns_at(self, index):
+		return _items.get(self._table, _items.MTIMES_NS, index)
+
+	def attributes_at(self, index):
+		return _items.get(self._table, _items.ATTRIBUTES, index)
+
+	def column_at(self, name, index):
+		return _items.get(self._table, _items.EXTRA + self._key_index(name), index)
 
 	def identity(self, index):
-		return self.identities[index * 16:(index + 1) * 16], self.created_ns[index]
+		return _items.get(self._table, _items.IDENTITIES, index), _items.get(self._table, _items.CREATED_NS, index)
+
+	def index_of(self, name):
+		"""The entry named `name`, or -1; the first lookup builds a name index (12 B per entry)."""
+		return _items.find(self._table, name)
+
+	def _sort(self, field, ascending, overlay=None):
+		"""Every entry in display order (Plan/FSPaneArch003.md D1): folders first, values in
+		the direction, unknown values last, ties in ascending Name order. `field` is 'name',
+		'size', 'modified' or ('extra', key). For 'size', folders sort by `overlay`
+		({entry: bytes or None}; unknown when absent) and files by their size."""
+		code = _items.EXTRA + self._key_index(field[1]) if type(field) is tuple else _SORT_FIELDS[field]
+		return array('I', _items.sort(self._table, code, ascending, overlay))
+
+	def _without_attributes(self, order, mask):
+		"""The entries of `order` (array('I')) without any `mask` attribute bit, in that order."""
+		return array('I', _items.filter(self._table, order, (_items.ATTRIBUTES, 'none_of', mask)))
+
+	def _folders(self):
+		"""The folder entries, in Name order."""
+		return array('I', _items.folders(self._table))
+
+	def _key_index(self, name):
+		try:
+			return self._keys.index(name)
+		except ValueError:
+			raise KeyError(name) from None
+
+	def __len__(self):
+		return self._count
+
+	def __bool__(self):
+		# A snapshot is true even when it is empty, as before it had a length.
+		return True
+
+	def __eq__(self, other):
+		if type(other) is not Listing:
+			return NotImplemented
+		return self.location == other.location and self.scope == other.scope and self._keys == other._keys \
+			and _items.equal(self._table, other._table)
+
+	def __hash__(self):
+		return hash((self.location, self._count))
+
+	def __repr__(self):
+		return 'Listing(%r, %d entries)' % (self.location, self._count)
+
+	def __replace__(self, **changes):
+		"""copy.replace(listing, field=value, ...): a new listing, validated as `Listing(...)`."""
+		unknown = changes.keys() - set(_FIELDS)
+		if unknown:
+			raise TypeError('Unknown Listing fields: ' + ', '.join(sorted(unknown)))
+		return Listing(**{field: changes[field] if field in changes else getattr(self, field) for field in _FIELDS})
+
+	def __setattr__(self, name, value):
+		raise FrozenInstanceError('cannot assign to field %r' % name)
+
+	def __delattr__(self, name):
+		raise FrozenInstanceError('cannot delete field %r' % name)
+
+
+def _initialize(listing, location, scope, table, keys):
+	# The column slots stay unset until their first read (Listing.__getattr__).
+	assign = object.__setattr__
+	assign(listing, 'location', location)
+	assign(listing, 'scope', scope)
+	assign(listing, '_table', table)
+	assign(listing, '_count', _items.count(table))
+	assign(listing, '_keys', keys)
+	assign(listing, '_extras', {})
 
 
 def reconcile(previous, current, check_canceled=lambda: None) -> dict | None:
-	"""Return safe old-to-new indices, or None if every entry keeps its index."""
+	"""Return safe old-to-new indices, or None if every entry keeps its index.
+
+	A pair needs a known (nonzero) identity and the same known creation time
+	(an unknown one, read back as 0, verifies nothing): the entry of the same
+	name first, else the only entry with that identity on both sides. Native;
+	`check_canceled` runs before and after."""
 	if previous.location != current.location or previous.scope != current.scope:
 		return {}
-	same_names = previous.names == current.names
-	unknown = bytes(16)
-	if same_names and previous.identities == current.identities and previous.created_ns == current.created_ns:
-		offset = 0
-		while True:
-			check_canceled()
-			offset = previous.identities.find(unknown, offset)
-			if offset < 0:
-				return None
-			if offset % 16 == 0:
-				break
-			offset += 16 - offset % 16
-		result = {}
-		for start in range(0, len(previous.names), 256):
-			check_canceled()
-			result.update((index, index) for index in range(start, min(start + 256, len(previous.names)))
-				if previous.identities[index * 16:(index + 1) * 16] != unknown)
-		return result
-	exact = {} if same_names else {name: index for index, name in enumerate(current.names)}
-	result = {}
-	pending = []
-	for index, name in enumerate(previous.names):
-		if index % 256 == 0:
-			check_canceled()
-		identity, created = previous.identity(index)
-		if identity == unknown:
-			continue
-		target = index if same_names else exact.get(name)
-		if target is not None and current.identity(target) == (identity, created):
-			result[index] = target
-		else:
-			pending.append((index, identity, created))
-	if not pending:
-		return result
-	needed = {identity for index, identity, created in pending}
-	old_counts = Counter()
-	for index in range(len(previous.names)):
-		if index % 256 == 0:
-			check_canceled()
-		identity = previous.identities[index * 16:(index + 1) * 16]
-		if identity in needed:
-			old_counts[identity] += 1
-	unique = {}
-	for index in range(len(current.names)):
-		if index % 256 == 0:
-			check_canceled()
-		identity = current.identities[index * 16:(index + 1) * 16]
-		if identity in needed:
-			unique[identity] = None if identity in unique else index
-	for offset, (index, identity, created) in enumerate(pending):
-		if offset % 256 == 0:
-			check_canceled()
-		target = unique.get(identity) if old_counts[identity] == 1 else None
-		if target is not None and current.identity(target) == (identity, created):
-			result[index] = target
+	check_canceled()
+	result = _items.reconcile(previous._table, current._table)
+	check_canceled()
 	return result

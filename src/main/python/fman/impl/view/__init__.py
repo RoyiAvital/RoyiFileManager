@@ -103,31 +103,35 @@ class FileListView(
 			raise ValueError('It should be select([file]) not select(file).')
 		self._change_selections(file_urls, QISM.Select, ignore_errors)
 	def _change_selections(self, file_urls, action, ignore_errors):
+		# Rows found before a failure (the iteration or a missing URL) still change; then it propagates.
 		model, selection = self.model(), QItemSelection()
-		rows = set()
+		urls, rows = [], set()
 		try:
 			for url in file_urls:
-				try:
-					row = model.find(url).row()
-				except ValueError:
-					if ignore_errors:
-						continue
-					raise
-				rows.add(row)
+				urls.append(url)
 		finally:
-			first = last = None
-			for row in sorted(rows):
-				if first is None:
-					first = last = row
-				elif row == last + 1:
-					last = row
-				else:
+			found = model.find_rows(urls)
+			try:
+				for url in urls:
+					row = found.get(url)
+					if row is None and not ignore_errors:
+						raise ValueError('%r is not in list' % url)
+					if row is not None:
+						rows.add(row)
+			finally:
+				first = last = None
+				for row in sorted(rows):
+					if first is None:
+						first = last = row
+					elif row == last + 1:
+						last = row
+					else:
+						selection.select(model.index(first, 0), model.index(last, model.columnCount() - 1))
+						first = last = row
+				if first is not None:
 					selection.select(model.index(first, 0), model.index(last, model.columnCount() - 1))
-					first = last = row
-			if first is not None:
-				selection.select(model.index(first, 0), model.index(last, model.columnCount() - 1))
-			if selection:
-				self.selectionModel().select(selection, action | QISM.Rows)
+				if selection:
+					self.selectionModel().select(selection, action | QISM.Rows)
 	def deselect(self, file_urls, ignore_errors=False):
 		if isinstance(file_urls, str):
 			raise ValueError(
@@ -261,7 +265,7 @@ class FileListView(
 		self.selectionModel().select(selection, QISM.ClearAndSelect)
 		row = row_of(entry) if entry is not None else None
 		if projection.preferred is not None and (row is None or not
-			projection.listing.display_names[projection.visible[row]].lower().startswith(projection.prefix)):
+			projection.listing.display_name_at(projection.visible[row]).lower().startswith(projection.prefix)):
 			row = projection.row_of(projection.preferred)
 		if row is None and self.model().rowCount():
 			row = min(max(old_row, 0), self.model().rowCount() - 1)

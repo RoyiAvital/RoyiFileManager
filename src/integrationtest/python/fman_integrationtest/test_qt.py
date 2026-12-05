@@ -2137,9 +2137,8 @@ class RoadmapCommandsIT(QtIT):
 		return DirectoryPane(Mock(), self.panes[0], Mock())
 
 	def test_public_location_hint_tracks_committed_navigation_without_io(self):
-		from fman.listing import LocationInfo, NATIVE_LOCAL, UNKNOWN
+		from fman.listing import Listing, LocationInfo, NATIVE_LOCAL, UNKNOWN
 		from fman.url import as_url
-		from core import Name
 		from unittest.mock import patch
 		pane = self.public_pane()
 		initial = pane.get_location_info()
@@ -2152,10 +2151,10 @@ class RoadmapCommandsIT(QtIT):
 		folder = self.root / 'next'
 		folder.mkdir()
 		(folder / 'entry').write_bytes(b'')
-		scan_entered, release_scan, keys_entered, release_keys = Event(), Event(), Event(), Event()
+		scan_entered, release_scan, sort_entered, release_sort = Event(), Event(), Event(), Event()
 		self.addCleanup(release_scan.set)
-		self.addCleanup(release_keys.set)
-		factory, keys = self.filesystem.get_snapshot_scanner, Name.keys
+		self.addCleanup(release_sort.set)
+		factory, sort = self.filesystem.get_snapshot_scanner, Listing._sort
 		def scanner(url, columns):
 			scan = factory(url, columns)
 			def blocked(check):
@@ -2163,21 +2162,20 @@ class RoadmapCommandsIT(QtIT):
 				release_scan.wait(5)
 				return scan(check)
 			return blocked
-		def blocked_keys(column, listing, ascending):
+		def blocked_sort(listing, field, ascending, overlay=None):
 			if listing.location == as_url(folder):
-				keys_entered.set()
-				release_keys.wait(5)
-			return keys(column, listing, ascending)
-		# A native listing's order skips keys(); fall back so the blocking keys are reached.
+				sort_entered.set()
+				release_sort.wait(5)
+			return sort(listing, field, ascending, overlay)
 		with patch.object(self.filesystem, 'get_snapshot_scanner', side_effect=scanner), \
-				patch.object(Name, 'keys', new=blocked_keys), patch.object(Name, 'order', return_value=None):
+				patch.object(Listing, '_sort', new=blocked_sort):
 			pane.set_path(as_url(folder))
 			self.assertTrue(scan_entered.wait(5))
 			self.assertEqual(initial, pane.get_location_info())
 			release_scan.set()
-			self.assertTrue(keys_entered.wait(5))
+			self.assertTrue(sort_entered.wait(5))
 			self.assertIsNone(pane.get_location_info())
-			release_keys.set()
+			release_sort.set()
 			self.drain(self.panes[0])
 		self.assertEqual(as_url(folder), pane.get_location_info().location)
 
@@ -2940,7 +2938,7 @@ class SnapshotFilterBarIT(FilterBarIT):
 		self.run_in_app(check_large)
 
 	def test_unchanged_sentinel_restores_all_marks_cursor_and_scroll(self):
-		from dataclasses import replace
+		from copy import replace
 		from fman.impl.model.listing import Projection
 		from fman.listing import Listing, reconcile
 		from unittest.mock import patch
@@ -3096,7 +3094,7 @@ class SnapshotFilterBarIT(FilterBarIT):
 
 	def test_unchanged_refresh_retries_failed_projection(self):
 		import sys
-		from core import Name
+		from fman.listing import Listing
 		from time import monotonic
 		from unittest.mock import Mock, patch
 		pane = self.panes[0]
@@ -3105,13 +3103,11 @@ class SnapshotFilterBarIT(FilterBarIT):
 		committed, hooks = Mock(), []
 		self.run_in_app(source.committed.connect, committed)
 		with patch.object(sys, 'excepthook', lambda *args: hooks.append(args)):
-			# A native listing's order skips keys(); fall back so the injected failure is reached.
-			with patch.object(Name, 'keys', side_effect=RuntimeError('injected key failure')), \
-					patch.object(Name, 'order', return_value=None):
-				def rebuild_keys():
-					source._order_cache = None  # otherwise the cached order skips Name.keys
+			with patch.object(Listing, '_sort', side_effect=RuntimeError('injected sort failure')):
+				def resort():
+					source._order_cache = None  # otherwise the cached order skips the sort
 					source.update()
-				self.run_in_app(rebuild_keys)
+				self.run_in_app(resort)
 				deadline = monotonic() + 5
 				while monotonic() < deadline and not hooks:
 					pass
@@ -3275,7 +3271,7 @@ class SnapshotFilterBarIT(FilterBarIT):
 		self.run_in_app(check)
 
 	def test_icon_queue_bounds_pending_and_undelivered_results(self):
-		from dataclasses import replace
+		from copy import replace
 		from fman.impl.model.listing_icons import ListingIcons
 		from threading import get_ident
 		started, release, delivered = Event(), Event(), Event()
@@ -3581,7 +3577,7 @@ class SnapshotFilterBarIT(FilterBarIT):
 		self.assertEqual('Unchanged', self.status())
 
 	def test_bulk_selection_avoids_per_row_header_flags(self):
-		from dataclasses import replace
+		from copy import replace
 		pane = self.panes[0]
 		model = self.run_in_app(pane._model.sourceModel)
 		listing = model._listing

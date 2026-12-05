@@ -3,7 +3,7 @@
 import argparse
 import ast
 from contextlib import ExitStack
-from dataclasses import replace
+from copy import replace
 import hashlib
 import inspect
 import json

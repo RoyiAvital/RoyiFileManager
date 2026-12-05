@@ -1,14 +1,14 @@
-"""Build _fsenum.pyd with the pinned Rust toolchain and record its hashes.
+"""Build _items.pyd with the pinned Rust toolchain and record its hashes.
 
-    python src/main/rust/fsenum/build_fsenum.py [--test] [--no-record]
+    python src/main/rust/items/build_items.py [--test] [--no-record]
 
 Uses the toolchain's self-contained MinGW linker and runtime
 (`-C link-self-contained=yes`), so no other compiler on PATH is involved and
 the module imports only system DLLs and python3.dll. The linker writes no
 build time into the module, so the same sources give the same binary.
 Refuses another rustc release than RUSTC_RELEASE; see README.md. `--test` runs
-`cargo test` first. Unless `--no-record`, copies the module to _fsenum.pyd and
-writes fsenum.sha256.
+`cargo test` first. Unless `--no-record`, copies the module to _items.pyd and
+writes items.sha256.
 """
 
 import argparse
@@ -20,7 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from fsenum_hashes import BINARY, write_hashes  # noqa: E402
+from items_hashes import BINARY, write_hashes  # noqa: E402
 
 RUSTC_RELEASE = '1.99.1'
 TARGET = 'x86_64-pc-windows-gnu'
@@ -48,7 +48,7 @@ def toolchain_environment():
 		'--remap-path-prefix=%s=/rustc/%s' % (library, fields['commit-hash'])]
 	environment.pop('RUSTFLAGS', None)
 	environment['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(flags)
-	environment['CARGO_TARGET_DIR'] = str(HERE.parents[3] / 'target' / 'fsenum')
+	environment['CARGO_TARGET_DIR'] = str(HERE.parents[3] / 'target' / 'items')
 	return environment
 
 
@@ -62,7 +62,7 @@ def imports(path):
 def main(argv=None):
 	parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
 	parser.add_argument('--test', action='store_true', help='run cargo test first')
-	parser.add_argument('--no-record', action='store_true', help='build only; leave _fsenum.pyd and hashes')
+	parser.add_argument('--no-record', action='store_true', help='build only; leave _items.pyd and hashes')
 	args = parser.parse_args(argv)
 	environment = toolchain_environment()
 	manifest = str(HERE / 'Cargo.toml')
@@ -71,7 +71,7 @@ def main(argv=None):
 			check=True, env=environment)
 	subprocess.run(['cargo', 'build', '--release', '--locked', '--offline', '--manifest-path', manifest],
 		check=True, env=environment)
-	built = Path(environment['CARGO_TARGET_DIR']) / 'release' / '_fsenum.dll'
+	built = Path(environment['CARGO_TARGET_DIR']) / 'release' / '_items.dll'
 	unexpected = imports(built) - EXPECTED_IMPORTS
 	if unexpected:
 		raise SystemExit('Unexpected DLL imports: %s' % ', '.join(sorted(unexpected)))

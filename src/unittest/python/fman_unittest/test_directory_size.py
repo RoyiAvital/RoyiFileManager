@@ -48,20 +48,26 @@ class DirectorySizeCommandTest(TestCase):
 
 	def test_column_reads_results_without_scanning_and_sorts_both_directions(self):
 		from core import Size
+		from fman.impl.model.listing import sort_order
 		from fman.listing import Listing
 		service = Mock(enabled=True, _active=True)
 		service.result.return_value = DirSize(12, complete=True)
-		local = Listing.create('file://C:/fixture', ('file', 'folder'), is_dir=(False, True), sizes=(1024, None))
-		archive = Listing.create('zip://C:/fixture.zip', ('file', 'folder'), is_dir=(False, True), sizes=(1024, None))
+		names = ('file', 'folder', 'other')
+		local = Listing.create('file://C:/fixture', names, is_dir=(False, True, True), sizes=(1024, None, None))
+		archive = Listing.create('zip://C:/fixture.zip', names, is_dir=(False, True, True), sizes=(1024, None, None))
 		column = Size()
+		def other_unknown(url):
+			return None if url.endswith('/other') else DirSize(12, complete=True)
 		with patch('core.directory_size._service', service), patch('core.directory_size.scan_parents', side_effect=AssertionError()):
 			self.assertEqual('12 B', column.text(local, 1))
 			self.assertEqual('', column.text(archive, 1))
-			on_keys = [column.keys(local, ascending)[1] for ascending in (False, True)]
+			service.result.side_effect = other_unknown
+			# Folders first by their computed size, an unknown one last; then files.
+			self.assertEqual({1: 12, 2: None}, column.overlay(local))
+			self.assertIsNone(column.overlay(archive))
 			for ascending in (False, True):
-				values = column.keys(local, ascending)
-				self.assertEqual(((ascending, 1024), (not ascending, (12,))), values)
-				self.assertEqual([1, 0], sorted(range(2), key=values.__getitem__, reverse=not ascending))
+				self.assertEqual([1, 2, 0], list(sort_order(local, column, ascending)))
+			service.result.side_effect = None
 			from fman.impl.status_bar import format_size
 			for enabled in (False, True):
 				service.enabled = enabled
@@ -71,15 +77,16 @@ class DirectorySizeCommandTest(TestCase):
 							self.assertEqual(format_size(1024, divisor), column.text(listing, 0))
 			service.result.return_value = None
 			self.assertEqual('...', column.text(local, 1))
-			self.assertEqual((-1,), column.keys(local, True)[1][1])
+			self.assertEqual(None, column.overlay(local)[1])
 			service.result.return_value = DirSize(12, complete=True, capped=True)
 			self.assertEqual('12 B+', column.text(local, 1))
 			service.result.return_value = DirSize(None, complete=True, errors=True)
 			self.assertEqual('?', column.text(local, 1))
 			service.enabled = False
 			self.assertEqual('', column.text(local, 1))
-			for index, ascending in enumerate((False, True)):
-				sorted([on_keys[index], column.keys(local, ascending)[1]])
+			self.assertIsNone(column.overlay(local))
+			for ascending in (False, True):
+				self.assertEqual([1, 2, 0], list(sort_order(local, column, ascending)))
 
 	def test_toggle_saves_only_own_settings_and_notifies_after_success(self):
 		from core.directory_size import DirectorySizeService

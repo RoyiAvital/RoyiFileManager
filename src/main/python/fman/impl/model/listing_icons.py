@@ -84,19 +84,19 @@ class ListingIcons(QObject):
 		self.destroyed.connect(self.close)
 
 	def key(self, listing, index):
-		name = listing.names[index]
+		name = listing.name_at(index)
 		if not listing.location.startswith('file://'):
-			return 'provider', listing.is_dir[index]
+			return 'provider', listing.is_dir_at(index)
 		suffix = PureWindowsPath(name).suffix.lower()
-		individual = listing.is_dir[index] or suffix in ('.exe', '.lnk', '.ico', '.url') or not suffix
+		individual = listing.is_dir_at(index) or suffix in ('.exe', '.lnk', '.ico', '.url') or not suffix
 		if individual:
 			path = (listing.location[7:].rstrip('/') + '/' + name).replace('/', '\\')
-			return path, listing.identity(index), listing.mtimes_ns[index]
+			return path, listing.identity(index), listing.mtime_ns_at(index)
 		return suffix
 
 	def icon(self, listing, index, key=None):
-		attributes = listing.attributes[index]
-		fallback = self._folder if listing.is_dir[index] else self._file
+		attributes = listing.attributes_at(index)
+		fallback = self._folder if listing.is_dir_at(index) else self._file
 		if not listing.location.startswith('file://') or attributes & (0x400 | 0x1000 | 0x400000):
 			return fallback
 		if key is None:

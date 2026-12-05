@@ -418,7 +418,7 @@ fn sort_group(keys: &Keys, parts: &[&[Item]], threads: usize) -> Result<Vec<Item
     std::thread::scope(|scope| {
         // A helper that cannot start leaves its tasks to the others.
         for _ in 0..helpers {
-            let _ = std::thread::Builder::new().name("fsenum-sort".into()).spawn_scoped(scope, &run);
+            let _ = std::thread::Builder::new().name("items-sort".into()).spawn_scoped(scope, &run);
         }
         run();
     });

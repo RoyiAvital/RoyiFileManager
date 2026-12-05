@@ -7,6 +7,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-05
+
+This release focuses on building another step towards the vision of a virtualized file system based on a table object.  
+In this version we built the item table: every pane location keeps its entries in one native table.  
+`Listing` is its read only view, so any column sorts natively and per column filters can follow.  
+In the next releases we'll build the other foundations to allow a fully pipelined workflow on files.
+
+### Changed
+
+- Every pane location keeps its entries in one native table: local folders, archives, network shares, drives and
+  plug-in locations. A listing no longer holds a Python object per entry and value. On the reference machine, a
+  200,000-file folder holds 0.1 MiB of Python objects instead of 36 MiB, the pane's working set drops from 155 MiB to
+  117 MiB and filtering it peaks at 155 MiB instead of 183 MiB.
+- Sorting by Size or Modified is native. In a 200,000-file folder, Size sorts in 2.4 ms instead of 21 ms and Modified
+  in 0.6 ms instead of 55 ms. At the root of a 202,600-entry ZIP archive, they sort in 4 ms and 0.8 ms instead of
+  81 ms and 62 ms, and the root opens in about 145 ms instead of 190 ms.
+- One sort rule for every column: folders first, then values in the chosen direction, unknown values last in both
+  directions and equal values in Name order. Compared with before:
+  - Modified sorts by instant instead of local wall time. They differ only within a daylight-saving fall-back hour.
+  - A file with an unknown date or size sorts last. Before, an unknown date sorted first when ascending and an unknown
+    size counted as 0 B.
+  - Equal values in archives and plug-in locations, such as the Process Pane, follow Name order instead of the
+    provider's order.
+  - Everything's folder path sorts naturally (`file2` before `file10`) instead of case-folded.
+- Plug-in API: `Listing` is an immutable view of the native table instead of a dataclass.
+  - `len(listing)` counts the entries. A column attribute such as `names` or `sizes` is a tuple built on its first
+    read, so reading a whole column costs one object per entry, once per listing.
+  - `copy.replace(listing, field=value, ...)` replaces `dataclasses.replace`.
+  - Values are checked when the listing is built. Integers fit 64 bits and attributes 32 bits; texts hold at most
+    32,767 UTF-16 units and labels hold no NUL; a date outside 1677–2262, or exactly `-2**63`, reads back as unknown,
+    and an unknown creation time never carries marks across a refresh. Each `extra` column holds one type, `int`,
+    `float` (not NaN), `bool` or `str`, with `None` anywhere; mixed types raise `ValueError`. `listing.column(key)`
+    builds only that column.
+- The native module is renamed `_items` and ships with the application instead of the Core plug-in
+  (`_internal\_items.pyd` in the frozen build). Its third-party notices are in `resources\licenses`.
+
+### Removed
+
+- Plug-in API: `bytes` values in `Listing` extras. No bundled plug-in used them.
+
+### Performance
+
+On the reference machine, with 0.22.1 measured in the same session:
+
+| Measurement                                | 0.22.1       | 0.23.0           |
+| ------------------------------------------ | ------------ | ---------------- |
+| Python objects, 200,000-file folder        | 36.45 MiB    | 0.13 MiB         |
+| Python objects, 202,600-entry archive root | 17.78 MiB    | 0.00 MiB         |
+| Working set, 200,000-file pane             | 155 MiB      | 117-119 MiB      |
+| Peak, filtering 200,000 files              | 183 MiB      | 155 MiB          |
+| Peak, refreshing 200,000 files             | 182 MiB      | 144 MiB          |
+| Sort by Size: folder; archive              | 21; 77 ms    | 2.5; 4.0 ms      |
+| Sort by Modified: folder; archive          | 55; 57 ms    | 0.7; 0.9 ms      |
+| Sort by an Int extra (Process Pane PID)    | 7-14 ms      | 3.6-4.2 ms       |
+| Sort by a Text extra (Everything Path)     | 28-33 ms     | 32-34 ms         |
+| Archive root: build plus Name order        | 83 ms        | 26 ms            |
+| Archive root load, without Qt              | 178-185 ms   | 146 ms           |
+| Select 256 URLs among 200,000 entries      | 35 ms        | 6 ms             |
+| 1,000,000 files: load, largest UI pause    | 12-19 ms     | 2-5 ms           |
+| 1,000,000 files: peak; settled memory      | 657; 505 MiB | 374-381; 221 MiB |
+
+### Documentation
+
+- `PlugIn.md` describes the listing's value rules, `len`, `copy.replace` and the cost of reading a whole column.
+  [Architecture](docs/architecture.md) describes the native item table.
+
 ## [0.22.1] - 2026-12-04
 
 This release focuses on solving some edge cases and adding support for more text editors with _read only_ mode.

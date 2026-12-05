@@ -61,8 +61,8 @@ site/
 # Python Files
 *.npy
 *.npz
-*.pyc
-*.py[cod]
+# *.pyc
+# *.py[cod]
 
 # Miscellaneous Files
 .DS_Store

@@ -114,10 +114,11 @@ where
     }
 }
 
-/// (filetime - EPOCH) * 100: Unix nanoseconds, exact for every 64-bit input.
+/// Unix nanoseconds of a FILETIME, or None outside the 64-bit range (i64::MIN
+/// stands for a missing value). The real case is FILETIME 0 (1601), "not set".
 #[inline]
-pub fn filetime_ns(filetime: i64) -> i128 {
-    (filetime as i128 - EPOCH as i128) * 100
+pub fn filetime_ns(filetime: i64) -> Option<i64> {
+    i64::try_from((filetime as i128 - EPOCH as i128) * 100).ok().filter(|&value| value != i64::MIN)
 }
 
 #[cfg(test)]
@@ -211,8 +212,15 @@ mod tests {
         })
         .unwrap();
         assert_eq!(flags, [true, false]);
-        assert_eq!(filetime_ns(EPOCH), 0);
-        assert_eq!(filetime_ns(i64::MIN), (i64::MIN as i128 - EPOCH as i128) * 100);
-        assert_eq!(filetime_ns(i64::MAX), (i64::MAX as i128 - EPOCH as i128) * 100);
+        assert_eq!(filetime_ns(EPOCH), Some(0));
+        assert_eq!(filetime_ns(0), None);
+        assert_eq!(filetime_ns(i64::MIN), None);
+        assert_eq!(filetime_ns(i64::MAX), None);
+        let last = i64::MAX / 100 + EPOCH;
+        assert_eq!(filetime_ns(last), Some((last - EPOCH) * 100));
+        assert_eq!(filetime_ns(last + 1), None);
+        let first = i64::MIN / 100 + EPOCH;
+        assert_eq!(filetime_ns(first), Some((first - EPOCH) * 100));
+        assert_eq!(filetime_ns(first - 1), None);
     }
 }

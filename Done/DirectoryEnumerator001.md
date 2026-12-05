@@ -1,10 +1,10 @@
 # Directory Enumerator 001: Native Folder Table
 
-Generate a local NTFS/ReFS folder as a native table in a Rust extension (`_fsenum`) and deliver it to the pane complete and sorted by Name within the 150 ms target of [FSPaneArch003](../Plan/FSPaneArch003.md) at 200,000 entries (today 254 ms). Enumeration, record validation, link follow-up, natural sort keys and the sort run on native threads without the GIL, overlapped with the Python objects the current `Listing` contract still needs. The table stays attached to its `Listing`: the Name order and the hidden-file filter come from it, and an unchanged refresh costs one enumeration and no new Python objects. The plug-in API, the `Listing` columns and every non-NTFS path are unchanged. This is the first slice of the native item table; filtering, change sets and the Qt model build on it in their own tasks.
+Generate a local NTFS/ReFS folder as a native table in a Rust extension (`_fsenum`) and deliver it to the pane complete and sorted by Name within the 150 ms target of [FSPaneArch004](../Plan/FSPaneArch004.md) at 200,000 entries (today 254 ms). Enumeration, record validation, link follow-up, natural sort keys and the sort run on native threads without the GIL, overlapped with the Python objects the current `Listing` contract still needs. The table stays attached to its `Listing`: the Name order and the hidden-file filter come from it, and an unchanged refresh costs one enumeration and no new Python objects. The plug-in API, the `Listing` columns and every non-NTFS path are unchanged. This is the first slice of the native item table; filtering, change sets and the Qt model build on it in their own tasks.
 
 ## Task & Guidelines
 
-- **Goal**: Operator direction (2026-11-25): be the fastest file manager, with an architecture that reaches the [FSPaneArch003](../Plan/FSPaneArch003.md) targets: a complete, sorted 200k-entry folder in ≤ 150 ms (today 254 ms), the slowest Filter Bar query ≤ 100 ms (today 290 ms), a single-file update ≤ 10 ms and Qt heartbeat gaps ≤ 16 ms. This task delivers the load target and the native table the other targets build on. It settles FSPaneArch003 decision 1: enumeration moves into the Rust engine, and `_fsparser` is retired.
+- **Goal**: Operator direction (2026-11-25): be the fastest file manager, with an architecture that reaches the [FSPaneArch004](../Plan/FSPaneArch004.md) targets: a complete, sorted 200k-entry folder in ≤ 150 ms (today 254 ms), the slowest Filter Bar query ≤ 100 ms (today 290 ms), a single-file update ≤ 10 ms and Qt heartbeat gaps ≤ 16 ms. This task delivers the load target and the native table the other targets build on. It settles FSPaneArch004 decision 1: enumeration moves into the Rust engine, and `_fsparser` is retired.
 - **Scope**:
   - **Included**:
     - A read-only Rust crate `src/main/rust/fsenum/`, built as `_fsenum.pyd` (PyO3, `abi3`, CPython ≥ 3.12).
@@ -15,7 +15,7 @@ Generate a local NTFS/ReFS folder as a native table in a Rust extension (`_fsenu
     - Build, hash verification, packaging, license notices, documentation, gauge and suite updates.
   - **Excluded** (owned elsewhere, see Path to the Remaining Targets in the Final Design):
     - Native Filter Bar (≤ 100 ms): the next task, on this table.
-    - Change sets and single-entry re-reads (≤ 10 ms updates, Copy without rescans): the FSPaneArch003 store (P2, F06, F16).
+    - Change sets and single-entry re-reads (≤ 10 ms updates, Copy without rescans): the FSPaneArch004 store (P2, F06, F16).
     - Native Size and Modified sorting: needs a decision on local-time (DST) ordering parity.
     - Qt model changes (row insert/remove, model-owned marks), the plug-in API replacement, recursive walking, UNC/FAT/exFAT native enumeration and a single-entry lookup API.
     - Any filesystem mutation.
@@ -53,7 +53,7 @@ Generate a local NTFS/ReFS folder as a native table in a Rust extension (`_fsenu
          - `GetFinalPathNameByHandleW` → reject `\\?\UNC\` or paths exceeding 32,768 UTF-16 units (`None`).
          - `GetVolumeInformationByHandleW` → require filesystem in `("NTFS", "ReFS")` and `FILE_SUPPORTS_OPEN_BY_FILE_ID` (`0x01000000`), else `None`.
          - `GetFileInformationByHandleEx(FileIdInfo = 18)` → capture `(volume_serial: u64, dir_file_id: [u8; 16])`.
-       - Allocates one reusable 64 KiB aligned buffer on the heap (reused across all kernel calls — no per-batch `memset` or Python `bytes` copy; F12 in [FSPaneArch003](../Plan/FSPaneArch003.md) proved NTFS caps each call at ~64 KiB and larger buffers are slower).
+       - Allocates one reusable 64 KiB aligned buffer on the heap (reused across all kernel calls — no per-batch `memset` or Python `bytes` copy; F12 in [FSPaneArch004](../Plan/FSPaneArch004.md) proved NTFS caps each call at ~64 KiB and larger buffers are slower).
        - Loops `GetFileInformationByHandleEx` with `FileIdExtdDirectoryRestartInfo` (20) then `FileIdExtdDirectoryInfo` (19) until `ERROR_NO_MORE_FILES` (18):
          - Checks atomic `CancelToken` before every kernel call.
          - Parses and validates every `FILE_ID_EXTD_DIR_INFO` (88-byte header + UTF-16LE name) directly from the buffer slice using safe bounds checks (`usize` / checked arithmetic):
@@ -69,12 +69,12 @@ Generate a local NTFS/ReFS folder as a native table in a Rust extension (`_fsenu
     2. **Stage 2 — Single-Pass Python Column Materialization (`to_python_columns`)**:
        - Reacquires the GIL once after Stage 1 completes, checks cancellation every 4,096 entries, and constructs exact-size CPython tuples directly via CPython Limited API (`PyTuple_New`, `PyUnicode_DecodeUTF16` with `"surrogatepass"` and little-endian byteorder, `PyLong_FromLongLong` with `i128` fallback for extreme FILETIME values outside `i64` nanosecond range, `PyBytes_FromStringAndSize` for packed 16·n identities).
        - Note on Qt responsiveness: constructing 200k Python objects takes ~35–45 ms; yielding the GIL briefly every ~16,384 entries (checking `CancelToken`) keeps Qt heartbeat gaps ≤ 16 ms even during materialization, at negligible (< 1 ms) total overhead.
-       - Keeping Stage 1 (`RawEntries`) cleanly decoupled from Stage 2 allows a future `FSPaneArch003` native item table to consume `RawEntries` directly with zero Python tuple allocation.
+       - Keeping Stage 1 (`RawEntries`) cleanly decoupled from Stage 2 allows a future `FSPaneArch004` native item table to consume `RawEntries` directly with zero Python tuple allocation.
   - **Single-Entry Authoritative Lookup (`query_entry(dir_path, name, link_tags)`)**:
     - Validates `name` up front: rejects empty names, `.`, `..`, `/`, `\`, `\0`, and Windows wildcard characters (`*`, `?`, `<`, `>`, `"`) with `ValueError`.
     - Opens `dir_path` (or accepts an optional reusable native directory handle in future store work), verifies NTFS/ReFS scope, and calls `NtQueryDirectoryFile` (resolved dynamically from `ntdll.dll` via `GetModuleHandleW`/`GetProcAddress`) with `FileIdExtdDirectoryInformation` (class 60), `ReturnSingleEntry = TRUE`, `RestartScan = TRUE`, and `UNICODE_STRING` set to `name`.
     - Parses the single record through the exact same `parse_record` validator and link follow-up used by `scan_directory`.
-    - Verifies that the returned name equals the requested `name` case-insensitively (rejecting 8.3 short-name or unexpected matches by returning `None` / signaling rescan, per F06 in [FSPaneArch003](../Plan/FSPaneArch003.md)). Returns `None` on `STATUS_NO_SUCH_FILE` / `STATUS_NO_MORE_FILES`, or the single-entry tuple `(name, is_dir, size, mtime_ns, attributes, created_ns, identity_16bytes)`.
+    - Verifies that the returned name equals the requested `name` case-insensitively (rejecting 8.3 short-name or unexpected matches by returning `None` / signaling rescan, per F06 in [FSPaneArch004](../Plan/FSPaneArch004.md)). Returns `None` on `STATUS_NO_SUCH_FILE` / `STATUS_NO_MORE_FILES`, or the single-entry tuple `(name, is_dir, size, mtime_ns, attributes, created_ns, identity_16bytes)`.
   - **Python Integration & Cancellation**:
     - Expose a lightweight `CancelToken` pyclass (backed by `AtomicBool` with `cancel()` / `is_canceled()`), bridged cleanly to `LatestJobs` cancellation in [listing.py](../src/main/resources/base/Plugins/Core/core/fs/local/windows/listing.py): wiring `CancelToken` directly into `LatestJobs` lets Stage 1 poll cancellation off the GIL without calling back into Python on every batch (with a fallback that polls a Python `check_canceled()` callable if a direct caller supplies one).
     - Unsupported OS errors (`_UNSUPPORTED = (1, 50, 87, 120, 124)`) return `None` so `LocalFileSystem.scan` falls back to `_scan_entries`, identical to today. Other Win32 errors (`ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND`, `ERROR_ACCESS_DENIED`, `ERROR_NOT_READY`, etc.) map to standard Python `OSError` / `FileNotFoundError` / `PermissionError` with preserved `winerror`.
@@ -131,12 +131,12 @@ Generate a local NTFS/ReFS folder as a native table in a Rust extension (`_fsenu
 - Context Window: 1M
 
 - **Verdict**: Changes requested.
-- **Kept as designed**: the read-only handle and access mask equal `NativeDirectory`; raw UTF-16 names decoded with `surrogatepass` match `fsparser.c`; a link keeps its own attributes, birth time and identity ([FSPaneArch003](../Plan/FSPaneArch003.md) F21); the `_UNSUPPORTED` and UNC fallback is unchanged; the hash-paired Git LFS binary model is reused (`*.pyd` is already LFS-tracked); natural keys stay out of scope.
+- **Kept as designed**: the read-only handle and access mask equal `NativeDirectory`; raw UTF-16 names decoded with `surrogatepass` match `fsparser.c`; a link keeps its own attributes, birth time and identity ([FSPaneArch004](../Plan/FSPaneArch004.md) F21); the `_UNSUPPORTED` and UNC fallback is unchanged; the hash-paired Git LFS binary model is reused (`*.pyd` is already LFS-tracked); natural keys stay out of scope.
 - **Findings**:
   1. **R1 - High: the design keeps the measured cost and gives up the measured lever.**
-     - Evidence: [FSParser](../Done/FSParser.md) measured 24 ms kernel and 22 ms post-kernel scan at 202,603 entries, "~90 % of the time is CPython object creation", and 0.5 ms for `ctypes.memset` plus `.raw` over 347 batches. [FSPaneArch003](../Plan/FSPaneArch003.md) F12 (200k, 73-character names) measured 77-100 ms kernel and 52.4 ms `_fsparser` parse and `finish`; overlap is the lever (a reader thread: 195 → 173 ms).
+     - Evidence: [FSParser](../Done/FSParser.md) measured 24 ms kernel and 22 ms post-kernel scan at 202,603 entries, "~90 % of the time is CPython object creation", and 0.5 ms for `ctypes.memset` plus `.raw` over 347 batches. [FSPaneArch004](../Plan/FSPaneArch004.md) F12 (200k, 73-character names) measured 77-100 ms kernel and 52.4 ms `_fsparser` parse and `finish`; overlap is the lever (a reader thread: 195 → 173 ms).
      - This plan issues the same kernel calls with the same 64 KiB cap, then creates the same Python objects after enumeration ends (Stage 2, its own estimate 35-45 ms). What it removes (memset and `.raw` ≈ 1 ms at 733 batches, the per-batch Python loop, microseconds of C validation per batch) is within run-to-run noise. Overlap is rejected because Rust parsing costs 2-4 ms, but the work to overlap is materialization, not parsing.
-     - Required: record the operator's goal and choose one. (a) A Rust infrastructure slice with parity, gated on no regression (alternating pairs, scan median within ±5 %), not "measurably faster". (b) Lower latency: a native thread enumerates and validates batches off the GIL into a bounded queue while the calling worker materializes completed batches, so the scan approaches max(kernel, materialization); gate it with numbers. Delete the memset/`.raw` claim. Reconcile with the operator condition in FSPaneArch003 ("The existing C `_fsparser` stays until a port is measured and justified") and settle its Decision 1 (F23).
+     - Required: record the operator's goal and choose one. (a) A Rust infrastructure slice with parity, gated on no regression (alternating pairs, scan median within ±5 %), not "measurably faster". (b) Lower latency: a native thread enumerates and validates batches off the GIL into a bounded queue while the calling worker materializes completed batches, so the scan approaches max(kernel, materialization); gate it with numbers. Delete the memset/`.raw` claim. Reconcile with the operator condition in FSPaneArch004 ("The existing C `_fsparser` stays until a port is measured and justified") and settle its Decision 1 (F23).
   2. **R2 - High: a Rust panic stalls the pane; a failed allocation ends the application.**
      - Evidence: PyO3 raises `PanicException`, derived from `BaseException`. `LatestJobs._run` in [model/listing.py](../src/main/python/fman/impl/model/listing.py) catches only `Canceled` and `Exception`, so `deliver` never runs: a navigation silently never commits, and a refresh leaves `ListingModel._scanning` set, so every later reload only sets `_dirty` and the pane never rescans. Rust aborts on allocation failure, while `fsparser.c` returns `MemoryError`; the Stage 1 arena is the largest allocation of the scan.
      - Required: `catch_unwind` in every exported function, mapped to `RuntimeError`; grow arenas with `try_reserve` and raise `MemoryError`. One test that an internal failure reaches the caller as an `Exception`.
@@ -151,7 +151,7 @@ Generate a local NTFS/ReFS folder as a native table in a Rust extension (`_fsenu
      - Native code holding the GIL never reaches the eval breaker, so Qt cannot force a switch. "Yielding the GIL briefly" is unspecified; `LatestJobs` records that `sleep(0)` does not hand the GIL over (gaps up to 85 ms).
      - Required: materialize in bounded chunks that return to Python between calls (the `core.Name.keys` 4,096-name precedent measured 11-13 ms worst gap), or per batch as in R1 (b). Adopt the FSParser gate: no single GIL-holding call above 5 ms at 200k or 35 ms at 1M, including discarding a canceled partial result. Measure the Qt heartbeat, not only call times.
   6. **R6 - Medium: the memory claim is inverted.** Today the scan holds one 64 KiB batch plus object-pointer arrays. Stage 1 holds the whole arena (the plan's ~40 MiB at 200k, about five times that at 1M with similar names), and it is alive alongside the finished Python columns at the end of Stage 2. Required: correct Runtime Effects and measure peak working set at 200k and 1M; per-batch materialization removes the arena.
-  7. **R7 - Medium: `query_entry` has no consumer.** It is not wired in this task, and FSPaneArch003 F06 already read 10,000 of 10,000 entries through `NtQueryDirectoryFile` with `_fsparser` unchanged at 12 µs. It adds `ntdll` lookup, wildcard and short-name rules, handle-reuse questions and a 10,000-entry acceptance test for an API nothing calls. Required: remove it; design it with the store task that consumes it (F15 step 3).
+  7. **R7 - Medium: `query_entry` has no consumer.** It is not wired in this task, and FSPaneArch004 F06 already read 10,000 of 10,000 entries through `NtQueryDirectoryFile` with `_fsparser` unchanged at 12 µs. It adds `ntdll` lookup, wildcard and short-name rules, handle-reuse questions and a 10,000-entry acceptance test for an API nothing calls. Required: remove it; design it with the store task that consumes it (F15 step 3).
   8. **R8 - Medium: the toolchain is not available or pinned.**
      - `x86_64-pc-windows-msvc` needs Visual Studio Build Tools (`link.exe`, Windows SDK). FSParser chose llvm-mingw because neither exists on the development machine; this machine has no `cargo`, `rustc` or `link`. With the dynamic MSVC CRT the module imports `VCRUNTIME140.dll`, failing the plan's own DLL criterion; "UCRT-only dynamic linkage" is not an MSVC option. No `rustc` version is pinned.
      - Required: prefer `x86_64-pc-windows-gnullvm` (Tier 2 with host tools; needs an LLVM MinGW toolchain with static libunwind), linked by the already pinned llvm-mingw 20260922, giving UCRT imports like `_fsparser`. Otherwise MSVC with mandatory `+crt-static` and Build Tools documented as a prerequisite. Pin `rust-toolchain.toml` (version and target), build with `--locked`, use PyO3 `abi3-py312` with `generate-import-lib`. The hash manifest covers `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` and every source; record URLs and SHA-256 as [src/main/c/README.md](../src/main/c/README.md) does.
@@ -169,7 +169,7 @@ Generate a local NTFS/ReFS folder as a native table in a Rust extension (`_fsenu
   2. Specify R2, R3, R5 and R8 exactly in the Final Design.
   3. Replace the performance criteria with numbers: scan median on the FSParser reference folder (202,603), the F12 fixture (200k) and 1M; the GIL gate; the Qt heartbeat; peak working set.
   4. Validation: `cargo test --locked`; hash checks for both modules; the extended gauge and validator; then `core.tests.fs.test_fsenum`, `core.tests.fs.test_fsparser`, `core.tests.fs.test_local` (scan and fallback) and `fman_unittest.test_listing` through `build._environment()`.
-- **Review validation**: read this plan, [FSParser](../Done/FSParser.md), FSPaneArch003 (measurements, F05, F06, F12, F15, F21, F23), [windows/listing.py](../src/main/resources/base/Plugins/Core/core/fs/local/windows/listing.py), [fsparser.c](../src/main/c/fsparser.c), [model/listing.py](../src/main/python/fman/impl/model/listing.py), [build.py](../build.py), [application.spec](../application.spec) and `.gitattributes`; checked that `cargo`, `rustc`, `link` and `clang` are not on `PATH`; confirmed `PanicException`'s base class (PyO3 documentation), `GetFileAttributesExW` link behavior (Microsoft documentation) and the `gnullvm` target tier (rustc book). No tests, probes or builds were run.
+- **Review validation**: read this plan, [FSParser](../Done/FSParser.md), FSPaneArch004 (measurements, F05, F06, F12, F15, F21, F23), [windows/listing.py](../src/main/resources/base/Plugins/Core/core/fs/local/windows/listing.py), [fsparser.c](../src/main/c/fsparser.c), [model/listing.py](../src/main/python/fman/impl/model/listing.py), [build.py](../build.py), [application.spec](../application.spec) and `.gitattributes`; checked that `cargo`, `rustc`, `link` and `clang` are not on `PATH`; confirmed `PanicException`'s base class (PyO3 documentation), `GetFileAttributesExW` link behavior (Microsoft documentation) and the `gnullvm` target tier (rustc book). No tests, probes or builds were run.
 
 ### Final Design - Claude Opus 5.5
 
@@ -179,7 +179,7 @@ Generate a local NTFS/ReFS folder as a native table in a Rust extension (`_fsenu
 - Effort: Extra High
 - Context Window: 1M
 
-- **Consolidated Design**: the subsections below. Today's 254 ms is scan ~122 ms + projection ~110 ms + Qt ~20 ms ([FSPaneArch003](../Plan/FSPaneArch003.md), preliminary measurements). The projection spends ~106 ms building 200,000 Python natural keys and sorting them. This design turns the scan into a pipeline whose length is the kernel enumeration plus a short tail, and turns the Name projection into a few milliseconds of native array work.
+- **Consolidated Design**: the subsections below. Today's 254 ms is scan ~122 ms + projection ~110 ms + Qt ~20 ms ([FSPaneArch004](../Plan/FSPaneArch004.md), preliminary measurements). The projection spends ~106 ms building 200,000 Python natural keys and sorting them. This design turns the scan into a pipeline whose length is the kernel enumeration plus a short tail, and turns the Name projection into a few milliseconds of native array work.
 
 #### Target Budget
 
@@ -224,7 +224,7 @@ Threads share only immutable chunks, an atomic published count and an atomic can
 #### Link Follow-up
 
 - For an entry with `FILE_ATTRIBUTE_REPARSE_POINT` and a tag in `_LINK_TAGS` (symlink, mount point), E opens the same string today's `os.stat(os.path.join(path, name))` opens, following links (`CreateFileW`, `FILE_READ_ATTRIBUTES`, backup semantics), and reads `GetFileInformationByHandle`.
-- It replaces only `is_dir`, size and modification time. On any error the entry keeps its own values, as `except OSError: continue` does today. Attributes, birth time and identity remain the link's own ([FSPaneArch003](../Plan/FSPaneArch003.md) F21).
+- It replaces only `is_dir`, size and modification time. On any error the entry keeps its own values, as `except OSError: continue` does today. Attributes, birth time and identity remain the link's own ([FSPaneArch004](../Plan/FSPaneArch004.md) F21).
 - The same path string keeps Win32 path rules (`MAX_PATH`, trailing dots and spaces) identical. `GetFileAttributesExW` is not used: it does not follow links.
 - A target that blocks (an offline share) blocks E, as `os.stat` blocks the worker today; cancellation takes effect when the call returns, off Qt and off the GIL.
 
@@ -273,9 +273,9 @@ Panes rescan on every application activation and after file notifications; today
 | Target                     | Mechanism on this table                                                                                     | Owner                               | Evidence                                                                            |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------- |
 | Filter Bar ≤ 100 ms        | Folded names built natively at the first filter; linear-time glob and substring kernels on the stored order | Next task                           | Substring 2.5-2.8 ms at 200k (Rust probe); slowest suite query 290 ms               |
-| Single-file update ≤ 10 ms | Re-read the entry through the same decoder; its key; binary insertion into the order; a row insert signal   | FSPaneArch003 store (F06, F07, F16) | Re-read 12 µs; insertion 2.2 ms (Python upper bound); Qt insert plus remove 11.9 ms |
-| Copy without full rescans  | Change sets; this task only makes each rescan cheaper                                                       | FSPaneArch003 P2                    | [CodeReview007](../Done/CodeReview007.md)                                           |
-| Qt gaps ≤ 16 ms            | GIL bounds here; model-owned marks for large selections (F13)                                               | This task; FSPaneArch003            | Mark restore 26 ms at 200k marked rows                                              |
+| Single-file update ≤ 10 ms | Re-read the entry through the same decoder; its key; binary insertion into the order; a row insert signal   | FSPaneArch004 store (F06, F07, F16) | Re-read 12 µs; insertion 2.2 ms (Python upper bound); Qt insert plus remove 11.9 ms |
+| Copy without full rescans  | Change sets; this task only makes each rescan cheaper                                                       | FSPaneArch004 P2                    | [CodeReview007](../Done/CodeReview007.md)                                           |
+| Qt gaps ≤ 16 ms            | GIL bounds here; model-owned marks for large selections (F13)                                               | This task; FSPaneArch004            | Mark restore 26 ms at 200k marked rows                                              |
 
 #### Review Decisions
 
@@ -287,12 +287,12 @@ Panes rescan on every application activation and after file notifications; today
 - R12: indexed in [Plan.md](../Plan.md); `freeze` and `package` require operator approval (step 6).
 - Kept from the Initial Design: the read-only handle, the information classes and the 64 KiB buffer, raw UTF-16 names decoded with `surrogatepass`, link-owned attributes and identity, the hash-paired LFS binary, and `records()` as the reference.
 - Rejected:
-  - Lazy, native-backed `Listing` columns: they would save ~50 ms of CPU, but name lookup, filters, the status bar, icons and plug-ins read the tuples. That is the item model of FSPaneArch003 P1, not this task.
+  - Lazy, native-backed `Listing` columns: they would save ~50 ms of CPU, but name lookup, filters, the status bar, icons and plug-ins read the tuples. That is the item model of FSPaneArch004 P1, not this task.
   - Native Size and Modified sorting now: `datetime.fromtimestamp` orders local wall time, which differs from nanosecond order around DST changes; parity needs a decision first.
-  - A helper process (FSPaneArch003 F05): one bounded, read-only folder scan stays in process, as `_fsparser` does today. Reconsider for walkers and searchers.
+  - A helper process (FSPaneArch004 F05): one bounded, read-only folder scan stays in process, as `_fsparser` does today. Reconsider for walkers and searchers.
 - Open:
   - An independent design review before implementation (two reviewers, per [README.md](../README.md)).
-  - FSPaneArch003 still lists decision 1 as open; it should reference this task.
+  - FSPaneArch004 still lists decision 1 as open; it should reference this task.
 
 #### Implementation Steps
 
@@ -391,7 +391,7 @@ Panes rescan on every application activation and after file notifications; today
   - Python heartbeat thread during 200k scans: largest gap 7.4–13.2 ms. During unchanged rescans: 3.3–3.8 ms, and the rescan returns the same object.
   - Not run: `build.py freeze` and `package` (operator approval), 1M entries, `refresh.large`, and `build.py measure`.
 - **Acceptance status**:
-  - Load: complete is 133.9 ms, but first paint is 158.7 ms against the ≤ 150 ms criterion. The scan now ends 10–15 ms after the kernel enumeration. The remainder is the Qt commit (~13 ms) and the first paint (~22 ms), which cost the same for 256 entries: view-layer work for FSPaneArch003 P1.
+  - Load: complete is 133.9 ms, but first paint is 158.7 ms against the ≤ 150 ms criterion. The scan now ends 10–15 ms after the kernel enumeration. The remainder is the Qt commit (~13 ms) and the first paint (~22 ms), which cost the same for 256 entries: view-layer work for FSPaneArch004 P1.
   - Responsiveness, Refresh (unchanged), Parity and Robustness: met as measured above.
   - Memory: about 51 bytes per entry plus names in segments, plus 4 bytes of order and one tie bit; the working set is unchanged.
   - Packaging: the hash-verified binary and its notices are in place. The frozen build is not verified.

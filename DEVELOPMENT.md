@@ -79,10 +79,11 @@ seconds. SHA-256 checks remain mandatory. Sources are tried in order; a source
 with a permanent HTTP error, network error or hash mismatch is rejected and the
 next one is tried. The build fails only when no source provides a verified file.
 
-`test`, `freeze` and `package` also check that the native directory enumerator
-`src/main/rust/fsenum/_fsenum.pyd` (Git LFS) matches its Rust sources per
-`fsenum.sha256`, and `package` checks the frozen copy. Rebuilding it needs the
-pinned Rust toolchain; see [the crate README](src/main/rust/fsenum/README.md).
+`test`, `freeze` and `package` also check that the native item table module
+`src/main/rust/items/_items.pyd` (Git LFS) matches its Rust sources per
+`items.sha256`, and `package` checks the frozen copy. Rebuilding it needs the
+pinned Rust toolchain and a MinGW-w64 GCC on `PATH`; see
+[the crate README](src/main/rust/items/README.md).
 Everything falls back to an unmodified copy of the official ZIP, attached to
 this repository's [v0.10.2 release](https://github.com/RoyiAvital/RoyiFileManager/releases/tag/v0.10.2),
 because voidtools has answered HTTP 403 to GitHub-hosted runners. 7-Zip has one source.
@@ -402,19 +403,28 @@ runner. `--repeat` controls alternating pairs (default nine); optional `--output
 writes a new JSON file and refuses to overwrite one. The probes are separate
 from `build.py measure` and do not establish end-to-end latency or memory limits.
 
-### Native Enumerator Gauge
+### Native Item Table Gauges
 
-[benchmark_fsenum.py](src/misc/benchmark_fsenum.py) checks the native NTFS/ReFS
+[benchmark_items.py](src/misc/benchmark_items.py) checks the native NTFS/ReFS
 scan of real folders against a pure-Python reference (columns, links, scope, Name
 order and hidden-file filter), then times the kernel enumeration, the scan, an
 unchanged rescan and the reference. It is read-only:
 
 ```powershell
-python src/misc/benchmark_fsenum.py "C:\Path\To\Large Folder" C:\Windows\System32 --repeat 7
+python src/misc/benchmark_items.py "C:\Path\To\Large Folder" C:\Windows\System32 --repeat 7
 ```
 
 Exit code 1 means a mismatch. Run it after every change to
-[src/main/rust/fsenum](src/main/rust/fsenum/README.md).
+[src/main/rust/items](src/main/rust/items/README.md).
+
+[benchmark_listing.py](src/misc/benchmark_listing.py) times a scan,
+`Listing.create`, the sort of each Core column and the archive root load, and
+reports the Python memory a listing holds. It uses only APIs older builds have,
+so the same script measures a baseline in a checkout of an earlier version:
+
+```powershell
+python src/misc/benchmark_listing.py --local target\performance\fixtures\flat-large-v1\data --archive "C:\Path\To\Large.zip"
+```
 
 ### Directory Listing Benchmark
 
@@ -625,7 +635,7 @@ running untouched beside ours. Findings are recorded in
 | --- | --- |
 | `python build.py doc` reports `No module named mkdocs` | The environment predates the documentation dependencies. Run `conda env update -f environment.yml`. If `mkdocs` then fails on `click`, run `micromamba update click --no-deps`. |
 | `run`, `test` or `freeze` fails while downloading `7za.exe` or Everything | The first run needs internet access. Transient HTTP errors are retried and Everything has a verified fallback source. The error lists each rejected source; rerun after an outage. A file that fails its SHA-256 check is never used. |
-| `_fsenum.pyd is a Git LFS pointer` or `Native directory enumerator check failed` | Run `git lfs pull`. If the Rust sources changed, rebuild with `python src\main\rust\fsenum\build_fsenum.py --test`; see [the crate README](src/main/rust/fsenum/README.md). |
+| `_items.pyd is a Git LFS pointer` or `Native item table check failed` | Run `git lfs pull`. If the Rust sources changed, rebuild with `python src\main\rust\items\build_items.py --test`; see [the crate README](src/main/rust/items/README.md). |
 | A focused test cannot import `fman`, `core` or a plug-in | Run it with the repository environment, as shown below. A terminal's previous `PYTHONPATH` is not enough. |
 | A Qt test opens windows or behaves differently from CI | Set `QT_QPA_PLATFORM=offscreen`, as `build.py test` does. Use `windows` only for native checks. |
 | `build.py test` stalls | Use the last printed test name and the thread dump emitted every two minutes. Each discovery group times out after ten minutes. |

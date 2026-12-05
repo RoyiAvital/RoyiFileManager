@@ -210,18 +210,51 @@ class Projection:
 			self.rows.update((entry, row) for row, entry in enumerate(self.visible))
 			object.__setattr__(self, 'complete', True)
 
+	def rows_of(self, entries):
+		"""Rows of the visible `entries`, {entry: row}; an entry that is not
+		visible is absent. Beyond ROW_MAP_LIMIT entries not yet located, one
+		pass over the visible rows finds them all instead of one search each."""
+		missing = set() if self.complete else {entry for entry in entries if entry not in self.rows}
+		if len(missing) <= ROW_MAP_LIMIT:
+			return {entry: row for entry in entries if (row := self.row_of(entry)) is not None}
+		rows = self.rows
+		rows.update((entry, row) for row, entry in enumerate(self.visible) if entry in missing)
+		return {entry: rows[entry] for entry in entries if entry in rows}
+
+
+@dataclass(frozen=True, slots=True)
+class TableField:
+	"""A bundled column's opt-in to the native sort, as its `field` attribute
+	(host-private until the plug-in API replacement, Plan/FSPaneArch004.md P7):
+	`key` is 'name', 'size', 'modified' or ('extra', provider column key). A
+	plug-in's own `field` or `overlay` attribute of any other type is ignored."""
+	key: object
+
+
+def sort_order(listing, column, ascending):
+	"""Every entry index in display order for `column` (Plan/FSPaneArch003.md):
+	natively by the TableField the column declares (with an optional
+	`overlay(listing)` of folder sizes), else its `order()`, else its `keys()`
+	sorted in Python."""
+	field = getattr(column, 'field', None)
+	if type(field) is TableField:
+		overlay = getattr(column, 'overlay', None)
+		return listing._sort(field.key, ascending, None if overlay is None else overlay(listing))
+	native = getattr(column, 'order', None)
+	order = native(listing, ascending) if native is not None else None
+	if order is None:
+		keys = column.keys(listing, ascending)
+		order = tuple(sorted(range(len(listing)), key=keys.__getitem__, reverse=not ascending))
+	return order
+
 
 def project(listing, previous, column, column_index, ascending, filters, check, prefix='', order=None, wanted=None):
 	"""`wanted`: entries of `previous` the view will look up after the commit
 	(cursor and marks), or None for a complete row map."""
 	check()
 	if order is None:
-		native = getattr(column, 'order', None)
-		order = native(listing, ascending) if native is not None else None
-	if order is None:
-		keys = column.keys(listing, ascending)
+		order = sort_order(listing, column, ascending)
 		check()
-		order = tuple(sorted(range(len(listing.names)), key=keys.__getitem__, reverse=not ascending))
 	visible = order
 	for predicate in filters:
 		select = getattr(predicate, 'filter_indices', None)
@@ -286,7 +319,6 @@ class ListingModel(DragAndDrop):
 		self._displayed = None
 		self._visible = ()
 		self._last_projection = None
-		self._names = None
 		self._text_cache = OrderedDict()
 		self._icon_cells = OrderedDict()
 		self._order_cache = None
@@ -435,6 +467,9 @@ class ListingModel(DragAndDrop):
 				elif self._revision != self._committed_revision or self._displayed is not result \
 					or self._last_projection is None \
 					or self._columns[self._sort_column].keys_depend_on_external_data:
+					if self._columns[self._sort_column].keys_depend_on_external_data:
+						# The same listing may now sort differently (Directory Size off or recalculated).
+						self._order_cache = None
 					self.update()  # includes retrying a projection that failed (IR1)
 				else:
 					self._refresh_unchanged()
@@ -468,7 +503,6 @@ class ListingModel(DragAndDrop):
 		self._last_projection = result
 		if result.order is not None:
 			self._order_cache = result.listing, result.column, result.ascending, result.order
-		self._names = None
 		self._text_cache.clear()
 		self._icon_cells.clear()
 		self.endResetModel()
@@ -546,7 +580,7 @@ class ListingModel(DragAndDrop):
 		result = Qt.ItemIsSelectable | Qt.ItemIsEnabled
 		if index.column() == 0:
 			result |= Qt.ItemIsEditable | Qt.ItemIsDragEnabled
-			if self._displayed.is_dir[self._visible[index.row()]]:
+			if self._displayed.is_dir_at(self._visible[index.row()]):
 				result |= Qt.ItemIsDropEnabled
 		return result
 	def setData(self, index, value, role=Qt.EditRole):
@@ -559,26 +593,39 @@ class ListingModel(DragAndDrop):
 	def get_columns(self):
 		return self._columns
 	def get_rows(self):
-		return range(len(self._displayed.names)) if self._displayed else ()
+		return range(len(self._displayed)) if self._displayed is not None else ()
 	def url(self, index):
 		if not index.isValid() or not 0 <= index.row() < len(self._visible):
 			raise ValueError('Invalid index')
-		return join(self._location, self._displayed.names[self._visible[index.row()]])
+		return join(self._location, self._displayed.name_at(self._visible[index.row()]))
 	def urls_for_rows(self, rows):
 		location, listing, visible = self._location, self._displayed, self._visible
 		result = []
 		for row in rows:
 			if not 0 <= row < len(visible):
 				raise ValueError('Invalid row')
-			result.append(join(location, listing.names[visible[row]]))
+			result.append(join(location, listing.name_at(visible[row])))
 		return result
 	def find(self, url):
-		if self._names is None:
-			self._names = {self._displayed.names[entry]: row
-				for row, entry in enumerate(self._visible)} if self._displayed else {}
-		if dirname(url) != self._location or basename(url) not in self._names:
+		listing, projection = self._displayed, self._last_projection
+		entry = listing.index_of(basename(url)) if listing is not None and dirname(url) == self._location else -1
+		row = projection.row_of(entry) if entry >= 0 and projection is not None else None
+		if row is None:
 			raise ValueError('%r is not in list' % url)
-		return self.index(self._names[basename(url)], 0)
+		return self.index(row, 0)
+	def find_rows(self, urls):
+		"""Rows of the shown `urls`, {url: row}; a URL that is not shown is absent."""
+		listing, projection = self._displayed, self._last_projection
+		if listing is None or projection is None:
+			return {}
+		entries = {}
+		for url in urls:
+			if dirname(url) == self._location:
+				entry = listing.index_of(basename(url))
+				if entry >= 0:
+					entries[url] = entry
+		rows = projection.rows_of(entries.values())
+		return {url: rows[entry] for url, entry in entries.items() if entry in rows}
 	def get_status_entries(self, selected_urls):
 		"""Return fully loaded status entries for the currently displayed rows.
 
@@ -586,10 +633,8 @@ class ListingModel(DragAndDrop):
 		affect this completeness guarantee. The capture is O(1); entries are
 		built when iterated, on the status worker.
 		"""
-		if not self._displayed:
-			return StatusEntries(self._location, (), (), (), selected_urls)
-		return StatusEntries(self._location, self._displayed.names, self._displayed.is_dir,
-			self._visible, selected_urls)
+		return StatusEntries(self._location, self._displayed, self._visible if self._displayed is not None else (),
+			selected_urls)
 	@run_in_main_thread
 	def sort(self, column, order=Qt.AscendingOrder):
 		ascending = order == Qt.AscendingOrder

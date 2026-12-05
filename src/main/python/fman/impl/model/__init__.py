@@ -319,6 +319,9 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		return self.sourceModel().urls_for_rows(rows)
 	def find(self, url):
 		return self.mapFromSource(self.sourceModel().find(url))
+	def find_rows(self, urls):
+		# An identity proxy: source rows are its rows.
+		return self.sourceModel().find_rows(urls)
 	def _on_file_removed(self, url):
 		if is_pardir(url, self.get_location()):
 			dir_ = dirname(url)

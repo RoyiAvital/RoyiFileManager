@@ -13,6 +13,7 @@ from fman import DATA_DIRECTORY, DirectoryPaneCommand, DirectoryPaneListener, NO
 from fman.impl.plugins.plugin import PluginService
 from fman.fs import Column, FileSystem
 from fman.listing import Listing
+from fman.impl.model.listing import TableField
 from fman.impl.status_bar import format_size
 from fman.impl.util.qt.thread import run_in_main_thread
 from fman.url import as_human_readable, as_url
@@ -77,12 +78,11 @@ class EverythingFolders(FileSystem):
 class IndexedFolderPath(Column):
 	display_name = 'Path'
 	keys_depend_on_external_data = False
+	# Sorted natively in natural order (Plan/FSPaneArch003.md).
+	field = TableField(('extra', 'path'))
 
 	def text(self, listing, index):
-		return listing.column('path')[index]
-
-	def keys(self, listing, ascending):
-		return tuple(path.casefold() for path in listing.column('path'))
+		return listing.column_at('path', index)
 
 
 def _on_qt(function, *args):

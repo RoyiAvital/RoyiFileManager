@@ -407,7 +407,7 @@ class FilterBar(QFrame):
 		visible = tuple(source._visible)
 		current = view.currentIndex()
 		entry = visible[current.row()] if current.isValid() and current.row() < len(visible) else None
-		query = selection_pattern(listing.names[entry], listing.is_dir[entry]) if entry is not None else '*'
+		query = selection_pattern(listing.name_at(entry), listing.is_dir_at(entry)) if entry is not None else '*'
 		session = dict(source=source, listing=listing, visible=visible, baseline=baseline, selecting=selecting,
 			text=self._input.text(), shown=self.isVisible(), placeholder=self._input.placeholderText(),
 			revision=0, result=None, accept=None, connections=[])
@@ -498,7 +498,7 @@ class FilterBar(QFrame):
 		if accept and self._model.sourceModel() is session['source'] and session['source']._displayed is session['listing']:
 			from fman.url import join
 			matches = session['result'][0]
-			urls = [join(session['listing'].location, session['listing'].names[session['visible'][row]]) for row in sorted(matches)]
+			urls = [join(session['listing'].location, session['listing'].name_at(session['visible'][row])) for row in sorted(matches)]
 			operation = self.parent().select if session['selecting'] else self.parent().deselect
 			operation(urls, ignore_errors=True)
 		self._file_view.setFocus()

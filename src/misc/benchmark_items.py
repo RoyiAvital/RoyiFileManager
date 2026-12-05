@@ -1,5 +1,5 @@
-"""Gauge and parity check for the native directory enumerator `_fsenum`
-(Done/DirectoryEnumerator001.md).
+"""Gauge and parity check for the native scan of `_items` (Done/DirectoryEnumerator001.md,
+Plan/FSPaneArch003.md).
 
 For each folder, compares the application's scan() from
 core/fs/local/windows/listing.py with a pure-Python reference: the folder's
@@ -7,20 +7,20 @@ kernel batches read with ctypes, records() per batch, os.stat for links, a
 validated Listing, and sorted() over natural_key for the Name order. Then
 reports medians of:
 
-* kernel  -- the kernel enumeration alone (ctypes, the calls _fsenum makes)
-* scan    -- scan(): columns, scope and the sorted Name order
+* kernel  -- the kernel enumeration alone (ctypes, the calls _items makes)
+* scan    -- scan(): the table, its scope and the sorted Name order
 * rescan  -- scan(previous) of the unchanged folder, which returns `previous`
 * order   -- the descending Name order and the hidden-file filter on it
 * python  -- the reference above
 
-    python src/misc/benchmark_fsenum.py <folder> [<folder> ...] [--repeat 7]
+    python src/misc/benchmark_items.py <folder> [<folder> ...] [--repeat 7]
 
 Exit code 0: parity holds. Exit code 1: a mismatch. Exit code 2: a folder
 outside the native scope (UNC, FAT, ...). Read-only. Run it, with
-core.tests.fs.test_fsenum, after every change to src/main/rust/fsenum.
+core.tests.fs.test_items, after every change to src/main/rust/items.
 
 The kernel time of a folder depends on whether its files were used lately
-(see BUFFER_BYTES in src/main/rust/fsenum/src/pipeline.rs): compare builds on
+(see BUFFER_BYTES in src/main/rust/items/src/pipeline.rs): compare builds on
 the same folder in the same state, alternating.
 """
 
@@ -30,7 +30,6 @@ import os
 import statistics
 import sys
 import time
-from array import array
 from ctypes import wintypes
 from pathlib import Path
 from stat import S_ISDIR, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT
@@ -43,7 +42,7 @@ from core.fs.local.windows import listing as scanner  # noqa: E402
 from fman.impl.util.natural import natural_key  # noqa: E402
 from fman.listing import Listing  # noqa: E402
 
-BUFFER_SIZE = 60 << 10  # as BUFFER_BYTES in src/main/rust/fsenum/src/pipeline.rs
+BUFFER_SIZE = 60 << 10  # as BUFFER_BYTES in src/main/rust/items/src/pipeline.rs
 KERNEL32 = ctypes.WinDLL('kernel32', use_last_error=True)
 KERNEL32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
 	wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
@@ -124,13 +123,12 @@ def mismatches(native, reference, path):
 		problems.append('columns differ: ' + ', '.join(fields))
 	if os.stat(path).st_ino != int.from_bytes(native.scope[1], 'little'):
 		problems.append('scope differs from os.stat')
-	table = native._native
 	for ascending in (True, False):
-		order = array('I', scanner._fsenum.order(table, ascending))
+		order = native._sort('name', ascending)
 		expected = python_order(reference, ascending)
 		if list(order) != expected:
 			problems.append('Name order differs (ascending=%s)' % ascending)
-		shown = array('I', scanner._fsenum.without_attributes(table, order, FILE_ATTRIBUTE_HIDDEN))
+		shown = native._without_attributes(order, FILE_ATTRIBUTE_HIDDEN)
 		if list(shown) != [index for index in expected if not reference.attributes[index] & FILE_ATTRIBUTE_HIDDEN]:
 			problems.append('hidden-file filter differs (ascending=%s)' % ascending)
 	return problems
@@ -151,16 +149,15 @@ def main(argv=None):
 			status = max(status, 2)
 			continue
 		problems = mismatches(native, python_scan(location, path, native.scope), path)
-		print('%s: %d entries, %s' % (path, len(native.names), '; '.join(problems) or 'parity holds'))
+		print('%s: %d entries, %s' % (path, len(native), '; '.join(problems) or 'parity holds'))
 		if problems:
 			status = 1
-		table = native._native
 		results = (
 			('kernel', timed(lambda: sum(1 for _ in kernel_calls(path)), args.repeat)),
 			('scan', timed(lambda: scanner.scan(location, path, lambda: None), args.repeat)),
 			('rescan', timed(lambda: scanner.scan(location, path, lambda: None, native), args.repeat)),
-			('order', timed(lambda: scanner._fsenum.without_attributes(
-				table, array('I', scanner._fsenum.order(table, False)), FILE_ATTRIBUTE_HIDDEN), args.repeat)),
+			('order', timed(lambda: native._without_attributes(native._sort('name', False), FILE_ATTRIBUTE_HIDDEN),
+				args.repeat)),
 			('python', timed(lambda: (python_order(python_scan(location, path, native.scope), True)),
 				max(1, args.repeat // 3))),
 		)

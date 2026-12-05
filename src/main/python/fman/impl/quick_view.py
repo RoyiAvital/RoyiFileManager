@@ -584,7 +584,7 @@ class QuickViewSession(QObject):
 		row = self.source._file_view.currentIndex().row()
 		if listing is not None and 0 <= row < len(model._visible):
 			entry = model._visible[row]
-			return listing.scope, listing.identity(entry), listing.sizes[entry], listing.mtimes_ns[entry]
+			return listing.scope, listing.identity(entry), listing.size_at(entry), listing.mtime_ns_at(entry)
 		return None
 
 	def _location_changed(self, *_):
