@@ -1367,13 +1367,11 @@ def _hidden_file_filter(url):
 	return not is_hidden(path)
 
 def _snapshot_hidden_file_filter():
-	from array import array
 	def predicate(listing, index):
 		return not listing.attributes_at(index) & 2
 	def filter_indices(listing, order, check):
 		check()
-		return listing._without_attributes(order if isinstance(order, array) and order.typecode == 'I'
-			else array('I', order), 2)
+		return listing._without_attributes(order, 2)
 	predicate.filter_indices = filter_indices
 	return predicate
 

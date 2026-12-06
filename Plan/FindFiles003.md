@@ -1,10 +1,37 @@
 # Find Files 003: `Everything` Style Query Syntax
 
-Status: Design; grammar decided (Everything syntax on new `Ctrl+Alt+F` commands,
+Status: On hold; to be revised as a new UI and UX for Everything (operator,
+2026-12-05), see [Operator Direction](#operator-direction-2026-12-05). The design
+below is the earlier one, kept for the revision. Superseded status: Design;
+grammar decided (Everything syntax on new `Ctrl+Alt+F` commands,
 fuzzy retained on `Ctrl+F`). Open items 1-4 under Decision remain. Split from
 `ExtendedQuicksearchUI.md`; the fzf operators for the existing fuzzy dialog are
 [Find Files 001](../Done/FindFiles001.md). Metadata-view integration builds on the
 implemented [Find Files 002](../Done/FindFiles002.md), not a new results widget.
+
+## Operator Direction (2026-12-05)
+
+> Leave `Find Files 003` alone. It was before we had great integration of
+> Everything. Now that we can have it even as pipe it is probably should be
+> revised to be just a new UI / UX for Everything.
+
+- **Why**: this design predates the Everything integration. The
+  [Everything Plug-In](../Done/EverythingPlugIn.md) (0.11.0, `Ctrl+E`) already
+  sends Everything's own syntax to a resident index. In
+  [FSPaneArch005](FSPaneArch005.md) P6, Everything becomes a step of virtual
+  folders: it runs on a pane's items or selection, opens its results in a pane
+  and chains with other steps, like a pipe.
+- **Direction**: when resumed, revise this task into a new UI and UX for
+  Everything instead of a Python parser and matcher of Everything's syntax.
+  The revision decides what of the earlier design remains, for example the
+  metadata view, the mode hint, the grammar notes and the natural-language front
+  end.
+- **Open for the revision**: the 2026_09_20 record kept a Python engine because
+  Everything's index does not cover removable drives, network shares or archives.
+  A UI for Everything must say what it does in those locations.
+- **Not the Filter Bar's grammar**: the pane's column terms and its extended
+  mode are [Filter Files 003](FilterFiles003.md), as decided in FSPaneArch005.
+- **Schedule**: on hold until the operator resumes it.
 
 ## Task
 
@@ -676,3 +703,16 @@ Records before 2026_09_17 belong to the combined document
   the Everything-backed [Everything Plug-In](../Done/EverythingPlugIn.md). Table, Decision
   rationale, Tests, Implementation Steps and Acceptance Criteria updated; no
   other change.
+
+### 2026_12_06 - GitHub Copilot
+
+- Role: Developer
+- Activity: Direction
+- Agent: GitHub Copilot
+- Model: Claude Opus 5.5
+- Effort: High
+- Context Window: 1M
+- Outcome: Recorded the operator's direction of 2026-12-05 under
+  [Operator Direction](#operator-direction-2026-12-05): this task is on hold and,
+  when resumed, is to be revised as a new UI and UX for Everything. The earlier
+  design stays as it was, for the revision. No design decision or code changed.

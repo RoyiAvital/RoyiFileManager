@@ -1,21 +1,34 @@
-"""Write src/unicode.rs: the Unicode tables natural keys need, from this Python.
+"""Write src/unicode.rs: the Unicode tables natural keys and the Filter Bar need, from this Python.
 
     python src/main/rust/items/generate_unicode.py [--check]
 
-Natural keys must equal fman.impl.util.natural.natural_key for every name, so
-the tables come from the interpreter the application ships with, not from
-Rust's own Unicode data:
+Natural keys must equal fman.impl.util.natural.natural_key for every name, and
+the Filter Bar must match as Python's re does with IGNORECASE, so the tables
+come from the interpreter the application ships with, not from Rust's own
+Unicode data:
 
 * lower-case mappings: chr(c).lower() for every code point;
 * the Final_Sigma context of str.lower(): its case-ignorable and cased sets,
   derived by probing str.lower() around U+03A3;
-* decimal digits (re's \\d): str.isdecimal() and unicodedata.decimal().
+* decimal digits (re's \\d): str.isdecimal() and unicodedata.decimal();
+* re's case folding (Done/FilterFiles002.md): _sre.unicode_tolower, the simple
+  lower-case map re compares under IGNORECASE, and re._casefix's extra cases
+  (characters such as i and dotless i whose folds re treats as equal);
+* re's upper case of a fold, where it does not fold back (ŉ: ʼ): re also
+  matches a fold whose upper case is in a class range reaching past U+FFFF
+  (its RANGE_UNI_IGNORE), which the folds alone do not cover.
+
+The Filter Bar relies on these properties of re's folding, checked here: it is
+idempotent, keeps code points on their side of U+FFFF, every extra case is a
+fixed point of it, and the upper cases above are in the BMP.
 
 --check exits 1 when src/unicode.rs differs from what this Python generates.
 Rebuild _items.pyd after regenerating (README.md).
 """
 
+import _sre
 import argparse
+import re._casefix
 import sys
 import unicodedata
 from pathlib import Path
@@ -70,8 +83,29 @@ def tables():
 	return latin1, lower, ranges(ignorable), ranges(cased), decimal
 
 
+def re_folding():
+	"""(code point, fold) where re's fold differs, (fold, extra case) pairs and
+	(upper case, fold) pairs where the fold's upper case does not fold back."""
+	fold = _sre.unicode_tolower
+	folds = [(code, fold(code)) for code in range(0x110000) if fold(code) != code]
+	if any(fold(target) != target for _, target in folds):
+		raise SystemExit("re's case folding is not idempotent")
+	if any((code < 0x10000) != (target < 0x10000) for code, target in folds):
+		raise SystemExit("re's case folding crosses U+FFFF")
+	extras = sorted((key, value) for key, values in re._casefix._EXTRA_CASES.items() for value in values)
+	if any(fold(code) != code for pair in extras for code in pair):
+		raise SystemExit("An extra case of re is not a fixed point of its folding")
+	# _sre's upper case (sre_upper_unicode) is the first code point of str.upper().
+	uppers = sorted((ord(chr(code).upper()[0]), code) for code in range(0x110000) if fold(code) == code
+		and ord(chr(code).upper()[0]) != code and fold(ord(chr(code).upper()[0])) != code)
+	if any(upper >= 0x10000 for upper, _ in uppers):
+		raise SystemExit("An upper case of re that does not fold back is above U+FFFF")
+	return folds, extras, uppers
+
+
 def render():
 	latin1, lower, ignorable, cased, decimal = tables()
+	folds, extras, uppers = re_folding()
 	lines = [
 		# The minor version only: patch releases share the Unicode database, and the
 		# tables below are compared in full by --check.
@@ -101,6 +135,18 @@ def render():
 	lines += ['/// Decimal digits (re \\d): (first, last, value of first); values rise by one.',
 		'pub static DECIMAL: [(u32, u32, u8); %d] = [' % len(decimal)]
 	lines += ['    (0x%04X, 0x%04X, %d),' % tuple(entry) for entry in decimal]
+	lines += ['];', '',
+		"/// re's case folding (_sre.unicode_tolower): (code point, fold) where it differs.",
+		'pub static RE_FOLD: [(u32, u32); %d] = [' % len(folds)]
+	lines += ['    (0x%04X, 0x%04X),' % pair for pair in folds]
+	lines += ['];', '',
+		"/// re's extra cases (re._casefix): (fold, a fold re treats as equal), sorted.",
+		'pub static RE_EXTRA_CASES: [(u32, u32); %d] = [' % len(extras)]
+	lines += ['    (0x%04X, 0x%04X),' % pair for pair in extras]
+	lines += ['];', '',
+		"/// re's upper case of a fold (str.upper()[0]) where it does not fold back: (upper case, fold), sorted.",
+		'pub static RE_UPPER: [(u32, u32); %d] = [' % len(uppers)]
+	lines += ['    (0x%04X, 0x%04X),' % pair for pair in uppers]
 	lines += ['];', '']
 	return '\n'.join(lines)
 

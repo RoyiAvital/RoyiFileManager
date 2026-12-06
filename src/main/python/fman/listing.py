@@ -137,8 +137,22 @@ class Listing:
 		return array('I', _items.sort(self._table, code, ascending, overlay))
 
 	def _without_attributes(self, order, mask):
-		"""The entries of `order` (array('I')) without any `mask` attribute bit, in that order."""
-		return array('I', _items.filter(self._table, order, (_items.ATTRIBUTES, 'none_of', mask)))
+		"""The entries of `order` without any `mask` attribute bit, in that order."""
+		return array('I', _items.filter(self._table, _entries(order), (_items.ATTRIBUTES, 'none_of', mask)))
+
+	def _matching(self, order, program, check=None, positions=False):
+		"""The entries of `order` whose display names match `program`
+		(fman.impl.filter_pattern.FilterMatcher.program), in that order; with
+		`positions`, their positions in `order`. Native, without the GIL; `check`
+		runs about every 10 ms (Done/FilterFiles002.md)."""
+		return array('I', _items.filter(self._table, _entries(order), (_items.DISPLAY_NAMES, 'pattern', program),
+			check, positions))
+
+	def _first_with_prefix(self, order, prefix, check=None):
+		"""The position in `order` of the first entry whose display name, lowered as
+		str.lower() lowers it, starts with `prefix`; None when there is none."""
+		position = _items.first(self._table, _entries(order), (_items.DISPLAY_NAMES, 'lower_prefix', prefix), check)
+		return None if position < 0 else position
 
 	def _folders(self):
 		"""The folder entries, in Name order."""
@@ -181,6 +195,15 @@ class Listing:
 
 	def __delattr__(self, name):
 		raise FrozenInstanceError('cannot delete field %r' % name)
+
+
+def _entries(order):
+	"""`order` as the uint32 buffer the native queries read: converted by value, so an
+	order of another width (array('H'), a tuple or bytes from a column's order()) keeps its entries."""
+	if type(order) is array and order.typecode == 'I':
+		return order
+	# array() would read bytes and bytearray as raw storage, not as indices.
+	return array('I', iter(order) if isinstance(order, (bytes, bytearray)) else order)
 
 
 def _initialize(listing, location, scope, table, keys):

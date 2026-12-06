@@ -16,6 +16,12 @@ medians of --repeat runs:
 * load     -- scan plus the Name order (an archive root without Qt)
 * objects  -- Python memory the listing holds (tracemalloc): after the scan, and
               after the sort and one screen of cell texts
+* Filter Bar (Done/FilterFiles002.md, builds with the native Filter Bar), on a
+              fresh listing, per catalog query: compile (Python, the Qt thread),
+              prepare (the native call on an empty order), matching with hidden
+              files shown and hidden, and the cursor row; the worst gap of a 1 ms
+              heartbeat thread while matching; a dense `*` preview; the time a
+              cancelled slow query takes to return; whether a whole column was built
 
 Read-only. Run it from the repository root with the environment of build.py.
 """
@@ -25,8 +31,10 @@ import gc
 import os
 import statistics
 import sys
+import threading
 import time
 import tracemalloc
+from array import array
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -120,6 +128,80 @@ def gauge(label, scan, repeat):
 	print('  objects   %9.2f MiB after the scan, %.2f MiB shown and sorted' % (built, shown))
 
 
+# The catalog's filter queries (src/performancetest/catalog.yaml).
+FILTER_QUERIES = ('report', '^common', '.txt$', '!tmp', '?*?*?*?*?*?*?*?Z', 'a*a*a*a*a*a*a*a*Z', r'\[draft\]', 'strasse')
+
+
+def filter_gauge(label, scan, repeat):
+	"""The native Filter Bar on a fresh listing (Done/FilterFiles002.md)."""
+	if not hasattr(Listing, '_matching'):
+		print('%s: no native Filter Bar in this build' % label)
+		return
+	from fman.impl.filter_pattern import compile_filter, selection_preview
+	listing = scan()
+	shown = pane_order(listing, Name())
+	hidden = listing._without_attributes(shown, 2)
+	print('%s: Filter Bar, %d entries (%d without hidden files)' % (label, len(listing), len(hidden)))
+	print('  %-20s %8s %8s %8s %8s %8s %8s' % ('query', 'compile', 'prepare', 'shown', 'hidden', 'cursor', 'rows'))
+	for text in FILTER_QUERIES:
+		matcher = compile_filter(text)
+		visible = listing._matching(shown, matcher.program)
+		print('  %-20s %8.3f %8.3f %8.2f %8.2f %8.2f %8d' % (text, timed(lambda: compile_filter(text), repeat),
+			timed(lambda: listing._matching(array('I'), matcher.program), repeat),
+			timed(lambda: listing._matching(shown, matcher.program), repeat),
+			timed(lambda: listing._matching(hidden, matcher.program), repeat),
+			timed(lambda: listing._first_with_prefix(visible, text.lower()), repeat), len(visible)))
+	ticks, stop = [], threading.Event()
+	def heartbeat():
+		while not stop.is_set():
+			ticks.append(time.perf_counter())
+			time.sleep(.001)
+	thread = threading.Thread(target=heartbeat)
+	thread.start()
+	try:
+		for text in FILTER_QUERIES:
+			matcher = compile_filter(text)
+			listing._first_with_prefix(listing._matching(shown, matcher.program), text.lower())
+	finally:
+		stop.set()
+		thread.join()
+	gaps = [later - earlier for earlier, later in zip(ticks, ticks[1:])]
+	if gaps:
+		print('  worst heartbeat gap while matching: %.2f ms' % (max(gaps) * 1000))
+	else:
+		print('  worst heartbeat gap while matching: not measured (matching ended before two beats)')
+	preview = timed(lambda: selection_preview(listing, shown, frozenset(), '*', True, lambda: None), repeat)
+	tracemalloc.start()
+	selection_preview(listing, shown, frozenset(), '*', True, lambda: None)
+	peak = tracemalloc.get_traced_memory()[1]
+	tracemalloc.stop()
+	print('  dense preview (*, every row): %.2f ms, %.1f MiB traced peak' % (preview, peak / 2**20))
+	slow = Listing.create('file://C:/slow', tuple('a' * 190 + '%06d' % index for index in range(20000)))
+	program, order = compile_filter('a' * 100 + 'b').program, array('I', range(20000))
+	full = timed(lambda: slow._matching(order, program), repeat)
+	def cancel():
+		raise InterruptedError()
+	started = time.perf_counter()
+	try:
+		slow._matching(order, program, cancel)
+	except InterruptedError:
+		pass
+	print('  slow query (20,000 names of 196): %.1f ms; cancelled after %.1f ms' % (
+		full, (time.perf_counter() - started) * 1000))
+	print('  whole columns built: %s' % (', '.join(sorted(_set_slots(listing))) or 'none'))
+
+
+def _set_slots(listing):
+	names = set()
+	for name in ('names', 'display_names', 'labels'):
+		try:
+			object.__getattribute__(listing, name)
+		except AttributeError:
+			continue
+		names.add(name)
+	return names
+
+
 def main(argv=None):
 	parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
 	parser.add_argument('--local', action='append', default=[])
@@ -132,6 +214,7 @@ def main(argv=None):
 	for folder in args.local:
 		path = as_url(os.path.abspath(folder))[len('file://'):]
 		gauge(folder, lambda: LocalFileSystem().scan(path, lambda: None), args.repeat)
+		filter_gauge(folder, lambda: LocalFileSystem().scan(path, lambda: None), args.repeat)
 	for archive in args.archive:
 		provider = ZipFileSystem(suffixes={'.zip'})
 		path = Path(archive).resolve().as_posix()

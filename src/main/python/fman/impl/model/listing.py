@@ -277,8 +277,8 @@ def project(listing, previous, column, column_index, ascending, filters, check, 
 	# A native order stays an array('I') instead of becoming a tuple of ints.
 	if not isinstance(visible, array):
 		visible = tuple(visible)
-	preferred_row, preferred = next(((row, entry) for row, entry in enumerate(visible)
-		if listing.display_names[entry].lower().startswith(prefix)), (None, None)) if prefix else (None, None)
+	preferred_row = listing._first_with_prefix(visible, prefix, check) if prefix else None
+	preferred = None if preferred_row is None else visible[preferred_row]
 	if wanted is None or len(wanted) > ROW_MAP_LIMIT:
 		rows, complete = {entry: row for row, entry in enumerate(visible)}, True
 	else:

@@ -3901,6 +3901,81 @@ class SnapshotFilterBarIT(FilterBarIT):
 				# On this thread, as on the leave worker.
 				model._go_up(as_url(self.root / 'gone'), 1)
 
+	def test_a_filter_edit_during_a_reported_replacement_keeps_the_right_marks(self):
+		from core.fs.local import LocalFileSystem
+		from fman.listing import Listing
+		from threading import Event
+		from unittest.mock import patch
+		pane = self.panes[0]
+		a, b = self._weak_marks(pane)
+		model = self.run_in_app(pane._model.sourceModel)
+		scans, scan = [], LocalFileSystem._scan_entries
+		def counted(provider, *args):
+			scans.append(None)
+			return scan(provider, *args)
+		matching, entered, release = Listing._matching, Event(), Event()
+		def paused(listing, *args, **kwargs):
+			if not entered.is_set():
+				entered.set()
+				if not release.wait(5):
+					raise TimeoutError('Not released')
+			return matching(listing, *args, **kwargs)
+		with patch.object(LocalFileSystem, '_scan_entries', counted), patch.object(Listing, '_matching', paused):
+			try:
+				revision = self.run_in_app(lambda: model._scan_revision)
+				self.run_in_app(pane._filter_bar._input.setText, '.txt')
+				# The filter edit is paused in matching while b.txt is replaced and rescanned.
+				self.assertTrue(entered.wait(5))
+				self._replace('b.txt')
+				self._wait_for(lambda: model._scan_revision > revision and not model._scanning and not model._dirty)
+				self.run_in_app(pane._filter_bar._input.setText, '.tx')
+			finally:
+				release.set()
+			self.drain(pane)
+			self.assertEqual([a], pane.get_selected_files())
+			before = len(scans)
+			self.run_in_app(pane._filter_bar._input.setText, '')
+			self.drain(pane)
+		self.assertEqual(before, len(scans), 'Clearing the filter rescanned')
+		self.assertEqual(7, self.run_in_app(pane._model.rowCount))
+		self.assertEqual([a], pane.get_selected_files())
+
+	def test_a_slow_filter_query_gives_way_to_the_next_edit(self):
+		from array import array
+		from fman.impl.filter_pattern import compile_filter
+		from fman.listing import Listing
+		from threading import Event
+		from time import perf_counter
+		from unittest.mock import patch
+		pane = self.panes[0]
+		matching, checked, started = Listing._matching, Event(), []
+		slow_program = compile_filter('script').program
+		# Nine labels of 16,000 letters and about 240 atom tests at each position: 0.2 s natively.
+		long = Listing.create('file://C:/long', tuple('n%d' % index for index in range(9)), labels=('\u03b1' * 16000,) * 9)
+		long_order, long_program = array('I', range(9)), compile_filter('\u03b1' * 240 + '\u03b2').program
+		def slow(listing, order, program, check=None, positions=False):
+			if program != slow_program:
+				started.append(perf_counter())
+				return matching(listing, order, program, check, positions)
+			def paced():
+				check()
+				checked.set()
+			# The real native call, paced by this lane's `check` until a newer edit cancels it.
+			deadline = perf_counter() + 5
+			while perf_counter() < deadline:
+				matching(long, long_order, long_program, paced)
+			raise TimeoutError('The slow query was not replaced')
+		with patch.object(Listing, '_matching', slow):
+			self.run_in_app(pane._filter_bar._input.setText, 'script')
+			# Edit right after a call of `check`: the next one is a whole interval away.
+			self.assertTrue(checked.wait(5))
+			edited = perf_counter()
+			self.run_in_app(pane._filter_bar._input.setText, 'report')
+			self.drain(pane)
+		self.assertEqual('Filter "report": 2 of 5 items', self.status())
+		# About 10 ms; it was 190 ms when the work of a name counted only its length.
+		self.assertLess(started[0] - edited, .05)
+
 	def test_two_panes_and_unfiltered_noop(self):
 		from unittest.mock import patch
 		self.set_query('rep')

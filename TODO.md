@@ -42,6 +42,7 @@
 - [ ] FEATURE: Evaluate [Dan](https://github.com/dfallman/dan) for a text viewer / editor preset.
 - [ ] FEATURE: Evaluate [FastPad](https://github.com/coccor/Fastpad) for a text viewer / editor preset.
 - [x] FEATURE: Add support for [Nano Anvil](https://github.com/danpozmanter/lite-anvil) as a text editor / viewer. Use the flag `--read-only` for view mode.
+- [ ] FEATURE: Add support for [Slate](https://github.com/jamesccupps/Slate) as a text editor / viewer. Use the flag `--read-only` for view mode.
 - [ ] FEATURE: Evaluate [Noter](https://github.com/blisspixel/noter) for a text viewer / editor preset.
 - [x] FEATURE: Add support for [Token](https://github.com/HelgeSverre/token) as a text editor / viewer. Use the flags `--new-window --single-file --read-only` for view mode and `--new-window --single-file` for edit mode.
 - [x] FEATURE: Add support for [Fulgur](https://github.com/fulgur-app/Fulgur) as a text editor / viewer. Use the flag `--read-only` for view mode.

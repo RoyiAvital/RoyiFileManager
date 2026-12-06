@@ -9,10 +9,12 @@
 //! Name order while later records are still being read (keys.rs, sort.rs),
 //! and the calling thread waits with the GIL released (python.rs). Queries on
 //! a table (sort by any field, filters, name lookup, equality, reconciliation)
-//! are in table.rs; python_table.rs builds tables from Python and reads them.
+//! are in table.rs, the Filter Bar's matching in filter.rs; python_table.rs
+//! builds tables from Python and reads them.
 //!
 //! Read-only: the module opens folders and links for attribute reads only.
 
+pub mod filter;
 pub mod keys;
 pub mod pipeline;
 pub mod record;

@@ -8,6 +8,34 @@ feature extracted from [FilterFiles001](../Done/FilterFiles001.md).
 
 Status: deferred. 001 is complete; obtain explicit user confirmation
 before implementation. Creating this task is not approval to change Space.
+Scope widened (operator, 2026-12-05): this task becomes the Filter Bar's
+extension: multiple terms, column terms on the table's fields and an extended
+mode that is opened on purpose rather than by typing. It follows
+[FilterFiles002](../Done/FilterFiles002.md) and comes after P6, P7 and P8 of
+[FSPaneArch005](FSPaneArch005.md); its design below needs a revision then,
+on FilterFiles002's kernel. Direction (operator, 2026-12-06): two modes, a
+simple one as today and an advanced one with column filtering; see
+[Operator Direction](#operator-direction-2026-12-06).
+
+## Operator Direction (2026-12-06)
+
+> My main idea is to separate 2 modes: Simple syntax as now, just start writing
+> and advanced mode with column filtering syntax.
+
+- **Simple mode**: the Filter Bar as it is today. Typing in the pane opens it,
+  with today's syntax ([Filter Files 001](../Done/FilterFiles001.md), matched
+  natively since [Filter Files 002](../Done/FilterFiles002.md)), unchanged.
+- **Advanced mode**: opened on purpose, not by typing, with a syntax that
+  filters by the pane's columns (for example size, dates or a plug-in's column)
+  on the table's fields.
+- **For the revision** (after P6, P7 and P8):
+  - Multiple terms: the design below adds them to the typed bar, where Space
+    then joins terms instead of toggling the selection. "Simple syntax as now"
+    points to the advanced mode for them, where column terms need them anyway.
+  - In that case Neon's findings 3 (the cursor row with several terms) and 6
+    (Space while filtering) concern the advanced mode only.
+  - Open: how the advanced mode opens (command and shortcut), how it shows that
+    it is active, and its column syntax.
 
 ## Scope
 
@@ -159,7 +187,7 @@ python -c "import build, os, subprocess, sys; sys.exit(subprocess.call([sys.exec
 - Role: Reviewer
 - Activity: Rename
 - Outcome: Renamed from Filter Files 002 at the operator's request, to match
-  the order of implementation: [Filter Files 002: Native Filter Bar](FilterFiles002.md)
+  the order of implementation: [Filter Files 002: Native Filter Bar](../Done/FilterFiles002.md)
   comes first. This design predates it. After 002, `compile_filter` still
   parses in Python, but matching runs in `_fsenum`, so terms become one more
   level of the compiled pattern instead of more Python `re` searches per row.
@@ -202,7 +230,7 @@ python -c "import build, os, subprocess, sys; sys.exit(subprocess.call([sys.exec
      - Threading/Cancellation sections still describe pre-snapshot synchronous
        Qt-thread matching; matching now runs off Qt on cooperative `LatestJobs`
        workers (`ListingModel._view_jobs` and `FilterBar._selection_jobs`).
-     - The 2026-12-04 note assumed [FilterFiles002](FilterFiles002.md) would
+     - The 2026-12-04 note assumed [FilterFiles002](../Done/FilterFiles002.md) would
        come first, but 002 was deferred on 2026-12-05 pending
        [FSPaneArch003](../Done/FSPaneArch003.md). Decide whether 003 implements on the
        current Python `FilterMatcher` now or waits for the native item table.
@@ -235,3 +263,18 @@ python -c "import build, os, subprocess, sys; sys.exit(subprocess.call([sys.exec
   - Refresh the plan into the current `AGENTS.md` structure once the operator
     decides on: (a) per-term vs. whole-expression `!`, (b) Space-while-filtering
     approval, and (c) implementing on Python now vs. waiting for `FSPaneArch003`.
+
+### 2026_12_06 - GitHub Copilot
+
+- Date: 2026_12_06
+- Agent: GitHub Copilot
+- Model: Claude Opus 5.5
+- Effort: High
+- Context Window: 1M
+- Role: Developer
+- Activity: Direction
+- Outcome: Recorded the operator's main idea under
+  [Operator Direction](#operator-direction-2026-12-06): a simple mode with
+  today's syntax, opened by typing, and an advanced mode with column filtering,
+  opened on purpose. Listed what it means for the design below. No design text
+  or code changed.

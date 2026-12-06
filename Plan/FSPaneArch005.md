@@ -17,8 +17,9 @@ In order of implementation:
 1. [Directory Enumerator 001: Native Folder Table](../Done/DirectoryEnumerator001.md): done; settles decision 1.
 2. [Directory Enumerator 002: Release Gates and Follow-ups](../Done/DirectoryEnumerator002.md): done.
 3. [FSPaneArch003: Item Table and Listing](../Done/FSPaneArch003.md): done (v0.23.0); P1, with the table designed for per-column sort and filter.
-4. [FSPaneArch004: Change Journal](../Done/FSPaneArch004.md): done (unreleased); replaces P2's item store and change sets, makes the journal the one path for change notifications and designs virtual folders' updates for P6.
-5. [Filter Files 002: Native Filter Bar](FilterFiles002.md): the first step of P5, filtering on the display name; it was deferred until module 3 was done.
+4. [FSPaneArch004: Change Journal](../Done/FSPaneArch004.md): done, released in 0.24.0; replaces P2's item store and change sets, makes the journal the one path for change notifications and designs virtual folders' updates for P6.
+5. [Filter Files 002: Native Filter Bar](../Done/FilterFiles002.md): done, released in 0.25.0; the first step of P5. The same Filter Bar, matched natively on the display names in the table.
+6. P6, P7 and P8 follow (operator, 2026-12-05). [Filter Files 003](FilterFiles003.md), the rest of P5's filtering, comes later.
 
 Operator decisions, 2026-12-05:
 
@@ -31,11 +32,15 @@ Operator decisions, 2026-12-05:
 - **Filtering (P5)**: the Filter Bar works on the display name, a contract by
   construction: every item has a name, and its label replaces it when the
   source gives one. Column filtering is syntax-based, as typed terms in the
-  Filter Bar sharing the grammar of [Find Files 003](FindFiles003.md), to keep
-  the application keyboard focused; the pane gets no header filter menus. The
-  steps: the native Filter Bar on the display name
-  ([Filter Files 002](FilterFiles002.md)), multiple terms
-  ([Filter Files 003](FilterFiles003.md)), then column terms.
+  Filter Bar, to keep the application keyboard focused; the pane gets no
+  header filter menus. The steps: the native Filter Bar on the display name
+  ([Filter Files 002](../Done/FilterFiles002.md)); later, after P6, P7 and P8,
+  [Filter Files 003](FilterFiles003.md): two Filter Bar modes (operator,
+  2026-12-06). The simple one, opened by typing, keeps today's syntax; the
+  advanced one, opened on purpose, filters by columns.
+  [Find Files 003](FindFiles003.md) is no longer the grammar source: it
+  predates the Everything integration, and the operator expects to revise it
+  as a new UI and UX for Everything.
 
 ## Summary by Operator (Royi)
 
@@ -526,7 +531,9 @@ flags the libraries do not expose.
 6. **P5 pane column filters and Find**: header funnel, operators per type.
    Changed (operator, 2026-12-05): filters are typed terms in the Filter Bar,
    not header menus, starting with the native Filter Bar on the display name
-   (Filter Files 002); see the decisions under Modules.
+   (Filter Files 002); multiple terms, column terms and an extended mode
+   follow in Filter Files 003, after P6, P7 and P8. See the decisions under
+   Modules.
    Also the Text extra sort, deferred from FSPaneArch003 (operator,
    2026-12-05): 32-34 ms at 200,000 entries today; adapt the parallel Name
    sorter (ties in Name order, unknown values last, NUL) for about 10-15 ms,

@@ -93,7 +93,7 @@ pub(crate) fn lower_into(code: u32, out: &mut Vec<u32>) {
 
 /// str.lower()'s choice for U+03A3 at `index` of `text`: final sigma when a
 /// cased character precedes it and none follows, skipping case-ignorable ones.
-fn final_sigma(text: &[u32], index: usize) -> bool {
+pub(crate) fn final_sigma(text: &[u32], index: usize) -> bool {
     let before = text[..index].iter().rev().find(|&&code| !in_ranges(&CASE_IGNORABLE, code));
     match before {
         Some(&code) if in_ranges(&CASED, code) => {}

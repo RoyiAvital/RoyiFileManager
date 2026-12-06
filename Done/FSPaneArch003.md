@@ -2,7 +2,7 @@
 
 Status: Done (2026-12-05), released in v0.23.0. Both implementation reviews are addressed (Final Implementation); the Text extra sort moved to P5. `freeze` and `package` are left to the v0.23.0 release workflow (operator, 2026-12-05).
 
-Every pane location becomes one native item table, held in Rust, and `Listing` becomes its Python view. Column data is stored once: Python objects are created only for what is read. Every column has a value type, so every column sorts natively on every source, and the table is ready for QuickTable-style sorting and filtering per column. This is module 3 of [FSPaneArch005](../Plan/FSPaneArch005.md) (its P1), after [Directory Enumerator 001](../Done/DirectoryEnumerator001.md) and [002](../Done/DirectoryEnumerator002.md). [Filter Files 002](../Plan/FilterFiles002.md) and the pane's column filters build on it.
+Every pane location becomes one native item table, held in Rust, and `Listing` becomes its Python view. Column data is stored once: Python objects are created only for what is read. Every column has a value type, so every column sorts natively on every source, and the table is ready for QuickTable-style sorting and filtering per column. This is module 3 of [FSPaneArch005](../Plan/FSPaneArch005.md) (its P1), after [Directory Enumerator 001](../Done/DirectoryEnumerator001.md) and [002](../Done/DirectoryEnumerator002.md). [Filter Files 002](../Done/FilterFiles002.md) and the pane's column filters build on it.
 
 ## Task & Guidelines
 
@@ -39,11 +39,11 @@ Every pane location becomes one native item table, held in Rust, and `Listing` b
     - Native sort for every typed column on every source, with one rule set aligned with QuickTable. Every table gets its Name order when it is built.
     - Two stateless engine functions, sort and filter, that later filters extend without reshaping. The first filter is the hidden-file filter, native for every source.
     - Native equality, `reconcile` and name lookup.
-    - The host owns the native module ([FilterFiles002](../Plan/FilterFiles002.md) D1, decided).
+    - The host owns the native module ([FilterFiles002](../Done/FilterFiles002.md) D1, decided).
     - Tests, gauges, packaging and documentation.
   - **Excluded**:
     - Column filter UI and its operators (header funnel, numeric, date and text filters): FSPaneArch005 P5, proposed as the next module (D5). This task fixes their semantics and the entry point they use.
-    - The Filter Bar kernel ([FilterFiles002](../Plan/FilterFiles002.md)), the item store and change sets (P2), virtual folders (P6) and the plug-in API replacement (P7).
+    - The Filter Bar kernel ([FilterFiles002](../Done/FilterFiles002.md)), the item store and change sets (P2), virtual folders (P6) and the plug-in API replacement (P7).
     - New columns (Created, Attributes, Type) and multi-column sort.
   - **Compatibility**:
     - `Listing(...)`, `Listing.create(...)`, attribute names and value types are unchanged. Column attributes are still tuples, built on first read; a plug-in that reads a whole column pays that once per listing.
@@ -137,7 +137,7 @@ Every pane location becomes one native item table, held in Rust, and `Listing` b
     | Process Pane `Pid`                      | `column('pid')`                        | `Column.field` on the extra                      |
     | Search File Fuzzy indexer               | Whole columns of each folder           | Whole columns, built on read                     |
 
-    Producers: `_fsenum.scan` fills the table directly. The `os.scandir` fallback, zip/7z/tar/ctar, drives, network, Everything, Process Pane and the null location go through the builder. The three "only while" rows stay until [FilterFiles002](../Plan/FilterFiles002.md) moves them to `query`.
+    Producers: `_fsenum.scan` fills the table directly. The `os.scandir` fallback, zip/7z/tar/ctar, drives, network, Everything, Process Pane and the null location go through the builder. The three "only while" rows stay until [FilterFiles002](../Done/FilterFiles002.md) moves them to `query`.
   - **Native module**: the loader moves to the host (FilterFiles002 D1). `fman.listing` builds tables with it and Core imports it from the host. The crate now holds the table engine as well as the scanner (D2).
   - **Threading and failure**: tables are immutable and built on scan workers; table-only work releases the GIL. A builder error raises today's `ValueError` text, an allocation failure `MemoryError` and a panic `RuntimeError`, as in Directory Enumerator 001.
 - **Alternatives Considered**:

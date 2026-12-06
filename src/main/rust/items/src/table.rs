@@ -258,14 +258,6 @@ impl Table {
         Ok(sorted)
     }
 
-    /// The entries of `order` whose attributes share no bit with `mask`, in
-    /// that order. The caller checks that every entry exists.
-    pub fn without_attributes(&self, order: &[u32], mask: u32) -> Result<Vec<u32>, Failure> {
-        let mut kept = vector(order.len())?;
-        kept.extend(order.iter().copied().filter(|&entry| self.attributes(entry as usize) & mask == 0));
-        Ok(kept)
-    }
-
     /// Entries by name hash, sorted: built on the first lookup, then kept.
     fn index(&self) -> Result<&[(u64, u32)], Failure> {
         if let Some(index) = self.index.get() {

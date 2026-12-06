@@ -1,7 +1,7 @@
 # Human-maintained definitions. The runner never rewrites this file.
 schema_version: 1
 suite_id: royifilemanager.desktop
-suite_revision: 16
+suite_revision: 17
 protocol:
   repetitions: 3
   cache: warm
@@ -64,8 +64,9 @@ tests:
   - {id: pane.load.large, revision: 1, workload: pane, fixture: flat-large-v1}
   - {id: refresh.small, revision: 1, workload: refresh, fixture: flat-small-v1}
   - {id: refresh.large, revision: 1, workload: refresh, fixture: flat-large-v1}
-  - {id: filter.small, revision: 1, workload: filter, fixture: flat-small-v1}
-  - {id: filter.large, revision: 1, workload: filter, fixture: flat-large-v1}
+  # Revision 2: the listing is cold before the first query, which records its memory after its paint.
+  - {id: filter.small, revision: 2, workload: filter, fixture: flat-small-v1}
+  - {id: filter.large, revision: 2, workload: filter, fixture: flat-large-v1}
   # Current-folder Find uses the snapshot-backed Quicksearch dialog, not pane filtering.
   - {id: fuzzy.small, revision: 2, workload: fuzzy, fixture: flat-small-v1}
   - {id: fuzzy.large, revision: 2, workload: fuzzy, fixture: flat-large-v1}
@@ -79,7 +80,7 @@ tests:
 full_tests:
   - {id: pane.load.medium, revision: 1, workload: pane, fixture: flat-medium-v1}
   - {id: refresh.medium, revision: 1, workload: refresh, fixture: flat-medium-v1}
-  - {id: filter.medium, revision: 1, workload: filter, fixture: flat-medium-v1}
+  - {id: filter.medium, revision: 2, workload: filter, fixture: flat-medium-v1}
   - {id: fuzzy.medium, revision: 2, workload: fuzzy, fixture: flat-medium-v1}
   - {id: quickview.medium, revision: 3, workload: quickview, fixture: flat-medium-v2}
   - {id: selection.medium, revision: 5, workload: selection, fixture: flat-medium-v1, selection_count: 1000}

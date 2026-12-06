@@ -30,6 +30,10 @@ flowchart LR
   cross thread boundaries.
 - **Native Sorting**: Name, Size and Modified, and typed plug-in columns, sort
   natively on every source, in a few milliseconds at 200,000 entries.
+- **Native Filter Bar**: the Filter Bar pattern compiles to a small program the
+  item table runs over its names, with the GIL released and the same case rules
+  as Python's `re`. The cursor row is found natively too. A newer keystroke
+  cancels a running query within about 10 ms.
 - **Cooperative Projections**: Filtering, sorting and selection reconciliation
   run on worker threads that yield once per frame so keyboard input stays
   responsive even in folders with 200,000+ entries.

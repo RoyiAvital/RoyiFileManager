@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-06
+
+This release focuses on a faster _Filter Bar_.  
+Filtering now runs natively, in Rust, on the item table: it is 4 to 25 times faster in a 200,000 file folder.  
+Besides the speed improvement it behaves as before.
+
+### Changed
+
+- The Filter Bar filters natively, on the item table, with the same rows, order, cursor row and case rules as before.
+  Typing no longer compiles a regular expression, and a newer keystroke stops a slow query within about 10 ms. The
+  Select/Deselect by pattern preview uses the same native matcher.
+
+### Fixed
+
+- A plug-in column whose `order()` returns `bytes` or a `bytearray` no longer fails the view while hidden files are
+  hidden.
+
+### Performance
+
+On the reference machine, with 0.22.1 and 0.24.0 measured in the same session with the same harness. Filter Bar
+queries in a 200,000-file folder, paint time, medians of three fresh processes. The first query is the first to read
+the folder's names.
+
+| Query                           | 0.22.1          | 0.24.0          | 0.25.0          |
+| ------------------------------- | --------------- | --------------- | --------------- |
+| `report` (the first query)      | 102.7 ms        | 112.7 ms        | 14.7 ms         |
+| `^common`                       | 63.4 ms         | 58.7 ms         | 12.7 ms         |
+| `.txt$`                         | 72.7 ms         | 69.2 ms         | 14.4 ms         |
+| `!tmp`                          | 130.3 ms        | 126.8 ms        | 18.7 ms         |
+| `?*?*?*?*?*?*?*?Z`              | 263.0 ms        | 261.9 ms        | 10.6 ms         |
+| `a*a*a*a*a*a*a*a*Z`             | 210.2 ms        | 213.7 ms        | 11.0 ms         |
+| `\[draft\]`                     | 56.7 ms         | 53.6 ms         | 14.6 ms         |
+| `strasse`                       | 122.5 ms        | 119.5 ms        | 7.6 ms          |
+| Slowest query, 50,000 files     | 66.6 ms         | 64.9 ms         | 10.7 ms         |
+| Longest UI pause, first query   | 34.7 / 34.4 ms  | 17.4 / 28.9 ms  | 10.8 / 9.3 ms   |
+| Longest UI pause, later queries | 17.6 ms         | 18.1 ms         | 14.5 ms         |
+| Peak working set                | 181.1 MiB       | 154.7 MiB       | 136.7 MiB       |
+
+> [!NOTE]
+> * _Longest UI pause, first query_: the medians of two alternating runs of five fresh processes. The longest single pause was 34.8, 34.1 and 13.7 ms.
+> * In a 256-file folder, no query is slower than in 0.24.0 (medians of two alternating runs of five fresh processes).
+> * Matching alone takes 3 to 10 ms at 200,000 entries; the rest of each query is the view update and paint.
+
 ## [0.24.0] - 2026-12-05
 
 This release focuses on building another step towards the vision of a virtualized file system based on a table object.  

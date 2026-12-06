@@ -729,7 +729,7 @@ macro_rules! method {
     };
 }
 
-static METHODS: [PyMethodDef; 14] = [
+static METHODS: [PyMethodDef; 15] = [
     method!(scan, c"scan", c"scan(path, join_prefix, link_tags, check_canceled, previous) -> None | previous | (scope, table)"),
     method!(tables::build, c"build",
         c"build(names, is_dir, sizes, mtimes_ns, attributes, created_ns, identities, labels, extras) -> table"),
@@ -737,7 +737,9 @@ static METHODS: [PyMethodDef; 14] = [
     method!(tables::column, c"column", c"column(table, field) -> tuple, bytes for IDENTITIES, or None for LABELS without labels"),
     method!(tables::get, c"get", c"get(table, field, index) -> one value of the field"),
     method!(tables::sort, c"sort", c"sort(table, field, ascending, overlay) -> bytes of uint32 entry indices"),
-    method!(tables::filter, c"filter", c"filter(table, order, (field, operator, operand)) -> bytes of uint32 entry indices"),
+    method!(tables::filter, c"filter",
+        c"filter(table, order, (field, operator, operand)[, check[, positions]]) -> bytes of uint32 entry indices or positions"),
+    method!(tables::first, c"first", c"first(table, order, (field, operator, operand)[, check]) -> position in order, or -1"),
     method!(tables::folders, c"folders", c"folders(table) -> bytes of uint32 entry indices, in Name order"),
     method!(tables::find, c"find", c"find(table, name) -> entry index, or -1"),
     method!(tables::equal, c"equal", c"equal(table, other) -> bool"),

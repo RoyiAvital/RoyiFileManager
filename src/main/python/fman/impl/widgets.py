@@ -1,4 +1,5 @@
 from fman import OK
+from array import array
 from fman.impl.filter_pattern import compile_filter, MAX_FILTER_LENGTH, selection_pattern, selection_preview
 from fman.impl.model import SortedFileSystemModel
 from fman.impl.product import APP_NAME
@@ -404,7 +405,7 @@ class FilterBar(QFrame):
 			self.layout().insertWidget(0, self._selection_label)
 		view = self._file_view
 		baseline = frozenset(index.row() for index in view.selectionModel().selectedRows(0))
-		visible = tuple(source._visible)
+		visible = array('I', source._visible)
 		current = view.currentIndex()
 		entry = visible[current.row()] if current.isValid() and current.row() < len(visible) else None
 		query = selection_pattern(listing.name_at(entry), listing.is_dir_at(entry)) if entry is not None else '*'
@@ -570,7 +571,11 @@ class FilterBar(QFrame):
 				return True
 			accept_all.filter_indices = lambda listing, order, check: order
 			return accept_all
-		return lambda listing, index: matcher.matches(listing.display_names[index])
+		def predicate(listing, index):
+			return matcher.matches(listing.display_name_at(index))
+		# Native, on the table's display names (Done/FilterFiles002.md); `predicate` stays the per-row form.
+		predicate.filter_indices = lambda listing, order, check: listing._matching(order, matcher.program, check)
+		return predicate
 	def snapshot_prefix(self):
 		return self._input.text().lower()
 

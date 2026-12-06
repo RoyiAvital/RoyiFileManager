@@ -237,6 +237,12 @@ Historical retests skip this workload; released versions have no Table View.
   snapshot-backed current-folder indexing. Filter Bar timing remains in-pane.
   Earlier in-pane fuzzy results are historical and cannot be compared with this
   changed harness.
+- Filter Bar test revision 2 (catalog revision 17) counts entries with
+  `len(listing)`, so the first query is the first to read the listing's names
+  (cold), and records the working set and its peak after each query's paint.
+  Revision 1 read `listing.names` before the first key; its results are not
+  comparable to revision 2. Fuzzy and recursive tests still read the names
+  before their timing and record no per-query memory, as their revisions measure.
 - One posted replacement-query event per query measures pasted-query latency,
   not character-by-character typing or held-arrow backlog.
 - Active-only 10 ms heartbeat and posted-event probes, without idle padding.

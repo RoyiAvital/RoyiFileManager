@@ -184,7 +184,12 @@ def child(dataset, mode, repeat, max_entries, query_definitions=None, direct=Fal
 					raise RuntimeError('Unexpected DPI scale')
 				input_widget = widget._filter_bar._input
 				gui(lambda: input_widget.installEventFilter(observer))
-				report['listing_entries'] = len(gui(widget.get_listing).names)
+				# Filter tests count without reading a column: an item-table listing (0.23.0 and later)
+				# builds its names on first read, which would warm the first query (filter revision 2).
+				# The other modes read the names here, before their timing, as their revisions measure.
+				listing = gui(widget.get_listing)
+				report['listing_entries'] = len(listing) if mode == 'filter' and hasattr(listing, '__len__') \
+					else len(listing.names)
 				if mode != 'filter':
 					command = 'search_files_recursively' if mode == 'recursive' else 'search_files_in_current_folder'
 					def launch():
@@ -200,6 +205,9 @@ def child(dataset, mode, repeat, max_entries, query_definitions=None, direct=Fal
 						gui(input_widget.selectAll)
 						result = measure(query, lambda: QCoreApplication.postEvent(input_widget,
 							QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, query)))
+						# Filter tests, after each paint: the first query's values are those of a cold listing.
+						if mode == 'filter':
+							result.update(memory())
 						result['iteration'] = iteration + 1
 						if query_definitions is not None:
 							result['query_id'] = next(item['id'] for item in query_definitions if item['text'] == query)

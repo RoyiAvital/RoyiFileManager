@@ -14,6 +14,7 @@
 //! it is rejected. Names and labels hold no NUL.
 
 use super::*;
+use crate::filter::{Atom, Matcher, Pace, Prefix, Program, Stopped};
 use crate::segment::{Text, Texts, MAX_UNITS, MISSING, SEG_SHIFT};
 use crate::table::{has_duplicates, name_index, reconcile as reconciled, vector, Extra, Key, Touched};
 
@@ -552,36 +553,253 @@ pub(super) unsafe extern "C" fn sort(_module: *mut PyObject, args: *const *mut P
     })
 }
 
-/// filter(table, order, (field, operator, operand)) -> bytes of uint32 entry
-/// indices: the entries of `order` (a uint32 buffer) that pass, in that order.
-/// Supported: (ATTRIBUTES, 'none_of', mask).
-pub(super) unsafe extern "C" fn filter(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t)
-    -> *mut PyObject {
-    boundary(|| unsafe {
-        let [table, order, spec] = *arguments::<3>(args, count, c"filter() takes 3 arguments")?;
-        let table = table_of(table)?;
+/// A filter spec from Python: `(field, operator, operand)`.
+enum Spec {
+    /// (ATTRIBUTES, 'none_of', mask): the hidden-file filter.
+    NoneOf(u32),
+    /// (DISPLAY_NAMES, 'pattern', program): the Filter Bar (filter.rs).
+    Pattern(Program),
+    /// (DISPLAY_NAMES, 'lower_prefix', prefix): the cursor rule (filter.rs).
+    LowerPrefix(Vec<u32>),
+}
+
+/// The most atoms and class ranges in a program: the Filter Bar reads at most
+/// 255 code points, so a larger program is not one of its own.
+const MAX_ATOMS: usize = 4096;
+/// Work (code points and atom tests) between two reads of the clock.
+const SWEEP: usize = 64 * 1024;
+
+unsafe fn spec_of(spec: *mut PyObject, table: &Table) -> Result<Spec> {
+    unsafe {
         let spec = sequence(spec)?;
         let unsupported = || Error::Value(c"unsupported filter");
-        if PyTuple_Size(spec.0) != 3 || !matches!(field_of(PyTuple_GetItem(spec.0, 0), table)?, Field::Attributes) {
+        if PyTuple_Size(spec.0) != 3 {
             return Err(unsupported());
         }
+        let field = field_of(PyTuple_GetItem(spec.0, 0), table)?;
         let mut length: Py_ssize_t = 0;
         let operator = PyUnicode_AsUTF8AndSize(PyTuple_GetItem(spec.0, 1), &mut length);
         if operator.is_null() {
             return Err(Error::Python);
         }
-        if std::slice::from_raw_parts(operator.cast::<u8>(), length as usize) != b"none_of" {
+        let operand = PyTuple_GetItem(spec.0, 2);
+        match (field, std::slice::from_raw_parts(operator.cast::<u8>(), length as usize)) {
+            (Field::Attributes, b"none_of") => Ok(Spec::NoneOf(integer(operand).flatten()
+                .and_then(|mask| u32::try_from(mask).ok()).ok_or_else(unsupported)?)),
+            (Field::DisplayNames, b"pattern") => Ok(Spec::Pattern(program_of(operand)?)),
+            (Field::DisplayNames, b"lower_prefix") if type_of(operand) == globals().str_type => {
+                let mut prefix = Vec::new();
+                code_points(operand, &mut prefix)?;
+                Ok(Spec::LowerPrefix(prefix))
+            }
+            _ => Err(unsupported()),
+        }
+    }
+}
+
+/// A code point from an exact int.
+fn code_point(value: Option<Option<i64>>) -> Option<u32> {
+    value.flatten().filter(|&code| (0..=0x10FFFF).contains(&code)).map(|code| code as u32)
+}
+
+/// `FilterMatcher.program`: (negate, anchored_start, anchored_end, segments).
+/// A segment is a tuple of atoms: a code point, None (`?`) or (negated,
+/// ((first, last), ...)).
+unsafe fn program_of(value: *mut PyObject) -> Result<Program> {
+    unsafe {
+        let unsupported = || Error::Value(c"unsupported filter");
+        let program = sequence(value)?;
+        if PyTuple_Size(program.0) != 4 {
             return Err(unsupported());
         }
-        let mask = integer(PyTuple_GetItem(spec.0, 2)).flatten().and_then(|mask| u32::try_from(mask).ok())
-            .ok_or_else(unsupported)?;
-        let entries = entries_of(order, table)?;
+        let flags = [truth(PyTuple_GetItem(program.0, 0))?, truth(PyTuple_GetItem(program.0, 1))?,
+            truth(PyTuple_GetItem(program.0, 2))?];
+        let segments = sequence(PyTuple_GetItem(program.0, 3))?;
+        let (mut result, mut total) = (Vec::new(), 0);
+        for index in 0..PyTuple_Size(segments.0) {
+            let atoms = sequence(PyTuple_GetItem(segments.0, index))?;
+            let count = PyTuple_Size(atoms.0) as usize;
+            total += count;
+            if count == 0 || total > MAX_ATOMS {
+                return Err(unsupported());
+            }
+            let mut segment = Vec::with_capacity(count);
+            for position in 0..count {
+                segment.push(atom_of(PyTuple_GetItem(atoms.0, position as Py_ssize_t), &mut total)?);
+            }
+            result.push(segment);
+        }
+        Ok(Program { negate: flags[0], anchored_start: flags[1], anchored_end: flags[2], segments: result })
+    }
+}
+
+/// One atom; a class adds its ranges to `total`, the program's atoms and ranges.
+unsafe fn atom_of(value: *mut PyObject, total: &mut usize) -> Result<Atom> {
+    unsafe {
+        let unsupported = || Error::Value(c"unsupported filter");
+        if value == globals().none {
+            return Ok(Atom::Any);
+        }
+        if let Some(code) = integer(value) {
+            return code_point(Some(code)).map(Atom::Literal).ok_or_else(unsupported);
+        }
+        let class = sequence(value)?;
+        if PyTuple_Size(class.0) != 2 {
+            return Err(unsupported());
+        }
+        let negated = truth(PyTuple_GetItem(class.0, 0))?;
+        let members = sequence(PyTuple_GetItem(class.0, 1))?;
+        let count = PyTuple_Size(members.0) as usize;
+        *total += count;
+        if count == 0 || *total > MAX_ATOMS {
+            return Err(unsupported());
+        }
+        let mut ranges = Vec::with_capacity(count);
+        for index in 0..count {
+            let pair = sequence(PyTuple_GetItem(members.0, index as Py_ssize_t))?;
+            if PyTuple_Size(pair.0) != 2 {
+                return Err(unsupported());
+            }
+            let first = code_point(integer(PyTuple_GetItem(pair.0, 0))).ok_or_else(unsupported)?;
+            let last = code_point(integer(PyTuple_GetItem(pair.0, 1))).ok_or_else(unsupported)?;
+            if first > last {
+                return Err(unsupported());
+            }
+            ranges.push((first, last));
+        }
+        Ok(Atom::Class(negated, ranges))
+    }
+}
+
+/// An optional `check` argument: None, or a callable.
+unsafe fn check_of(value: Option<*mut PyObject>) -> Result<Option<*mut PyObject>> {
+    match value {
+        Some(check) if check != globals().none => {
+            if unsafe { PyCallable_Check(check) } == 0 {
+                return Err(Error::Type(c"check must be callable"));
+            }
+            Ok(Some(check))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Paces a sweep without the GIL: about every WAKE of work, the GIL is taken
+/// back to call `check`, whose exception stops the sweep, also inside a name.
+struct Pacer {
+    check: Option<*mut PyObject>,
+    released: Option<Released>,
+    work: usize,
+    since: Instant,
+    error: Option<Error>,
+}
+
+impl Pace for Pacer {
+    #[inline]
+    fn spend(&mut self, work: usize) -> std::result::Result<(), Stopped> {
+        self.work += work;
+        if self.work < SWEEP {
+            return Ok(());
+        }
+        self.work = 0;
+        if let Some(check) = self.check.filter(|_| self.since.elapsed() >= WAKE) {
+            drop(self.released.take());
+            if let Err(error) = unsafe { call_check(check) } {
+                // Ends with the GIL held, as the sweep returns.
+                self.error = Some(error);
+                return Err(Stopped);
+            }
+            self.released = Some(Released::new());
+            self.since = Instant::now();
+        }
+        Ok(())
+    }
+}
+
+/// Tests `entries` with the GIL released, up to `limit` passing ones: `test`
+/// tells whether an entry passes and the work it did not tell the pacer
+/// itself. The passing entries, or their positions in `entries`.
+unsafe fn sweep(entries: &[u32], positions: bool, limit: usize, check: Option<*mut PyObject>,
+    mut test: impl FnMut(u32, &mut Pacer) -> std::result::Result<(bool, usize), Stopped>) -> Result<Vec<u32>> {
+    let mut kept = vector(entries.len().min(limit))?;
+    let mut pacer = Pacer { check, released: Some(Released::new()), work: 0, since: Instant::now(), error: None };
+    for (position, &entry) in entries.iter().enumerate() {
+        let Ok((passes, work)) = test(entry, &mut pacer) else { break };
+        if passes {
+            kept.push(if positions { position as u32 } else { entry });
+            if kept.len() == limit {
+                break;
+            }
+        }
+        if pacer.spend(1 + work).is_err() {
+            break;
+        }
+    }
+    drop(pacer.released.take());
+    pacer.error.map_or(Ok(kept), Err)
+}
+
+/// filter(table, order, spec[, check[, positions]]) -> bytes of uint32: the
+/// entries of `order` (a uint32 buffer) that pass, in that order; with
+/// `positions`, their positions in `order`. Specs: (ATTRIBUTES, 'none_of',
+/// mask) and (DISPLAY_NAMES, 'pattern', program). Entries are tested with the
+/// GIL released; `check` runs about every WAKE.
+pub(super) unsafe extern "C" fn filter(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t)
+    -> *mut PyObject {
+    boundary(|| unsafe {
+        if !(3..=5).contains(&count) {
+            return Err(Error::Type(c"filter() takes 3 to 5 arguments"));
+        }
+        let args = std::slice::from_raw_parts(args, count as usize);
+        let table = table_of(args[0])?;
+        let spec = spec_of(args[2], table)?;
+        let check = check_of(args.get(3).copied())?;
+        let positions = match args.get(4) {
+            Some(&value) => truth(value)?,
+            None => false,
+        };
+        let entries = entries_of(args[1], table)?;
         let table = table.clone();
-        let kept = {
-            let _released = Released::new();
-            table.without_attributes(&entries, mask)
-        }?;
+        let kept = match spec {
+            Spec::NoneOf(mask) => sweep(&entries, positions, usize::MAX, check,
+                |entry, _| Ok((table.attributes(entry as usize) & mask == 0, 0)))?,
+            Spec::Pattern(program) => {
+                let mut matcher = {
+                    let _released = Released::new();
+                    Matcher::new(&program)
+                };
+                sweep(&entries, positions, usize::MAX, check,
+                    |entry, pacer| matcher.matches(table.display_name(entry as usize), pacer))?
+            }
+            Spec::LowerPrefix(_) => return Err(Error::Value(c"unsupported filter")),
+        };
         bytes_of_u32(&kept)
+    })
+}
+
+/// first(table, order, spec[, check]) -> the position in `order` of the first
+/// entry that passes, or -1. Spec: (DISPLAY_NAMES, 'lower_prefix', prefix),
+/// the cursor rule. As `filter`, without the GIL.
+pub(super) unsafe extern "C" fn first(_module: *mut PyObject, args: *const *mut PyObject, count: Py_ssize_t)
+    -> *mut PyObject {
+    boundary(|| unsafe {
+        if !(3..=4).contains(&count) {
+            return Err(Error::Type(c"first() takes 3 or 4 arguments"));
+        }
+        let args = std::slice::from_raw_parts(args, count as usize);
+        let table = table_of(args[0])?;
+        let Spec::LowerPrefix(prefix) = spec_of(args[2], table)? else {
+            return Err(Error::Value(c"unsupported filter"));
+        };
+        let check = check_of(args.get(3).copied())?;
+        let entries = entries_of(args[1], table)?;
+        let table = table.clone();
+        let mut prefix = Prefix::new(prefix);
+        let found = sweep(&entries, true, 1, check, |entry, _| {
+            let name = table.display_name(entry as usize);
+            Ok((prefix.matches(name), name.units()))
+        })?;
+        object(PyLong_FromLongLong(found.first().map_or(-1, |&position| position as i64)))
     })
 }
 

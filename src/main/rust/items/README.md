@@ -30,7 +30,8 @@ created only for what is read. The host loads the module
 | `src/record.rs`                 | Record validation, as `records()` in `listing.py`                                       |
 | `src/keys.rs`, `src/unicode.rs` | Natural keys, as `fman.impl.util.natural.natural_key`                                   |
 | `src/sort.rs`                   | The Name order: directories first, keys, then entry order                               |
-| `generate_unicode.py`           | Writes `src/unicode.rs` from the running Python's Unicode database                      |
+| `src/filter.rs`                 | The Filter Bar: pattern atoms with `re`'s case rule, segments and the cursor rule       |
+| `generate_unicode.py`           | Writes `src/unicode.rs` from the running Python's Unicode database and `re` case tables |
 
 A folder of up to four kernel batches (60 KiB each) is read, keyed and sorted
 on the calling thread. Larger folders use a reader thread, a decoder thread,
@@ -96,7 +97,7 @@ pointer as such. `build.py` checks the pairing in `test`, `freeze` and
 to the sources needs, before the binary is recorded:
 
 ```powershell
-python -c "import build, os, subprocess, sys; env = build._environment(); env['QT_QPA_PLATFORM'] = 'offscreen'; sys.exit(subprocess.run([sys.executable, '-m', 'unittest', 'core.tests.fs.test_items', 'core.tests.fs.test_columns', 'fman_unittest.test_listing'], env=env).returncode)"
+python -c "import build, subprocess, sys; sys.exit(subprocess.run([sys.executable, '-m', 'unittest', 'core.tests.fs.test_items', 'core.tests.fs.test_columns', 'fman_unittest.test_listing', 'fman_unittest.impl.test_filter_pattern'], env=build._test_environment()).returncode)"
 python src\misc\benchmark_items.py "<large folder>" C:\Windows\System32 C:\Users
 python src\misc\benchmark_listing.py
 ```
@@ -116,10 +117,12 @@ cargo test --release --manifest-path src\main\rust\items\Cargo.toml bench -- --i
 Run `cargo` directly with the environment `build_items.py` sets
 (`CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER`, `RUSTFLAGS`, `CARGO_TARGET_DIR`).
 
-When the shipped Python's Unicode database changes, run
+When the shipped Python's Unicode database or `re` module changes, run
 `python src\main\rust\items\generate_unicode.py` (`--check` reports whether
 `src/unicode.rs` is current); `core.tests.fs.test_items` compares
-`UNICODE_VERSION` with `unicodedata.unidata_version`.
+`UNICODE_VERSION` with `unicodedata.unidata_version`. The script also writes
+`re`'s case tables (`RE_FOLD`, `RE_EXTRA_CASES`, `RE_UPPER`) and fails if they
+lose a property the Filter Bar relies on.
 
 ## Module
 
@@ -137,10 +140,34 @@ indices. Fields are the module constants `NAMES`, `DISPLAY_NAMES`, `IS_DIR`,
 | `column(table, field)`                                                    | A whole column: a tuple, `bytes` for `IDENTITIES`, None for missing `LABELS`           |
 | `get(table, field, index)`                                                | One value                                                                              |
 | `sort(table, field, ascending, overlay)`                                  | Every entry in display order; for `SIZES`, folders sort by `overlay`                   |
-| `filter(table, order, (field, operator, operand))`                        | The entries of `order` that pass: `(ATTRIBUTES, 'none_of', mask)`                      |
+| `filter(table, order, (field, operator, operand)[, check[, positions]])`  | The entries of `order` that pass, or their positions in `order`; operators below       |
+| `first(table, order, (field, operator, operand)[, check])`                | The position in `order` of the first entry that passes, or -1                          |
 | `folders(table)`                                                          | The folder entries, in Name order                                                      |
 | `find(table, name)`                                                       | The entry named `name`, or -1; the first call builds the name index                    |
 | `equal(table, other)`                                                     | Whether two tables hold the same entries, labels and extras                            |
-| `reconcile(previous, current)`                                            | `fman.listing.reconcile` on tables                                                     |
+| `reconcile(previous, current[, touched])`                                 | `fman.listing.reconcile` on tables; `touched`: the names changed since `previous`      |
 | `natural_keys(names, is_dir, ascending)`                                  | Name sort keys (tests: the reference check over every code point)                      |
 | `parse_batches(batches, link_tags)`                                       | Decoding on given buffers, read back through a table (tests)                           |
+
+Filter specs (`first` takes only `'lower_prefix'`; `filter` takes the others):
+
+| Spec                                      | Passes when                                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------------- |
+| `(ATTRIBUTES, 'none_of', mask)`           | The entry has none of the bits of `mask`                                        |
+| `(DISPLAY_NAMES, 'pattern', program)`     | The display name matches a Filter Bar program, as `re` with `IGNORECASE`        |
+| `(DISPLAY_NAMES, 'lower_prefix', prefix)` | `display_name.lower().startswith(prefix)`: the Filter Bar's cursor row          |
+
+A program is `(negate, start, end, segments)`, built by
+`fman.impl.filter_pattern.compile_filter`: `start` and `end` anchor the first
+and last segment, and each segment is a tuple of atoms, matched in order with
+any text between segments. An atom is a code point (a literal), None (`?`: any
+code point but a line feed) or a class `(negated, ((first, last), ...))`.
+Malformed specs, and programs of more than 4,096 atoms and class ranges, raise
+`ValueError`.
+
+`order` is a buffer of `uint32` entry indices (`bytes` or `array('I')`).
+Matching runs without the GIL and counts its work in code points and atom
+tests. When `check` is given, it is called with the GIL about every 10 ms, also
+inside a long name; an exception it raises ends the call, so a newer keystroke
+cancels a slow query. With `positions` true, `filter` returns positions in
+`order` instead of entry indices.
