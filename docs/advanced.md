@@ -31,6 +31,11 @@ file survives.
 
 For Move, earlier files are also removed from their original folders.
 
+Copy (++f5++) from a [search result](search.md#search-strip) refuses such a
+batch before anything is written and lists the names. Files from several folders
+always land directly in the destination, whatever their order; a file inside a
+chosen folder is copied or moved once, with its folder.
+
 ### Local Copies
 
 - A copy is completed in temporary space beside the destination before it is

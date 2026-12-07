@@ -195,7 +195,8 @@ Press ++ctrl+shift+f++ to include subfolders.
 
 ## Everything Search
 
-Press ++ctrl+e++ to search your indexed folders, independently of either pane.
+Press ++ctrl+e++ (**Find files (Everything)**) to search your indexed folders,
+independently of either pane.
 Everything searches names and paths, not file contents, and uses its own syntax
 rather than fuzzy matching.
 
@@ -289,38 +290,43 @@ It does not install a service or control your unnamed Everything instance.
 See [Everything settings and portability](https://github.com/RoyiAvital/RoyiFileManager/blob/main/src/main/resources/base/Plugins/Everything/README.md)
 and the [official Everything syntax reference](https://www.voidtools.com/support/everything/searching).
 
-## Search Files
+## Search Files (rg)
 
-Press ++alt+f7++.
-
-Search file names, file contents or both based on [`ripgrep`](https://github.com/burntsushi/ripgrep).
-
-<figure class="product-shot" markdown>
-  ![Search Files panel with name and content patterns](assets/royifilemanager-search-files.png)
-  <figcaption>Search INI files containing “fonts” under C:\Windows.</figcaption>
-</figure>
-
-- Choose _Literal_, _Glob_ or _RegEx_ for each field.
-- Leave Content Pattern empty for a name only search.
-- Include subfolders with Recursive.
-- Stop background work and keep results collected so far.
-- Narrow, sort and open the results in the [results table](search.md#results-table).
-
-## Find Files with `fd`
-
-Press ++shift+f7++.
-
-Use `fd` for precise file-system searches.
+Press ++alt+f7++ (**Search files (rg)**) to search inside files with
+[`ripgrep`](https://github.com/burntsushi/ripgrep). The pane's location bar
+becomes the [Search Strip](search.md#search-strip); matching lines stream into
+the pane.
 
 <figure class="product-shot" markdown>
-  ![Find Files panel configured to locate Notepad executables](assets/royifilemanager-find-files-fd.png)
-  <figcaption>Find Notepad executables under C:\Windows.</figcaption>
+  ![Search files (rg) result: matching lines of hosts and networks](assets/royifilemanager-search-files-strip.png)
+  <figcaption>The regular expression <code>localhost|loopback</code> in C:\Windows\System32\drivers\etc.</figcaption>
 </figure>
 
-- Filter by name, extension, exclusion, date, size or type.
-- Choose Glob, Literal or RegEx matching.
-- Control hidden files, ignore rules and symbolic links.
-- Sort and filter path, size and modified time in the [results table](search.md#results-table).
+- Choose _Literal_, _Glob_ or _RegEx_ with ++alt+r++.
+- Search a folder, the items a search result shows or the selected items.
+- Narrow with tokens: `TODO ext:py not:venv name:test_*`.
+- Press ++ctrl+q++ on a line: QuickView shows the file at that line.
+
+See the [syntax, tokens and examples](search.md#search-files-rg).
+
+## Find Files (fd)
+
+Press ++shift+f7++ (**Find files (fd)**) to find files by name with
+[`fd`](https://github.com/sharkdp/fd). Files stream into the pane as a search
+result you open, copy and search again.
+
+<figure class="product-shot" markdown>
+  ![The Search Strip over a Find files (fd) result of JPEG images](assets/royifilemanager-find-files-strip.png)
+  <figcaption>JPEG images of at least 500 kB under C:\Windows\Web: <code>img ext:jpg size:>500k</code>.</figcaption>
+</figure>
+
+- Match names as the Pane Filter does: `report`, `*.pdf$`, `^test_`.
+- Narrow by extension, size, date and type: `ext:log size:>100m mod:<30d`.
+- Toggle subfolders, hidden entries, `.gitignore` and symbolic links.
+- Sort, filter and copy the result as a folder.
+
+See the [syntax, tokens and examples](search.md#find-files-fd). The panel form
+of earlier versions is a [UI Demo](plugins/ui-demos.md) now.
 
 ## Favorites
 

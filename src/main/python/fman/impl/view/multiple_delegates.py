@@ -10,6 +10,12 @@ class MultipleDelegates(QTableView):
 		self._composite_delegate.add(delegate)
 	def remove_delegate(self, delegate):
 		self._composite_delegate.remove(delegate)
+	def column_delegate(self, cls):
+		"""A `cls` (a CompositeItemDelegate subclass) sharing this view's delegates, for
+		setItemDelegateForColumn: only its column's cells call its Python methods."""
+		delegate = cls(self)
+		delegate._items = self._composite_delegate._items
+		return delegate
 
 class CompositeItemDelegate(QStyledItemDelegate):
 	def __init__(self, parent=None):

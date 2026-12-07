@@ -9,7 +9,7 @@ uses a SafeLoader subclass that also rejects duplicate keys.
 python build.py measure
 ```
 
-This runs the fourteen regular workloads, three repetitions each, without profiling;
+This runs the sixteen regular workloads, three repetitions each, without profiling;
 updates the version's result; generates a standalone HTML report; and opens it in
 the default browser. No arguments or profile selection are required. It does not
 run correctness verification, build the application or install dependencies.
@@ -17,8 +17,8 @@ run correctness verification, build the application or install dependencies.
 checks. A failed measurement run returns nonzero and displays its failure without
 replacing the last successful version result.
 
-The regular suite keeps the original eleven workloads, two selection workloads
-and the QuickView Table workload, with five selection patterns per size. It does not prepare or run the Copy fixture. To also
+The regular suite keeps the original eleven workloads, two selection workloads,
+the QuickView Table workload and two Search Results workloads, with five selection patterns per size. It does not prepare or run the Copy fixture. To also
 measure medium folders and Copy:
 
 ```powershell
@@ -28,7 +28,7 @@ python build.py measure --full
 Full mode adds six workloads on a 50,000-file flat folder: pane loading, refresh,
 Filter Bar, Fuzzy Find, QuickView and selections, plus five Copy workloads.
 Navigation is included in pane
-and QuickView workloads. It runs twenty-five workloads with the same three
+and QuickView workloads. It runs twenty-seven workloads with the same three
 repetitions and protocols; it does not enable profiling or legacy stress tests.
 
 ## Report and Version History
@@ -49,15 +49,16 @@ in the result record. Repeating a version replaces its index entry, not its old 
 Corrupt history is reported, never silently reset. Earlier diagnostic runs under
 `target` are not imported as previous versions.
 
-The regular overview has seventeen rows: pane loading, Filter Bar, Fuzzy Find, QuickView Images
+The regular overview has nineteen rows: pane loading, Filter Bar, Fuzzy Find, QuickView Images
 and QuickView Text in
 small/large folders, QuickView Table, Fuzzy Find (Recursive), Refresh / Selection,
-Selections / Small, Selections / Large, Selections Readback, and Navigation. Headlines are first populated
+Selections / Small, Selections / Large, Selections Readback, Navigation and Search Results
+flat/tree. Headlines are first populated
 paint, slowest query median, first PNG preview paint, or the mean of TXT/Python/Markdown
-paint medians, respectively. QuickView Images/Text rows are consecutive; Selections
+paint medians, respectively; Search Results show the longest UI stall. QuickView Images/Text rows are consecutive; Selections
 Readback immediately follows the Selections rows and shows the slowest of ten selected-file
 readback case medians: five patterns in each folder size. These derived rows reuse
-the fourteen workloads, without extra measurement processes. Navigation is
+the sixteen workloads, without extra measurement processes. Navigation is
 the arithmetic mean of 28 case medians: seven actions across small/large panes with
 QuickView off/on, equally weighted. Refresh / Selection is the mean of 16 case
 medians: eight selection patterns across small/large folders. Each Selections row
@@ -65,7 +66,7 @@ is the mean of five full selection-interaction case medians for its folder size.
 or failed selection cases suppress that aggregate. Details
 retain every case so the aggregate cannot conceal individual regressions.
 
-Full reports have twenty-eight rows, including the additional medium pane, Filter
+Full reports have thirty rows, including the additional medium pane, Filter
 Bar, Fuzzy Find, QuickView Images, QuickView Text, Selections / Medium and five Copy rows.
 Readback spans fifteen case medians. Refresh remains
 one aggregate, now across 24 case medians; Navigation averages 42. Both require
@@ -210,6 +211,30 @@ includes the 100 ms debounce, the first helper-process start and DuckDB import:
 
 Header and first-record cells are checked against the generator outside timing.
 Historical retests skip this workload; released versions have no Table View.
+
+### Search Results Workload
+
+`view.fd.large` (`flat-large-v1`, 200,000 files in one folder) and `view.fd.tree`
+(`recursive-v1`, 50,000 files in nested folders) measure a generated view
+([GeneratedViews001](../../Done/GeneratedViews001.md)). Each fresh process opens the
+Search Strip on the fixture with hidden entries and `.gitignore` off, so `fd` lists
+every file. A first search is stopped with Esc at `fd`'s first output; it also
+warms the process. Then Enter on the empty Names line lists every file:
+
+- `view.complete.heartbeat_gap_ms.max` (headline): the longest gap of a 1 ms precise
+  heartbeat (`timeBeginPeriod(1)`, no `QApplication.notify` override), from Enter
+  to the paint of the complete listing with every size and date. `input_to_paint_ms`,
+  CPU, row count and memory are recorded here.
+- `view.first-output.wall_ms`: Enter to `fd`'s first output.
+- `view.first-rows`: `input_to_paint_ms` from Enter and `paint_ms` from `fd`'s
+  first output, to the first paint with rows.
+- `view.page-down.input_to_paint_ms`: three Page Down presses, 70, 175 and 280 ms after
+  the first rows, each to its changed cursor's paint. On the tree the last press can
+  follow completion.
+- `view.stop.wall_ms`: Esc until the run and `fd` have ended.
+
+Row count, status and metadata are checked after timing. Historical retests skip
+this workload; released versions have no generated views.
 
 ### Shared Settings
 
@@ -356,7 +381,8 @@ Each regular measurement creates `UserSettings/Performance/runs/<uuid>.json` wit
 exclusive creation; full measurements use `UserSettings/Performance/Full/runs`.
 The diagnostic launcher defaults to `target/performance/runs` and accepts
 `--results` and `--note`. Failed attempts retain statistics for completed
-repetitions and an error. New records use `schema_version: 2`; schema-1 records
+repetitions and an error; a failed child's error ends with the last 2,000
+characters of its stderr (its traceback). New records use `schema_version: 2`; schema-1 records
 remain readable and are not rewritten.
 
 | Field                                           | Meaning                                                                                                                |

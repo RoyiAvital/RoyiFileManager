@@ -283,7 +283,7 @@ Exact executed configurations and remaining gates are recorded in the
 repeatable documentation screenshots using only public locations under `C:\`
 and `C:\Windows`. Source mode captures the main window, Command Center,
 Find a Location, pane filtering, image and Python QuickView, recursive fuzzy find, Everything, Search Files,
-Find Files, Favorites, directory sizes, File Hash, Checksum Files, the process pane,
+Find Files, the Search Strip, Favorites, directory sizes, File Hash, Checksum Files, the process pane,
 Batch File Renamer, Edit attributes and the
 Pack prompt. Command Center and Find a Location include the full application.
 Favorites and directory sizes use seeded settings in their isolated `UserSettings`;
@@ -295,6 +295,10 @@ Checksum Files generates and verifies three sample files in the isolated work
 directory. Two results-window captures show the empty-background and file-row
 menus, highlighting Show all results and Show only mismatches respectively.
 Both actions are exercised; only relative sample paths appear in these images.
+The Search Strip captures run **Find files (fd)** with `img ext:jpg size:>500k` in
+`C:\Windows\Web`, then open its options sheet on Size, and **Search files (rg)** with the
+regular expression `localhost|loopback` in `C:\Windows\System32\drivers\etc`. Each waits for
+the whole result and fails on an empty or incomplete one.
 Everything captures two live queries against only `C:\Windows\Web` and
 `C:\Windows\Fonts`, using isolated settings and a private named instance.
 The queries combine extension lists, size comparisons, path filtering, grouped OR
@@ -511,7 +515,7 @@ summary statistics. Repetition counts are unchanged; new records retain metric
 counts, medians, ranges and p95 instead of raw observations. The runner never
 rewrites the YAML or an existing result, and older raw records remain readable.
 
-Run `python build.py measure` for the regular seventeen-row performance report,
+Run `python build.py measure` for the regular nineteen-row performance report,
 including five selection patterns each for small and large folders. Add `--full`
 to include medium-folder cases and five Copy workloads: 10,000 flat files at 4 KiB
 and a 1,000-file tree at 8 KiB per file, plus the flat copy with live refresh off
@@ -528,8 +532,8 @@ Version identifiers are `X.Y.Z` for clean matching release tags, or `Unreleased`
 the source version and commit are retained separately. Reruns replace the version's
 current result but preserve earlier runs. Failed runs never replace successful results.
 
-The regular report has seventeen overview rows, including Selections Readback, separate QuickView Images
-and Text rows, QuickView Table, Refresh / Selection and a Navigation
+The regular report has nineteen overview rows, including Selections Readback, separate QuickView Images
+and Text rows, QuickView Table, Search Results, Refresh / Selection and a Navigation
 aggregate of Page Up/Down, Home/End and wheel scrolling. Previous-version comparisons, charts
 and detailed measurements use compatible results only; the first run establishes
 a baseline. The original `src/performancetest/run.py suite` remains available for
@@ -542,6 +546,9 @@ QuickView image and TXT/Python/Markdown paints, responsiveness and memory. Page 
 mouse-wheel latency are measured in both normal and QuickView-enabled panes.
 QuickView Table opens a 64,000,000-byte, 32-column CSV and records the first
 painted rows and the painted full import; the headline is the full import.
+Search Results lists every file of the 200,000-file folder and of the tree with
+`fd` from the Search Strip; the headline is the longest UI stall until the result
+is complete, with first rows, Page Down while rows stream and Stop alongside.
 Refresh / Selection averages 16 unchanged-refresh case medians: eight selection
 patterns in both folder sizes, from no marks through scattered and all-marked
 selections. Reload-to-completed-paint timings check snapshot, marks, cursor and
@@ -566,7 +573,7 @@ to 25 seconds.
 
 `python build.py measure --full` adds medium (50,000-file) pane loading, refresh,
 Filter Bar, Fuzzy Find, QuickView, navigation and selection cases, plus Copy.
-The eleven extra workloads produce twenty-five workloads and twenty-eight overview rows total; refresh
+The eleven extra workloads produce twenty-seven workloads and thirty overview rows total; refresh
 averages 24 case medians and navigation 42. Medium selections use the same five
 patterns, with 1,000 rows for each complex pattern. Full history and reports live
 separately under `UserSettings/Performance/Full`. Regular runs do not prepare or
@@ -588,8 +595,8 @@ python src/performancetest/run.py historical --output UserSettings/Performance/R
 Application sources must be committed; benchmark/documentation changes may be
 uncommitted. The driver exports source without changing the checkout, verifies
 shared fixtures, isolates application imports/settings, and alternates version
-order per repetition. It runs the regular workloads except QuickView Table, which
-released versions do not have, including current
+order per repetition. It runs the regular workloads except QuickView Table and
+Search Results, which released versions do not have, including current
 selection/readback checks on old releases. Pre-`0.10.0` versions skip only the
 unavailable QuickView text cases. Application dependencies are not reinstalled.
 

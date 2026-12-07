@@ -373,6 +373,113 @@ FilterBar QLineEdit {
 	margin: 0 .25em;
 }
 
+/* The Search Strip (Done/FSPaneArch005.md) takes the location bar's place. */
+#search-strip {
+	background-color: #303030;
+	border-bottom: 1px solid #49483e;
+}
+
+#search-strip QToolButton {
+	color: #a6a79f;
+	padding: 1px 5px;
+	border: 1px solid transparent;
+	border-radius: 2px;
+}
+
+#search-strip QToolButton:checked {
+	color: #f8f8f2;
+	background-color: #49483e;
+}
+
+#search-strip QToolButton:hover {
+	border-color: #75715e;
+}
+
+#search-strip QToolButton:focus {
+	border-color: #2a7fd4;
+}
+
+#search-crumbs, #search-status {
+	color: #8f908a;
+}
+
+#search-status[error="true"] {
+	color: #f92672;
+}
+
+#search-query {
+	color: #f8f8f2;
+	background-color: #272822;
+	border: 1px solid #55564f;
+}
+
+/* The options sheet (Done/FSPaneArch005_002.html, layout C). Its panel, shadow, drop-downs,
+   check boxes, help and syntax are painted in search_strip.py, in the same colours.
+   Its text is Segoe UI, as the mockup's: this type selector outranks the theme's `*`. */
+OptionsSheet * {
+	font-family: "Segoe UI";
+}
+
+#search-sheet-title {
+	color: #f8f8f2;
+	font-weight: 600;
+}
+
+#search-sheet-token {
+	color: #7d8f93;
+	font-family: Consolas;
+	font-size: 8pt;
+}
+
+#search-sheet-token[state="set"] {
+	color: #66d9ef;
+}
+
+#search-sheet-token[state="error"] {
+	color: #f92672;
+}
+
+#search-sheet-key {
+	color: #f8f8f2;
+	font-family: Consolas;
+	font-size: 7pt;
+	background-color: #3a3b35;
+	border: 1px solid #55564f;
+	border-radius: 3px;
+	padding: 0px 3px;
+}
+
+#search-sheet QLineEdit {
+	color: #f8f8f2;
+	background-color: #272822;
+	border: 1px solid #55564f;
+	font-family: Consolas;
+	padding: 0px 4px;
+}
+
+#search-sheet QLineEdit:focus {
+	border-color: #2a7fd4;
+}
+
+#search-sheet QLineEdit[error="true"] {
+	border-color: #f92672;
+}
+
+#search-completer {
+	color: #e8e8e2;
+	background-color: #404040;
+	border: 1px solid #7d7d7d;
+}
+
+/* The status bar's mark of a search result. */
+#pane-status-kind[virtual="true"] {
+	color: #66d9ef;
+}
+
+#search-completer::item:selected {
+	background-color: #575757;
+}
+
 NonexistentShortcutDialog {
 	min-width: 15em;
 }

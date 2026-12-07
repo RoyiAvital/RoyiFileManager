@@ -49,7 +49,7 @@ SOURCE_CAPTURES = (
 	'overview', 'go-to', 'context-menu', 'filter-pane', 'quick-view', 'quick-view-text',
 	'quick-view-markdown', 'quick-view-pdf', 'quick-view-csv',
 	'fuzzy-find', 'everything-search', 'everything-folders',
-	'search-files', 'find-files', 'favorites', 'directory-size', 'file-hash',
+	'search-files', 'find-files', 'find-files-strip', 'search-files-strip', 'favorites', 'directory-size', 'file-hash',
 	'checksum-files', 'process-pane', 'find-blocking-processes', 'pack-archive', 'unpack-to',
 	'quick-table', 'quick-board', 'batch-renamer',
 	'edit-attributes', 'robocopy',
@@ -195,6 +195,11 @@ EVERYTHING_QUERIES = (
 	'ext:jpg;png size:>100kb !img0',
 	'path:Fonts\\ <consola|segoe> ext:ttf !*b.ttf',
 )
+# Search Strip captures: (command, query, pattern mode or None for the mode's default).
+STRIP_CAPTURES = {
+	'find-files-strip': ('search_names', 'img ext:jpg size:>500k', None),
+	'search-files-strip': ('search_contents', 'localhost|loopback', 'regex'),
+}
 SOURCE_PATHS = (
 	ROOT / 'src' / 'main' / 'python',
 	ROOT / 'src' / 'main' / 'resources' / 'base' / 'Plugins' / 'Core',
@@ -482,6 +487,11 @@ def _source_capture_paths(capture):
 		web = windows / 'Web'
 		wallpaper = web / 'Wallpaper'
 		return web, wallpaper if wallpaper.is_dir() else web
+	if capture == 'find-files-strip':
+		return windows / 'Web', windows
+	if capture == 'search-files-strip':
+		# Readable text files only: an access-denied folder would mark the result.
+		return windows / 'System32' / 'drivers' / 'etc', windows
 	return root, windows
 
 
@@ -516,6 +526,11 @@ def _source_outputs(output_dir, capture):
 			'royifilemanager-find-files-fd-panel.png',
 			'royifilemanager-find-files-fd-results.png',
 		),
+		'find-files-strip': (
+			'royifilemanager-find-files-strip.png',
+			'royifilemanager-search-strip-options.png',
+		),
+		'search-files-strip': ('royifilemanager-search-files-strip.png',),
 		'favorites': (
 			'royifilemanager-favorites.png',
 			'royifilemanager-ui-quicklist.png',
@@ -683,6 +698,50 @@ def _capture_source_child(args):
 
 	context.main_window.before_dialog.connect(capture_dialog)
 
+	def capture_strip():
+		"""The Search Strip's steps, once its command ran: type the query, wait for the whole
+		result, grab it; for Names, then open the options sheet on Size and grab it too."""
+		from fman.impl.views import COMPLETE, REGISTRY, is_view, split
+		command, query, mode = STRIP_CAPTURES[args._capture]
+		widget = context.window.get_panes()[0]._widget
+		strip = widget._search_strip
+		if strip is None:
+			return
+		if state['strip'] == 'typing':
+			if mode is not None:
+				strip.set_state('mode', mode)
+			strip.query.set_text(query)
+			# Explicit, as Enter: Contents runs a folder search only then.
+			if not strip.run(explicit=True):
+				raise RuntimeError(f'{args._capture} refused {query!r}: {strip.status.text()}')
+			state.update(strip='searching', settled=0)
+			return
+		if state['strip'] == 'searching':
+			location = widget.get_location()
+			view = REGISTRY.get(split(location)[0]) if is_view(location) else None
+			source = widget._model.sourceModel()
+			if view is None or view.run is not None or source._displayed is not view.listing:
+				state['settled'] = 0
+				return
+			if view.status != COMPLETE or not len(source._visible):
+				raise RuntimeError(f'{args._capture} result is {view.status} with {len(source._visible)} rows')
+			state['settled'] += 1
+			if state['settled'] < 3:
+				return
+			if command == 'search_contents':
+				finish(context.main_window.grab(), outputs[0])
+				return
+			_save_pixmap(context.main_window.grab(), outputs[0])
+			strip.toggle_sheet()
+			strip.sheet.fields['size'][1].setFocus()
+			state.update(strip='sheet', settled=0)
+			return
+		if strip.sheet.current != 'size' or not strip.sheet.isVisible():
+			raise RuntimeError('The options sheet did not open on Size')
+		state['settled'] += 1
+		if state['settled'] >= 3:
+			finish(context.main_window.grab(), outputs[1], strip.sheet.hide)
+
 	def check_ready():
 		if state['captured'] or errors:
 			return
@@ -691,6 +750,10 @@ def _capture_source_child(args):
 				raise TimeoutError(
 					f'{args._capture} capture did not settle before timeout'
 				)
+			# A search result is a view:// location, not the expected folder: its own steps.
+			if 'strip' in state:
+				capture_strip()
+				return
 			panes = context.window.get_panes()
 			ready = (
 				len(panes) == 2
@@ -1341,6 +1404,10 @@ def _capture_source_child(args):
 				pane.focus()
 				state['started'] = True
 				pane.run_command('pack')
+			elif args._capture in STRIP_CAPTURES:
+				pane.focus()
+				pane.run_command(STRIP_CAPTURES[args._capture][0])
+				state.update(strip='typing', settled=0)
 			elif args._capture in ('search-files', 'find-files'):
 				from fman.impl.ui.facade import _hosts
 				if not state['started']:

@@ -42,10 +42,11 @@ def exercise(context, root, output, layout_only=False):
 		wait_for(lambda: len(context.window.get_panes()) == 2 and all(
 			pane.get_path() == as_url(str(root)) for pane in context.window.get_panes()), 'Startup panes did not restore')
 		pane = context.window.get_panes()[0]
-		assert pane.get_command_aliases('search_files')[0] == 'Search files'
+		assert pane.get_command_aliases('search_files')[0] == 'Search files (UI Demo)'
 		assert 'search_file_content' in pane.get_commands(), 'Legacy search binding is unavailable'
 		bindings = context.key_bindings.get_sanitized_bindings()
-		assert next(binding for binding in bindings if binding['keys'] == ['Alt+F7'])['command'] == 'search_files'
+		# Alt+F7 opens the Search Strip; the form keeps its command without a default key.
+		assert next(binding for binding in bindings if binding['keys'] == ['Alt+F7'])['command'] == 'search_contents'
 		pane.run_command('search_files')
 		wait_for(lambda: any(host.owner is SearchUI.owner for host in _hosts.values()), 'Search files panel did not open')
 		host = gui(lambda: next(host for host in _hosts.values() if host.owner is SearchUI.owner))

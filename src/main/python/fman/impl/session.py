@@ -179,8 +179,13 @@ class SessionManager:
 				self._save_failure_reported = True
 				self._error_handler.report('Session state could not be saved: %s' % error, exc=False)
 	def _read_pane_settings(self, pane):
+		from fman.impl.views import is_view, root_folder
+		location = pane.get_location()
+		if is_view(location):
+			# Search results live for the session: restore the folder they searched.
+			location = root_folder(location) or 'null://'
 		return {
-			'location': pane.get_location(),
+			'location': location,
 			'col_widths': pane.get_default_column_widths(),
 			'column_widths_by_name': pane.get_column_widths_by_name()
 		}

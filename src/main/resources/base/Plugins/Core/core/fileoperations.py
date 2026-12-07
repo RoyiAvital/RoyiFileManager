@@ -1,7 +1,6 @@
 from fman import Task, YES, NO, YES_TO_ALL, NO_TO_ALL, ABORT, OK
 from fman.url import basename, join, dirname, splitscheme, relpath, \
 	as_human_readable
-from os.path import pardir
 from pathlib import Path
 from stat import S_ISREG
 
@@ -19,6 +18,20 @@ def _describe_error(error):
 			return strerror[0].lower() + strerror[1:]
 	return error.__class__.__name__
 
+def without_descendants(files):
+	"""`files` without those inside another of them (compared ignoring case), in order."""
+	chosen = {url.lower() for url in files}
+	result = []
+	for url in files:
+		parent, current = dirname(url), url
+		while parent != current:
+			if parent.lower() in chosen:
+				break
+			parent, current = dirname(parent), parent
+		else:
+			result.append(url)
+	return result
+
 class FileTreeOperation(Task):
 	def __init__(
 		self, descr_verb, files, dest_dir, dest_name=None, fs=fman.fs
@@ -28,12 +41,18 @@ class FileTreeOperation(Task):
 				'Destination name can only be given when there is one file.'
 			)
 		super().__init__(self._get_title(descr_verb, files))
+		# A file inside a chosen folder comes with the folder: transfer it once.
+		files = without_descendants(files)
 		self._files = files
 		self._dest_dir = dest_dir
 		self._descr_verb = descr_verb
 		self._dest_name = dest_name
 		self._fs = fs
+		# A relative destination is relative to the first file's folder.
 		self._src_dir = dirname(files[0])
+		# Each chosen file or folder lands directly in the destination, whatever folder it
+		# comes from and in whichever order (Plan/FSPaneArch007.md F19).
+		self._tops = frozenset(files)
 		self._tasks = []
 		self._destination_task = None
 		self._num_files = 0
@@ -343,26 +362,17 @@ class FileTreeOperation(Task):
 			is_url = True
 		return self._dest_dir if is_url else join(self._src_dir, self._dest_dir)
 	def _get_dest_url(self, src_file):
-		dest_name = self._dest_name or basename(src_file)
-		if self._src_dir:
-			try:
-				rel_path = \
-					relpath(join(dirname(src_file), dest_name), self._src_dir)
-			except ValueError as e:
-				raise ValueError(
-					'Could not construct path. '
-					'src_file: %r, dest_name: %r, src_dir: %r' %
-					(src_file, dest_name, self._src_dir)
-				) from e
-			is_in_src_dir = not rel_path.startswith(pardir)
-			if is_in_src_dir:
-				try:
-					splitscheme(self._dest_dir)
-				except ValueError as no_scheme:
-					return join(self._src_dir, self._dest_dir, rel_path)
-				else:
-					return join(self._dest_dir, rel_path)
-		return join(self._dest_dir, dest_name)
+		"""Where `src_file`, a chosen file or folder or an entry inside a chosen folder, lands."""
+		top = src_file
+		while top not in self._tops:
+			parent = dirname(top)
+			if parent == top:
+				top = src_file
+				break
+			top = parent
+		name = self._dest_name or basename(top)
+		rest = '' if top == src_file else relpath(src_file, top)
+		return join(self._get_dest_dir_url(), name, rest)
 	def _iter(self, iterable):
 		for item in iterable:
 			self.check_canceled()

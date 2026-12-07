@@ -523,6 +523,7 @@ class QuickViewSession(QObject):
 		self._snapshot_reset = False
 		self._content_token = None
 		self._url = None
+		self._jump = None
 		self._text_content = None
 		self._pdf_controller = None
 		self._animation = None
@@ -611,9 +612,24 @@ class QuickViewSession(QObject):
 		if self.closed or self._loading_location or self._snapshot_reset:
 			return
 		url = self.source.get_file_under_cursor()
-		token = self._cursor_token()
+		jump = None
+		if url and url.startswith('view://'):
+			# A search result's row previews its file; a matching line also moves to it.
+			from fman.impl.views import preview_of
+			try:
+				url, line, find, sensitive = preview_of(url)
+			except FileNotFoundError:
+				url = None
+			else:
+				jump = None if line is None else (line, find, sensitive)
+		token = None if jump is not None else self._cursor_token()
 		if url == self._url and token == self._content_token:
+			if jump != self._jump:
+				# Another line of the file shown: move there without reading the file again.
+				self._jump = jump
+				self._go_to_line()
 			return
+		self._jump = jump
 		self._content_token = token
 		self._url = url
 		self._clear('Loading' if url else 'No file selected')
@@ -626,6 +642,13 @@ class QuickViewSession(QObject):
 			from fman.impl.quick_view_csv import preset_limits
 			self.bridge.loader.submit(ImageRequest(self.generation, self._url, 'csv-text' if self._csv_text else 'rendered',
 				colors=self._text_colors(), limit=preset_limits(self.table_preset)[0]))
+
+	def _go_to_line(self):
+		view = self.overlay.text_view
+		if self._jump is None or view is None or self._text_content is None or \
+				self.overlay.content.currentWidget() is not view:
+			return
+		view.go_to_line(*self._jump)
 
 	def _text_colors(self):
 		widget = self.overlay.text_view.browser if self.overlay.text_view is not None else self.overlay.canvas
@@ -668,6 +691,7 @@ class QuickViewSession(QObject):
 					self.overlay.text_view.browser.verticalScrollBar().setValue(self._csv_scroll)
 			else:
 				self.overlay.show_text(result)
+				self._go_to_line()
 			return
 		self._text_content = None
 		self.overlay.clear_text()

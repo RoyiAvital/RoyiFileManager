@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FSPaneArch005: Search Strip UI Mockup</title>
+<style>
+	:root {
+		--bg: #272822; --fg: #f8f8f2; --dim: #75715e; --head: #8f908a; --focus: #49483e;
+		--loc: #2e2f2a; --edit: #303030; --line: #363731; --panel: #34352f; --panel-border: #55564f;
+		--blue: #2a7fd4; --orange: #f68f33; --pink: #f92672; --yellow: #e6db74; --cyan: #66d9ef;
+		--green: #a6e22e; --purple: #ae81ff;
+	}
+	* { box-sizing: border-box; }
+	body { margin: 0; padding: 24px 32px 48px; background: #1b1c18; color: #d6d6cf;
+		font: 13px "Segoe UI", Roboto, sans-serif; }
+	h1 { font-size: 20px; color: var(--fg); margin: 0 0 4px; }
+	.intro { color: var(--head); max-width: 1280px; line-height: 1.5; margin-bottom: 18px; }
+	.intro b { color: var(--fg); }
+	h2 { font-size: 15px; color: var(--fg); margin: 30px 0 6px; }
+	.caption { color: var(--head); max-width: 1280px; margin: 0 0 10px; line-height: 1.45; }
+	.caption kbd, .note kbd, td kbd { font: 11px Consolas, monospace; color: var(--fg); background: #3a3b35;
+		border: 1px solid #55564f; border-radius: 3px; padding: 0 4px; }
+
+	.window { width: 1280px; border: 1px solid #000; box-shadow: 0 6px 24px rgba(0,0,0,.5); background: var(--bg);
+		font: 12px Roboto, "Segoe UI", sans-serif; }
+	.panes { display: grid; grid-template-columns: 637px 3px 640px; height: 440px; }
+	.splitter { background: #3b3c36; }
+	.pane { position: relative; overflow: hidden; display: flex; flex-direction: column; background: var(--bg); }
+	.loc { background: var(--loc); color: var(--head); padding: 5px 7px; border-bottom: 1px solid #262626; height: 25px; }
+	.header { display: grid; height: 22px; align-items: center; color: var(--head); font-size: 11px;
+		background: linear-gradient(#363731, #272822); border-bottom: 1px solid #1f201c; }
+	.header span { padding: 0 6px; border-left: 1px solid #363731; }
+	.header span:first-child { border-left: none; }
+	.row { display: grid; height: 22px; align-items: center; color: var(--dim); }
+	.row > span { padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.row .name { color: var(--fg); display: flex; align-items: center; }
+	.row .name .ico { margin-right: 6px; }
+	.row.focus { background: var(--focus); }
+	.row .r { text-align: right; }
+	.cols-names { grid-template-columns: 1fr 86px 128px; }
+	.cols-lines { grid-template-columns: 210px 52px 1fr; }
+	.hl { color: var(--orange); }
+	.ditto { color: #5b5c52; padding-left: 22px !important; }
+	.ico { width: 16px; height: 16px; flex: none; }
+	.folder { color: #f3c242; }
+	.file { color: #d8d8d0; }
+
+	.statusbar { height: 21px; display: flex; align-items: center; gap: 14px; padding: 0 6px; color: #fff; font-size: 11px;
+		background: linear-gradient(#5b5b5b, #545454); border-top: 1px solid #7d7d7d; }
+	.statusbar .keys { color: #e2e2dc; }
+	.statusbar kbd { font: 10px Consolas, monospace; background: #6a6a6a; border-radius: 2px; padding: 0 3px; }
+
+	/* The Search Strip: it replaces the location bar while open. */
+	.strip { background: #31322c; border-bottom: 1px solid #1f201c; padding: 4px 6px 4px; }
+	.strip-line { display: flex; align-items: center; gap: 5px; height: 24px; }
+	.crumb { color: var(--head); white-space: nowrap; }
+	.crumb .flt { color: var(--yellow); }
+	.chev { color: #6c6d63; }
+	.mode { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 3px;
+		background: var(--focus); color: var(--fg); font-weight: 600; font-size: 11px; white-space: nowrap; }
+	.mode .ico { width: 13px; height: 13px; }
+	.query { flex: 1; display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 6px; overflow: hidden;
+		background: var(--edit); border: 1px solid var(--blue); border-radius: 2px; color: var(--fg);
+		font: 12.5px Consolas, "Cascadia Mono", monospace; white-space: nowrap; }
+	.tok { border-radius: 3px; padding: 0 3px; background: rgba(102, 217, 239, .08); border: 1px solid rgba(102, 217, 239, .28); }
+	.tok b { color: var(--cyan); font-weight: normal; }
+	.tok i { color: var(--yellow); font-style: normal; }
+	.tok.bad { border-color: rgba(249, 38, 114, .6); background: rgba(249, 38, 114, .08); }
+	.caret { display: inline-block; width: 1px; height: 15px; background: var(--fg); margin-left: -3px;
+		animation: blink 1s steps(1) infinite; }
+	@keyframes blink { 50% { opacity: 0; } }
+	.more { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; border-radius: 2px;
+		color: var(--fg); border: 1px solid #55564f; background: #3a3b35; font-weight: bold; }
+	.more.open { background: var(--blue); border-color: var(--blue); }
+	.strip-tools { display: flex; align-items: center; gap: 2px; height: 26px; margin-top: 3px; color: #d6d6cf; }
+	.tb { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 22px; padding: 0 3px;
+		border-radius: 2px; border: 1px solid transparent; color: #cfcfc8; font: 11px Consolas, monospace; }
+	.tb .ico { width: 15px; height: 15px; }
+	.tb.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+	.tb small { font: 9px "Segoe UI", sans-serif; margin-left: 2px; opacity: .85; }
+	.vsep { width: 1px; height: 16px; background: #55564f; margin: 0 6px; }
+	.label { color: var(--head); font-size: 11px; margin: 0 3px 0 2px; }
+	.seg { display: inline-flex; border: 1px solid #55564f; border-radius: 3px; overflow: hidden; }
+	.seg span { padding: 1px 7px; font-size: 11px; color: #cfcfc8; }
+	.seg span.on { background: var(--blue); color: #fff; }
+	.scope { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px;
+		background: #3d3e37; border: 1px solid #5c5d54; color: var(--fg); font-size: 11px; white-space: nowrap; }
+	.scope .ico { width: 13px; height: 13px; color: var(--yellow); }
+	.live { margin-left: auto; color: var(--head); font-size: 11px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+	.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 6px var(--orange);
+		animation: blink 1s steps(1) infinite; }
+	.dot.done { background: var(--green); box-shadow: none; animation: none; }
+
+	/* Popovers */
+	.sheet { position: absolute; left: 8px; right: 8px; top: 64px; z-index: 5; background: var(--panel);
+		border: 1px solid var(--panel-border); border-radius: 4px; box-shadow: 0 10px 28px rgba(0,0,0,.55); padding: 8px 12px 10px; }
+	.sheet-title { display: flex; justify-content: space-between; color: var(--fg); font-weight: 600; margin-bottom: 4px; }
+	.sheet-title span:last-child { color: var(--head); font-weight: normal; font-size: 11px; }
+	.sheet table { width: 100%; border-collapse: collapse; }
+	.sheet td { padding: 2px 4px; height: 25px; vertical-align: middle; }
+	.sheet tr.group td { color: var(--orange); font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
+		padding-top: 7px; height: 20px; border-bottom: 1px solid #45463f; }
+	.sheet td.lbl { color: var(--head); width: 92px; white-space: nowrap; }
+	.sheet td.tokcol { font: 11.5px Consolas, monospace; color: #7d8f93; width: 150px; white-space: nowrap; }
+	.sheet td.tokcol.set { color: var(--cyan); }
+	.sheet td.key { width: 52px; text-align: right; }
+	.field { display: inline-block; height: 21px; line-height: 19px; padding: 0 6px; background: var(--edit); color: var(--fg);
+		border: 1px solid #363731; border-left-color: #272822; border-top-color: #272822; min-width: 60px; font-size: 12px; vertical-align: middle; }
+	.field.w1 { width: 54px; min-width: 0; } .field.w2 { width: 92px; } .field.w3 { width: 160px; }
+	.field.empty { color: #6b6c63; }
+	.combo::after { content: " ▾"; color: var(--head); }
+	.check { display: inline-flex; width: 14px; height: 14px; border: 1px solid #6c6d63; border-radius: 2px; vertical-align: middle;
+		align-items: center; justify-content: center; font-size: 11px; color: #fff; }
+	.check.on { background: var(--blue); border-color: var(--blue); }
+	.sheet .note { color: var(--head); font-size: 11px; margin-top: 6px; border-top: 1px solid #45463f; padding-top: 6px; }
+
+	.complete { position: absolute; left: 196px; top: 33px; width: 360px; z-index: 5; background: #404040; border: 1px solid #2c2c2c;
+		box-shadow: 0 8px 22px rgba(0,0,0,.55); }
+	.complete .item { padding: 4px 8px; border-top: 1px solid #4d4d4d; border-bottom: 1px solid #363636; }
+	.complete .item.sel { background: #575757; }
+	.complete .t { font: 12px Consolas, monospace; color: #fff; }
+	.complete .t b { color: var(--cyan); font-weight: normal; }
+	.complete .d { color: #b9b9b2; font-size: 11px; margin-left: 6px; }
+	.complete .ex { font: 11px Consolas, monospace; color: #c8c8a0; margin-top: 1px; }
+	.complete .sect { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--orange); padding: 6px 8px 2px; background: #3a3a3a; }
+	.complete .foot { font-size: 11px; color: #b9b9b2; padding: 4px 8px; background: #3a3a3a; }
+
+	.menu { position: absolute; z-index: 6; background: #404040; border: 1px solid #2c2c2c; box-shadow: 0 8px 22px rgba(0,0,0,.55); min-width: 300px; }
+	.menu .item { padding: 5px 10px; display: flex; gap: 8px; align-items: baseline; border-bottom: 1px solid #363636; }
+	.menu .item.sel { background: #575757; }
+	.menu .t { color: #fff; min-width: 108px; }
+	.menu .d { color: #b9b9b2; font-size: 11px; }
+	.menu .k { margin-left: auto; font: 10px Consolas, monospace; color: #b9b9b2; }
+
+	/* QuickView */
+	.qv-title { background: var(--loc); color: var(--head); padding: 5px 7px; height: 25px; display: flex; justify-content: space-between; }
+	.code { flex: 1; margin: 6px 8px 0; background: #1b1b1b; padding: 8px 0; font: 12.5px Consolas, monospace; color: var(--fg); }
+	.code div { display: grid; grid-template-columns: 44px 1fr; height: 19px; align-items: center; white-space: pre; }
+	.code .n { color: #5b5c52; text-align: right; padding-right: 10px; }
+	.code .cur { background: #3e3d32; }
+	.code .cur .n { color: var(--orange); }
+	.kw { color: var(--pink); } .str { color: var(--yellow); } .cm { color: #a59f85; } .fn { color: var(--green); } .ty { color: var(--cyan); }
+	mark { background: rgba(246, 143, 51, .35); color: #fff; border-radius: 2px; padding: 0 1px; }
+	.qv-foot { color: var(--head); padding: 4px 8px 6px; font-size: 11px; }
+
+	.legend { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 28px; max-width: 1280px; margin-top: 12px; }
+	.legend div { color: var(--head); line-height: 1.45; }
+	.legend b { color: var(--fg); }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+	<defs>
+		<symbol id="i-text" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6.1H3"/><path d="M21 12.1H3"/><path d="M15.1 18H3"/></g></symbol>
+		<symbol id="i-asterisk" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v12"/><path d="M17.196 9 6.804 15"/><path d="m6.804 9 10.392 6"/></g></symbol>
+		<symbol id="i-regex" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3v10"/><path d="m12.67 5.5 8.66 5"/><path d="m12.67 10.5 8.66-5"/><path d="M9 17a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-2z"/></g></symbol>
+		<symbol id="i-tree" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M3 5a2 2 0 0 0 2 2h3"/><path d="M3 3v13a2 2 0 0 0 2 2h3"/></g></symbol>
+		<symbol id="i-eye" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></g></symbol>
+		<symbol id="i-git" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></g></symbol>
+		<symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></g></symbol>
+		<symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></g></symbol>
+		<symbol id="i-filesearch" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M4.268 21a2 2 0 0 0 1.727 1H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v3"/><path d="m9 18-1.5-1.5"/><circle cx="5" cy="14" r="3"/></g></symbol>
+		<symbol id="i-folder" viewBox="0 0 24 24"><path fill="currentColor" d="M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></symbol>
+		<symbol id="i-file" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" fill="#3b3c36"/><path d="M14 2v6h6"/></g></symbol>
+		<symbol id="i-scope" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></g></symbol>
+	</defs>
+</svg>
+
+<h1>Search Strip: UI Mockup</h1>
+<div class="intro">Mockup of <a href="FSPaneArch005.md" style="color: var(--cyan)">FSPaneArch005: Generated Views</a> (2026-12-07).
+	A concept, drawn in the application's palette and icons; sizes and wording are not final.</div>
+<div class="intro">
+	The location bar is where a list is defined; the Filter Bar at the bottom shapes it. <b>Shift+F7</b> (names, <code>fd</code>)
+	and <b>Alt+F7</b> (contents, <code>rg</code>) open the strip in the location bar of the active pane. Every option is
+	reachable three ways, so nothing needs a separate form: <b>a toggle</b> on the strip for the frequent ones, <b>a token</b> typed
+	in the line with autocomplete for everything, and <b>the options sheet</b> (<kbd>Ctrl+Space</kbd> or <b>⋯</b>) that lists every
+	option as a field beside its token. All three edit the same query.
+</div>
+
+<!-- Frame 1 -->
+<h2>1. The strip: one line of query, one line of toggles; results stream into the pane</h2>
+<div class="caption">Shift+F7 in <code>C:\src</code>, then typing. Free text is the pattern, read as the Filter Bar reads it (substring;
+	wildcards when used). Tokens such as <code>size:&gt;10k</code> turn into chips. Each keystroke restarts <code>fd</code> and the rows stream in;
+	nothing enters history until <kbd>Enter</kbd> or <kbd>↓</kbd> keeps the result.</div>
+<div class="window">
+	<div class="panes">
+		<div class="pane">
+			<div class="strip">
+				<div class="strip-line">
+					<span class="crumb">C:\src</span><span class="chev">›</span>
+					<span class="mode"><svg class="ico"><use href="#i-search"/></svg>Names ▾</span>
+					<span class="query">*.cpp <span class="tok"><b>size</b>:<i>&gt;10k</i></span><span class="tok"><b>mod</b>:<i>&lt;30d</i></span><span class="caret"></span></span>
+					<span class="more" title="All options (Ctrl+Space)">⋯</span>
+				</div>
+				<div class="strip-tools">
+					<span class="tb" title="Literal (Alt+R cycles)"><svg class="ico"><use href="#i-text"/></svg></span>
+					<span class="tb on" title="Glob (Alt+R cycles)"><svg class="ico"><use href="#i-asterisk"/></svg></span>
+					<span class="tb" title="Regular expression (Alt+R cycles)"><svg class="ico"><use href="#i-regex"/></svg></span>
+					<span class="vsep"></span>
+					<span class="tb" title="Case: smart (Alt+C)">Aa<small>smart</small></span>
+					<span class="vsep"></span>
+					<span class="tb on" title="Subfolders (Alt+S)"><svg class="ico"><use href="#i-tree"/></svg></span>
+					<span class="tb" title="Hidden files (Alt+H)"><svg class="ico"><use href="#i-eye"/></svg></span>
+					<span class="tb on" title=".gitignore (Alt+G)"><svg class="ico"><use href="#i-git"/></svg></span>
+					<span class="tb" title="Follow links (Alt+L)"><svg class="ico"><use href="#i-link"/></svg></span>
+					<span class="vsep"></span>
+					<span class="scope" title="Search in (Alt+I)"><svg class="ico"><use href="#i-scope"/></svg>in C:\src ▾</span>
+					<span class="live"><span class="dot"></span>214 files · 0.2 s</span>
+				</div>
+			</div>
+			<div class="header cols-names"><span>Path</span><span>Size</span><span>Modified</span></div>
+			<div class="row cols-names focus"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>core\parser<span class="hl">.cpp</span></span><span class="r">41.2 KiB</span><span>01/12/26 09:15</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>core\lexer<span class="hl">.cpp</span></span><span class="r">18.0 KiB</span><span>30/11/26 14:02</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>tests\parser_test<span class="hl">.cpp</span></span><span class="r">12.4 KiB</span><span>02/12/26 17:40</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>tests\lexer_test<span class="hl">.cpp</span></span><span class="r">11.9 KiB</span><span>28/11/26 10:21</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>ui\view<span class="hl">.cpp</span></span><span class="r">23.5 KiB</span><span>03/12/26 08:11</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>ui\view_test<span class="hl">.cpp</span></span><span class="r">10.6 KiB</span><span>03/12/26 08:12</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>engine\table<span class="hl">.cpp</span></span><span class="r">64.0 KiB</span><span>29/11/26 19:44</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>engine\sort<span class="hl">.cpp</span></span><span class="r">27.3 KiB</span><span>25/11/26 12:03</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>engine\filter<span class="hl">.cpp</span></span><span class="r">31.8 KiB</span><span>06/12/26 22:51</span></div>
+			<div class="row cols-names"><span class="name" style="color:var(--dim)">…</span><span></span><span></span></div>
+		</div>
+		<div class="splitter"></div>
+		<div class="pane">
+			<div class="loc">D:\backup</div>
+			<div class="header cols-names"><span>Name</span><span>Size</span><span>Modified</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico folder"><use href="#i-folder"/></svg>2026-11</span><span></span><span>30/11/26 23:10</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico folder"><use href="#i-folder"/></svg>2026-12</span><span></span><span>06/12/26 23:02</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico folder"><use href="#i-folder"/></svg>archive</span><span></span><span>01/10/26 08:00</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>notes.txt</span><span class="r">2.1 KiB</span><span>05/12/26 18:27</span></div>
+		</div>
+	</div>
+	<div class="statusbar"><span>Names: 214 files · searching… 0.2 s</span>
+		<span class="keys"><kbd>↓</kbd> to the list · <kbd>Enter</kbd> keep · <kbd>Ctrl+Enter</kbd> keep in the other pane · <kbd>Esc</kbd> back to C:\src</span></div>
+</div>
+
+<!-- Frame 2 -->
+<h2>2. Every option, one key away: the options sheet (Ctrl+Space or ⋯)</h2>
+<div class="caption">The sheet holds every <code>fd</code> option of today's Find Files form, each as a field beside its token.
+	A field writes its token into the line; a typed token fills its field; a default writes nothing. <kbd>Tab</kbd> moves through
+	the fields, <kbd>Esc</kbd> closes the sheet and keeps the query. In Contents mode the sheet lists the <code>rg</code> options instead.</div>
+<div class="window">
+	<div class="panes" style="height: 545px">
+		<div class="pane">
+			<div class="strip">
+				<div class="strip-line">
+					<span class="crumb">C:\src</span><span class="chev">›</span>
+					<span class="mode"><svg class="ico"><use href="#i-search"/></svg>Names ▾</span>
+					<span class="query">*.cpp <span class="tok"><b>ext</b>:<i>cpp;h</i></span><span class="tok"><b>not</b>:<i>build</i></span><span class="tok"><b>size</b>:<i>&gt;10k</i></span><span class="tok"><b>mod</b>:<i>2026-11-07..</i></span><span class="caret"></span></span>
+					<span class="more open">⋯</span>
+				</div>
+				<div class="strip-tools">
+					<span class="tb"><svg class="ico"><use href="#i-text"/></svg></span>
+					<span class="tb on"><svg class="ico"><use href="#i-asterisk"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-regex"/></svg></span>
+					<span class="vsep"></span><span class="tb">Aa<small>smart</small></span><span class="vsep"></span>
+					<span class="tb on"><svg class="ico"><use href="#i-tree"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-eye"/></svg></span>
+					<span class="tb on"><svg class="ico"><use href="#i-git"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-link"/></svg></span>
+					<span class="vsep"></span><span class="scope"><svg class="ico"><use href="#i-scope"/></svg>in C:\src ▾</span>
+					<span class="live"><span class="dot done"></span>187 files · 0.3 s</span>
+				</div>
+			</div>
+			<div class="header cols-names"><span>Path</span><span>Size</span><span>Modified</span></div>
+			<div class="row cols-names focus"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>core\parser<span class="hl">.cpp</span></span><span class="r">41.2 KiB</span><span>01/12/26 09:15</span></div>
+			<div class="sheet">
+				<div class="sheet-title"><span>All options · Names (fd)</span><span>Ctrl+Space toggles · Tab moves · Esc closes</span></div>
+				<table>
+					<tr class="group"><td colspan="4">Match</td></tr>
+					<tr><td class="lbl">Pattern</td><td><span class="seg"><span>Literal</span><span class="on">Glob</span><span>Regex</span></span></td><td class="tokcol">—</td><td class="key"><kbd>Alt+R</kbd></td></tr>
+					<tr><td class="lbl">Case</td><td><span class="field w2 combo">Smart</span></td><td class="tokcol">case:sensitive</td><td class="key"><kbd>Alt+C</kbd></td></tr>
+					<tr><td class="lbl">Match on</td><td><span class="seg"><span class="on">Name</span><span>Full path</span></span></td><td class="tokcol">path:on</td><td class="key"></td></tr>
+					<tr class="group"><td colspan="4">Filters</td></tr>
+					<tr><td class="lbl">Extensions</td><td><span class="field w3">cpp;h</span></td><td class="tokcol set">ext:cpp;h</td><td class="key"></td></tr>
+					<tr><td class="lbl">Exclude</td><td><span class="field w3">build</span></td><td class="tokcol set">not:build</td><td class="key"></td></tr>
+					<tr><td class="lbl">Type</td><td><span class="field w2 combo">Files</span></td><td class="tokcol">type:d</td><td class="key"></td></tr>
+					<tr><td class="lbl">Size</td><td>min <span class="field w1">10</span> <span class="field w1 combo">KB</span> &nbsp;max <span class="field w1 empty">—</span> <span class="field w1 combo">KB</span></td><td class="tokcol set">size:&gt;10k</td><td class="key"></td></tr>
+					<tr><td class="lbl">Modified</td><td>from <span class="field w2">2026-11-07</span> &nbsp;to <span class="field w2 empty">—</span></td><td class="tokcol set">mod:2026-11-07..</td><td class="key"></td></tr>
+					<tr class="group"><td colspan="4">Walk and Limits</td></tr>
+					<tr><td class="lbl">Subfolders</td><td><span class="check on">✓</span> &nbsp;depth <span class="field w1 empty">—</span></td><td class="tokcol">depth:3</td><td class="key"><kbd>Alt+S</kbd></td></tr>
+					<tr><td class="lbl">Hidden</td><td><span class="check"></span> &nbsp;<span style="color:var(--head)">.gitignore</span> <span class="check on">✓</span> &nbsp;<span style="color:var(--head)">follow links</span> <span class="check"></span></td><td class="tokcol">hidden:on ignore:off</td><td class="key"><kbd>Alt+H</kbd></td></tr>
+					<tr><td class="lbl">Max results</td><td><span class="field w2 empty">no limit</span></td><td class="tokcol">max:1000</td><td class="key"></td></tr>
+				</table>
+				<div class="note">A grey token is the syntax to type for a value that is not set. Defaults come from the last search, as the Find Files form keeps them.</div>
+			</div>
+		</div>
+		<div class="splitter"></div>
+		<div class="pane">
+			<div class="loc">D:\backup</div>
+			<div class="header cols-names"><span>Name</span><span>Size</span><span>Modified</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico folder"><use href="#i-folder"/></svg>2026-11</span><span></span><span>30/11/26 23:10</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico folder"><use href="#i-folder"/></svg>2026-12</span><span></span><span>06/12/26 23:02</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico folder"><use href="#i-folder"/></svg>archive</span><span></span><span>01/10/26 08:00</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>notes.txt</span><span class="r">2.1 KiB</span><span>05/12/26 18:27</span></div>
+		</div>
+	</div>
+	<div class="statusbar"><span>Names: 187 files · 0.3 s</span><span class="keys"><kbd>Ctrl+Space</kbd> options · <kbd>F1</kbd> syntax · <kbd>Esc</kbd> closes the sheet</span></div>
+</div>
+
+<!-- Frame 3 -->
+<h2>3. Tokens as you type: autocomplete with examples, and the last queries</h2>
+<div class="caption">Typing <code>m</code> after a space offers the tokens that start with it, each with what it means and an example.
+	<kbd>Tab</kbd> completes, <kbd>↑</kbd> in an empty strip walks the recent queries. A token that cannot be read stays red and is
+	ignored, so a half-typed <code>size:&gt;1</code> never stops the search.</div>
+<div class="window">
+	<div class="panes">
+		<div class="pane">
+			<div class="strip">
+				<div class="strip-line">
+					<span class="crumb">C:\src</span><span class="chev">›</span>
+					<span class="mode"><svg class="ico"><use href="#i-search"/></svg>Names ▾</span>
+					<span class="query">*.cpp <span class="tok"><b>size</b>:<i>&gt;10k</i></span> <span class="tok bad"><b>type</b>:<i>x?</i></span> m<span class="caret"></span></span>
+					<span class="more">⋯</span>
+				</div>
+				<div class="strip-tools">
+					<span class="tb"><svg class="ico"><use href="#i-text"/></svg></span>
+					<span class="tb on"><svg class="ico"><use href="#i-asterisk"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-regex"/></svg></span>
+					<span class="vsep"></span><span class="tb">Aa<small>smart</small></span><span class="vsep"></span>
+					<span class="tb on"><svg class="ico"><use href="#i-tree"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-eye"/></svg></span>
+					<span class="tb on"><svg class="ico"><use href="#i-git"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-link"/></svg></span>
+					<span class="vsep"></span><span class="scope"><svg class="ico"><use href="#i-scope"/></svg>in C:\src ▾</span>
+					<span class="live"><span class="dot done"></span>214 files · 0.2 s</span>
+				</div>
+			</div>
+			<div class="header cols-names"><span>Path</span><span>Size</span><span>Modified</span></div>
+			<div class="row cols-names focus"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>core\parser<span class="hl">.cpp</span></span><span class="r">41.2 KiB</span><span>01/12/26 09:15</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>core\lexer<span class="hl">.cpp</span></span><span class="r">18.0 KiB</span><span>30/11/26 14:02</span></div>
+			<div class="complete" style="left: 270px">
+				<div class="item sel"><span class="t"><b>mod:</b></span><span class="d">Modified date</span><div class="ex">mod:&lt;7d · mod:2026-12-01..2026-12-07</div></div>
+				<div class="item"><span class="t"><b>max:</b></span><span class="d">Max results</span><div class="ex">max:1000</div></div>
+				<div class="sect">Recent · ↑ in an empty strip</div>
+				<div class="item"><span class="t">*.cpp size:&gt;10k mod:&lt;30d</span></div>
+				<div class="item"><span class="t">*.log hidden:on</span></div>
+				<div class="foot"><kbd>Tab</kbd> completes · <kbd>F1</kbd> shows every token</div>
+			</div>
+		</div>
+		<div class="splitter"></div>
+		<div class="pane">
+			<div class="loc">D:\backup</div>
+			<div class="header cols-names"><span>Name</span><span>Size</span><span>Modified</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico folder"><use href="#i-folder"/></svg>2026-11</span><span></span><span>30/11/26 23:10</span></div>
+			<div class="row cols-names"><span class="name"><svg class="ico folder"><use href="#i-folder"/></svg>2026-12</span><span></span><span>06/12/26 23:02</span></div>
+		</div>
+	</div>
+	<div class="statusbar"><span>type:x? — Type is f, d, l, x, ef, ed, s, p, b or c, as in the Find Files form</span><span class="keys"><kbd>Tab</kbd> completes · <kbd>F1</kbd> syntax</span></div>
+</div>
+
+<!-- Frame 4 -->
+<h2>4. The pipeline: Contents on the items a view shows, with QuickView following the cursor</h2>
+<div class="caption">In the <code>fd *.cpp</code> view, with the Filter Bar on <code>test</code>, Alt+F7 opens Contents. Its scope
+	starts at the 87 shown items; <kbd>Alt+I</kbd> or a click changes it. Lines of one file are grouped, the path shown once.
+	With QuickView on (<kbd>Ctrl+Q</kbd>), the other pane shows the file at the line, so you search on one side and read on the other.</div>
+<div class="window">
+	<div class="panes">
+		<div class="pane">
+			<div class="strip">
+				<div class="strip-line">
+					<span class="crumb">C:\src <span class="chev">›</span> fd *.cpp <span class="flt">[test]</span></span><span class="chev">›</span>
+					<span class="mode"><svg class="ico"><use href="#i-filesearch"/></svg>Contents ▾</span>
+					<span class="query">TODO<span class="caret" style="margin-left:0"></span></span>
+					<span class="more">⋯</span>
+				</div>
+				<div class="strip-tools">
+					<span class="tb on"><svg class="ico"><use href="#i-text"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-asterisk"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-regex"/></svg></span>
+					<span class="vsep"></span><span class="tb">Aa<small>smart</small></span><span class="vsep"></span>
+					<span class="label">Rows</span><span class="seg"><span class="on">Lines</span><span>Files</span></span>
+					<span class="vsep"></span><span class="scope" style="border-color:var(--blue)"><svg class="ico"><use href="#i-scope"/></svg>in 87 shown items ▾</span>
+					<span class="live"><span class="dot done"></span>3 lines · 0.1 s</span>
+				</div>
+			</div>
+			<div class="header cols-lines"><span>Path</span><span>Line</span><span>Text</span></div>
+			<div class="row cols-lines"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>tests\lexer_test.cpp</span><span class="r">42</span><span style="color:#cfcfc8">// <span class="hl">TODO</span>: cover CRLF</span></div>
+			<div class="row cols-lines focus"><span class="name"><svg class="ico file"><use href="#i-file"/></svg>tests\parser_test.cpp</span><span class="r">7</span><span style="color:#cfcfc8">// <span class="hl">TODO</span>: flaky on Windows</span></div>
+			<div class="row cols-lines"><span class="ditto">·</span><span class="r">118</span><span style="color:#cfcfc8">// <span class="hl">TODO</span>: Unicode identifiers</span></div>
+		</div>
+		<div class="splitter"></div>
+		<div class="pane">
+			<div class="qv-title"><span>tests\parser_test.cpp · line 7 of 212</span><span>QuickView</span></div>
+			<div class="code">
+				<div><span class="n">3</span><span><span class="kw">#include</span> <span class="str">"parser.h"</span></span></div>
+				<div><span class="n">4</span><span><span class="kw">#include</span> <span class="str">&lt;gtest/gtest.h&gt;</span></span></div>
+				<div><span class="n">5</span><span></span></div>
+				<div><span class="n">6</span><span><span class="kw">namespace</span> {</span></div>
+				<div class="cur"><span class="n">▶ 7</span><span><span class="cm">// <mark>TODO</mark>: flaky on Windows</span></span></div>
+				<div><span class="n">8</span><span><span class="fn">TEST</span>(Parser, Basic) {</span></div>
+				<div><span class="n">9</span><span>    <span class="ty">Parser</span> parser(<span class="str">"a + b"</span>);</span></div>
+				<div><span class="n">10</span><span>    <span class="fn">EXPECT_TRUE</span>(parser.ok());</span></div>
+				<div><span class="n">11</span><span>}</span></div>
+				<div><span class="n">12</span><span></span></div>
+				<div><span class="n">13</span><span><span class="fn">TEST</span>(Parser, Precedence) {</span></div>
+				<div><span class="n">14</span><span>    <span class="ty">Parser</span> parser(<span class="str">"a + b * c"</span>);</span></div>
+				<div><span class="n">15</span><span>    <span class="fn">EXPECT_EQ</span>(parser.tree(), <span class="str">"(a + (b * c))"</span>);</span></div>
+				<div><span class="n">16</span><span>}</span></div>
+			</div>
+			<div class="qv-foot">utf-8 · match 2 of 3 · F3 next match</div>
+		</div>
+	</div>
+	<div class="statusbar"><span>Contents: 3 lines in 2 files · 0.1 s</span>
+		<span class="keys"><kbd>Enter</kbd> keep → <code>C:\src › fd *.cpp [test] › rg "TODO"</code> · <kbd>Esc</kbd> back to fd *.cpp [test]</span></div>
+</div>
+
+<h2>5. Where to search (Alt+I or a click on the scope)</h2>
+<div class="caption">The scope is captured when the search starts: rows that arrive later never enlarge it, and an empty list or
+	selection refuses instead of searching the whole folder. <kbd>1</kbd> to <kbd>4</kbd> pick directly. Names searches a folder;
+	Contents also takes the shown or selected items.</div>
+<div class="window" style="width: 640px">
+	<div class="panes" style="grid-template-columns: 640px; height: 215px">
+		<div class="pane">
+			<div class="strip">
+				<div class="strip-line">
+					<span class="crumb">C:\src <span class="chev">›</span> fd *.cpp <span class="flt">[test]</span></span><span class="chev">›</span>
+					<span class="mode"><svg class="ico"><use href="#i-filesearch"/></svg>Contents ▾</span>
+					<span class="query">TODO<span class="caret" style="margin-left:0"></span></span>
+					<span class="more">⋯</span>
+				</div>
+				<div class="strip-tools">
+					<span class="tb on"><svg class="ico"><use href="#i-text"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-asterisk"/></svg></span>
+					<span class="tb"><svg class="ico"><use href="#i-regex"/></svg></span>
+					<span class="vsep"></span><span class="tb">Aa<small>smart</small></span><span class="vsep"></span>
+					<span class="label">Rows</span><span class="seg"><span class="on">Lines</span><span>Files</span></span>
+					<span class="vsep"></span><span class="scope" style="border-color:var(--blue)"><svg class="ico"><use href="#i-scope"/></svg>in 87 shown items ▾</span>
+				</div>
+			</div>
+			<div class="menu" style="left: 268px; top: 62px">
+				<div class="item"><span class="t">Folder</span><span class="d">C:\src</span><span class="k">1</span></div>
+				<div class="item sel"><span class="t">Shown items · 87</span><span class="d">fd *.cpp, filter "test"</span><span class="k">2</span></div>
+				<div class="item"><span class="t">Selected items · 3</span><span class="d">the marked rows</span><span class="k">3</span></div>
+				<div class="item"><span class="t">Other pane</span><span class="d">D:\backup</span><span class="k">4</span></div>
+			</div>
+		</div>
+	</div>
+</div>
+
+<h2>How the three ways fit together</h2>
+<div class="legend">
+	<div><b>Toggles</b> (second line): the switches used most, with Alt keys. Pattern mode, case, subfolders, hidden files,
+		<code>.gitignore</code>, links, and the scope. Contents mode shows Rows (Lines or Files) instead of the walk switches.</div>
+	<div><b>Tokens</b> (in the line): everything else, typed: <code>ext:</code> <code>not:</code> <code>type:</code> <code>size:</code>
+		<code>mod:</code> <code>depth:</code> <code>max:</code> for names; <code>name:</code> <code>ext:</code> <code>enc:</code> <code>max:</code>
+		for contents. The same words filter a view in the advanced Filter Bar.</div>
+	<div><b>Options sheet</b> (<kbd>Ctrl+Space</kbd>, ⋯): every option as a field, for discovery and for values that are easier to pick
+		than to type, such as dates. It writes tokens; it is a second view of the same line, not a second form.</div>
+</div>
+
+<script>
+		// Fit the 1,280-pixel windows to narrower browsers.
+		function fit() { document.body.style.zoom = Math.min(1, (window.innerWidth - 24) / 1344); }
+		window.addEventListener('resize', fit);
+		fit();
+</script>
+</body>
+</html>

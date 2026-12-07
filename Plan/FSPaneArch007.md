@@ -1,10 +1,17 @@
-# File System and Pane Architecture 005: Item Tables
+# File System and Pane Architecture 007: Item Tables
 
 Status: Design draft, 2026-10-26. Open for review; no implementation authorized.
 Renamed from FSPaneArch003 on 2026-12-05 (operator request): this document is
 the whole plan, and each module is planned and closed in its own document.
 Renamed again from FSPaneArch004 the same day (operator request), when P2 was
 planned on its own as [FSPaneArch004: Change Journal](../Done/FSPaneArch004.md).
+Renamed a third time, from FSPaneArch005, on 2026-12-07 (operator request), when
+the first slice of P6 was planned on its own as
+[FSPaneArch005: Generated Views](../Done/FSPaneArch005.md).
+Renamed a fourth time, from FSPaneArch006, later on 2026-12-07 (operator
+request), when that slice was split: FSPaneArch005 presents results and copies
+them, and [FSPaneArch006: Actions in Generated Views](FSPaneArch006.md) adds
+Move, Rename and Delete.
 The public `fman` plug-in API may be replaced (user decision, 2026-10-26).
 Pipelines and a Rust engine were added in the second pass the same day; the
 third pass reframed pipelines as virtual folders driven from the UI.
@@ -19,7 +26,9 @@ In order of implementation:
 3. [FSPaneArch003: Item Table and Listing](../Done/FSPaneArch003.md): done (v0.23.0); P1, with the table designed for per-column sort and filter.
 4. [FSPaneArch004: Change Journal](../Done/FSPaneArch004.md): done, released in 0.24.0; replaces P2's item store and change sets, makes the journal the one path for change notifications and designs virtual folders' updates for P6.
 5. [Filter Files 002: Native Filter Bar](../Done/FilterFiles002.md): done, released in 0.25.0; the first step of P5. The same Filter Bar, matched natively on the display names in the table.
-6. P6, P7 and P8 follow (operator, 2026-12-05). [Filter Files 003](FilterFiles003.md), the rest of P5's filtering, comes later.
+6. [FSPaneArch005: Generated Views](../Done/FSPaneArch005.md): the first slice of P6. The Search Strip searches names (`fd`) and contents (`rg`) from the location bar and shows the results as views in the pane; contents search runs on a view's shown or selected items. Opening, viewing and Copy work on the results. Designed 2026-12-07 ([mockup](../Done/FSPaneArch005.html)), reviewed; scope narrowed the same day to presenting results.
+7. [FSPaneArch006: Actions in Generated Views](FSPaneArch006.md): the second slice of P6. Move, Rename and Delete from a view, and views following those changes.
+8. The rest of P6, then P7 and P8 (operator, 2026-12-05). [Filter Files 003](FilterFiles003.md), the rest of P5's filtering, comes later.
 
 Operator decisions, 2026-12-05:
 
@@ -41,6 +50,133 @@ Operator decisions, 2026-12-05:
   [Find Files 003](FindFiles003.md) is no longer the grammar source: it
   predates the Everything integration, and the operator expects to revise it
   as a new UI and UX for Everything.
+
+## Generators, Shapers and Actions (Operator, 2026-12-07)
+
+A pane shows a list of items with typed columns, like objects in a PowerShell
+pipeline. Some commands create the list, some change how it is seen and some
+act on its items. A command declares which kind it is; for plug-ins this is the
+contract P7 publishes. The first slice, [FSPaneArch005](../Done/FSPaneArch005.md),
+uses it internally for `fd` and `rg`.
+
+| PowerShell                             | Here                         | Kind      |
+| -------------------------------------- | ---------------------------- | --------- |
+| `Get-ChildItem C:\src`                 | Open `C:\src`                | Generator |
+| `Get-ChildItem -Recurse -Filter *.cpp` | `fd *.cpp`                   | Generator |
+| `Select-String TODO`                   | `rg TODO` on the shown items | Generator |
+| `Where-Object` / `Sort-Object`         | Filter Bar / sort            | Shaper    |
+| `Copy-Item` / `Remove-Item`            | F5 / Delete                  | Action    |
+
+| Kind          | Changes                         | Lives in                                        | Declares (the plug-in contract)                                              |
+| ------------- | ------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------- |
+| **Generator** | Which items there are           | A view: history, breadcrumbs, rerun by Ctrl+R   | Its input (none, a folder or items), its columns, whether its rows are files |
+| **Shaper**    | How the items are seen          | The view's state, restored with the view        | The columns it reads and the columns it adds                                 |
+| **Action**    | Files, the clipboard, processes | Nothing; its changes return through the journal | The items it accepts                                                         |
+
+- **The rule**: a generator decides which items there are and may read
+  anything: subfolders, file contents, an index, an external tool. A shaper
+  reads only the view's own columns, so it is cheap and is recomputed as you
+  type and after each refresh. A per-item column such as a folder size or a
+  hash is a shaper too, computed lazily for the rows that show it. An action
+  produces no view: its changes come back through the
+  [journal](../Done/FSPaneArch004.md) and update the views.
+- **Inputs of a generator**: none (a folder, an archive, Everything), a folder,
+  the shown items of the current view or its selected items.
+- **A shaper in a chain**: it is never a step and never a history entry. It
+  becomes visible only as the input of the next generator:
+  `C:\src › fd *.cpp [test] › rg "TODO"` means `rg` ran on the items
+  `fd *.cpp` showed with the Filter Bar text `test`.
+
+| Kind      | Today and planned                                                                                                                                                       |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Generator | Folder, archive, drives, network, processes, Find Files (`fd`), Search Files (`rg`), flat view, Everything; later folder compare, duplicates and failed-operation lists |
+| Shaper    | Filter Bar (simple and advanced), sort, hidden files, the columns shown, per-item columns (folder size, hash), select by pattern                                        |
+| Action    | Copy, Move, Delete, Rename, Pack, Unpack, Open, Edit, end a process                                                                                                     |
+
+Mockup, the operator's use case: `fd` finds files, then `rg` searches their
+contents. Step 2's form became the Search Strip the same day; see
+[FSPaneArch005.html](../Done/FSPaneArch005.html).
+
+```text
+1. In C:\src, Shift+F7 (fd), pattern *.cpp, Search; then type "test" in the Filter Bar
+
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│ C:\src  ›  fd *.cpp                                                              │
+├──────────────────────────────────────────────────┬───────────┬───────────────────┤
+│ Path                                             │      Size │ Modified          │
+├──────────────────────────────────────────────────┼───────────┼───────────────────┤
+│ tests\lexer_test.cpp                             │    12 KiB │ 2026-11-30 14:02  │
+│ tests\parser_test.cpp                            │     9 KiB │ 2026-12-02 17:40  │
+│ ui\view_test.cpp                                 │     4 KiB │ 2026-12-03 08:11  │
+│ …                                                │           │                   │
+├──────────────────────────────────────────────────┴───────────┴───────────────────┤
+│ Filter: test▏                                                  87 of 1,234       │
+└──────────────────────────────────────────────────────────────────────────────────┘
+ fd *.cpp in C:\src · 1,234 files · 0.3 s
+
+2. Alt+F7 (rg): the form offers what to search in
+
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│ Search Files                                                                     │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│ Search in   (•) Shown items: 87 (fd *.cpp, filter "test")                        │
+│             ( ) Selected items: 3                                                │
+│             ( ) Folder: C:\src                                                   │
+│ Content     [TODO                    ]  Literal ▾     Rows  (•) Lines  ( ) Files │
+│                                                                 [ Search ]       │
+└──────────────────────────────────────────────────────────────────────────────────┘
+
+3. Search: a new view in the same pane; Backspace returns to step 1 as you left it
+
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│ C:\src  ›  fd *.cpp [test]  ›  rg "TODO"                                         │
+├──────────────────────────────┬────────┬──────────────────────────────────────────┤
+│ Path                         │   Line │ Text                                     │
+├──────────────────────────────┼────────┼──────────────────────────────────────────┤
+│ tests\lexer_test.cpp         │     42 │ // TODO: cover CRLF                      │
+│ tests\parser_test.cpp        │      7 │ // TODO: flaky on Windows                │
+│ tests\parser_test.cpp        │    118 │ // TODO: Unicode identifiers             │
+└──────────────────────────────┴────────┴──────────────────────────────────────────┘
+ rg "TODO" in 87 items · 3 lines in 2 files · 0.1 s
+```
+
+| Key in a view        | Effect                                                                   |
+| -------------------- | ------------------------------------------------------------------------ |
+| Backspace, Alt+Up    | Back to the view it was generated from, with its filter, sort and cursor |
+| Alt+Left / Alt+Right | History, across views and folders                                        |
+| Click a breadcrumb   | That view                                                                |
+| Ctrl+R               | Rerun the chain                                                          |
+| Enter, F3, F4        | Open, view or edit the row's file                                        |
+| F5, F6, Delete       | The marked rows' files, each file once                                   |
+| Filter Bar, sort     | Shape this view only                                                     |
+
+Operator decisions, 2026-12-07 (accepted as proposed):
+
+- The Filter Bar and column filters are shapers. This replaces their listing as
+  steps in Scope, Concepts and Virtual Folders below.
+- "Shown items" records the shapers' state (the Filter Bar text and the
+  hidden-files setting), reapplied when the chain reruns. "Selected items"
+  records the selected rows.
+- Ctrl+R in a view reruns the whole chain, each step on its recorded input.
+- Superseded the same day: "The `fd` and `rg` results tables retire." The old
+  Find Files and Search Files forms and their results tables stay unchanged, as
+  examples of the UI Elements.
+- The Search Strip (accepted the same day): Shift+F7 (names, `fd`) and Alt+F7
+  (contents, `rg`) turn the location bar into a query line whose results are a
+  view in the pane. Every option is a toggle, a typed token or a field of an
+  options sheet, all three editing the same query. Design and mockup:
+  [FSPaneArch005](../Done/FSPaneArch005.md), [FSPaneArch005.html](../Done/FSPaneArch005.html).
+- Copy and Move from a view refuse same-name files before starting and list
+  them, so a Move from several folders never overwrites.
+- Later the same day, after the FSPaneArch005 reviews: the application targets
+  one computer and one user. Verifying that a file is "the exact same one"
+  (by file ID) matters only when several programs or users change the files at
+  once, which is out of scope. A command acts on the path; a file that is gone
+  is reported, as the commands already do. This settles F02's open decision
+  and drops its file-ID check.
+- The slice splits: [FSPaneArch005](../Done/FSPaneArch005.md) presents results, with
+  opening, viewing, editing and Copy; Copy gets only the same-name check.
+  [FSPaneArch006](FSPaneArch006.md) adds Move, Rename and Delete.
 
 ## Summary by Operator (Royi)
 
@@ -69,6 +205,12 @@ Two closely linked goals:
 - **Virtual Folders as Chained Steps**: Every result set is a **virtual folder** recording the chain of steps that produced it (`Source` → `Filter` / `Expand` / `Shape`), shown as breadcrumbs (e.g., `C:\src > Filter *.py > Search "TODO"`). Sorting/filtering operates on the materialized table without rerunning tools; Backspace steps back up the chain.
 - **Incremental Updates**: Live folder changes update the table incrementally instead of triggering a full rescan and model reset on every file event.
 
+> [!NOTE]
+> 2026-12-07: the Filter Bar and column filters are shapers, not steps (see
+> [Generators, Shapers and Actions](#generators-shapers-and-actions-operator-2026-12-07)).
+> The breadcrumb above becomes `C:\src › fd *.py › rg "TODO"`, or
+> `C:\src › rg "TODO"` run on the items a filter showed.
+
 
 ## Task
 
@@ -91,9 +233,10 @@ listed.
 
 Every result set is a **virtual folder**. Filter the pane, run Search files
 (ripgrep) on what remains, select some results and press Delete: each step
-works as it does in a real folder. Any tool can take the current pane's items
-or selection as its scope and produces a new virtual folder with history,
-Back/Forward and refresh. Internally a virtual folder records the chain of
+works as it does in a real folder. Any generator can take the current pane's
+items or selection as its scope and produces a new virtual folder with history,
+Back/Forward and refresh; the Filter Bar only shapes a view (2026-12-07).
+Internally a virtual folder records the chain of
 steps that produced it; no pipeline language is required from the user.
 
 Background:
@@ -128,11 +271,14 @@ Included:
   history, Back/Forward and favorites, and can be rerun.
 - File actions on any file-backed item; actions declared by sources.
 - A new plug-in API replacing the fman 1.7.5 API; bundled plug-ins migrated.
-- Virtual folders: every tool (Filter Bar, column filters, Find files, Search
-  files, Everything) can run on the current pane's items or selection and opens
-  its result as a virtual folder; a pane API exposes the same chain to plug-ins.
+- Virtual folders: every generator (Find files, Search files, Everything, flat
+  view) can run on a folder, the current pane's shown items or its selection
+  and opens its result as a virtual folder; a pane API exposes the same chain to
+  plug-ins. The Filter Bar and column filters shape a view instead (2026-12-07).
 - A Rust engine (PyO3 extension) with the `fd` walker and ripgrep searcher
-  embedded as in-process stages.
+  embedded as in-process stages. 2026-12-07: the first slice
+  ([FSPaneArch005](../Done/FSPaneArch005.md)) keeps the bundled `fd.exe` and `rg.exe`
+  processes; embedding is decided on a measured need.
 
 Excluded:
 
@@ -207,7 +353,8 @@ User view:
   Copy/Move/Delete/Rename on file items, Enter on folders, Backspace to the
   previous step, refresh to rerun the chain.
 - The path bar shows the chain as breadcrumbs, for example
-  `C:\src > Filter *.py > Search "TODO"`; clicking a step returns to it.
+  `C:\src › fd *.py [test] › rg "TODO"` (`[test]`: the Filter Bar text the next
+  step ran on); clicking a step returns to it.
 
 Mechanism (internal):
 
@@ -216,8 +363,8 @@ Mechanism (internal):
   - **Source** (no input): folder, archive, drives, processes, Everything.
   - **Expand** (one item to many): flat view/`fd` walk (folders to entries),
     ripgrep in match mode (files to match items with line and snippet).
-  - **Filter**: Filter Bar and column filters, ripgrep files-with-matches,
-    `fd`-style name/type/size/date filters on any input.
+  - **Filter**: ripgrep files-with-matches, which reads contents. The Filter
+    Bar and column filters are shapers, not steps (2026-12-07).
   - **Shape**: sort, unique, computed columns (for example hash or folder size).
 - A pane's location is the chain of steps. Plain folders are one-step chains,
   so history, favorites and Back/Forward store chains.
@@ -541,7 +688,8 @@ flags the libraries do not expose.
 7. **P6 virtual folders and search steps**: step model and chains, tool
    scopes (folder, current items, selection), embedded `fd`/`rg` steps,
    Everything and flat view as sources, breadcrumbs and "open in other pane";
-   retire the separate result windows.
+   retire the separate result windows. First slice:
+   [FSPaneArch005: Generated Views](../Done/FSPaneArch005.md) (`fd` and `rg`).
 8. **P7 plug-in API**: publish the new API, migrate bundled plug-ins, remove
    the old API, document migration.
 9. **P8 identity**: identity-based comparisons (F04, C08) and rename tracking.
@@ -1131,7 +1279,7 @@ commands themselves (reproduced on `MoveFiles` and `CopyFiles` directly).
 
 #### Review Validation
 
-- Read [Plan/FSPaneArch003.md](FSPaneArch005.md) in full and cross-checked
+- Read [Plan/FSPaneArch003.md](FSPaneArch007.md) in full and cross-checked
   referenced host/Core implementations (`fileoperations.py`, `listing.py`,
   `windows/listing.py`, `view/__init__.py`, `drag_and_drop.py`,
   `listing_icons.py`, `status_bar.py`, `widgets.py`, `zip.py`,

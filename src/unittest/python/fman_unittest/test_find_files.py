@@ -40,7 +40,7 @@ class FindFilesTest(TestCase):
 		self.assertEqual(values, dict(session.pending_settings))
 	def test_fd_command_uses_find_label(self):
 		from find_files import FindFiles
-		self.assertEqual(('Find files with fd', 'Find files'), FindFiles.aliases)
+		self.assertEqual(('Find files with fd (UI Demo)', 'Find files (UI Demo)'), FindFiles.aliases)
 
 	def test_settings_and_session_only_inputs(self):
 		from find_files import DEFAULTS, options_from_values, settings_snapshot
@@ -89,7 +89,8 @@ class FindFilesTest(TestCase):
 		ast.parse(build)
 		self.assertIn("'FindFiles'", build)
 		self.assertIn('fd-find', (root / 'conda-lock.yml').read_text())
-		self.assertEqual([{'keys': ['Shift+F7'], 'command': 'find_files'}], yaml.safe_load((plugin / 'Key Bindings.yaml').read_text()))
+		# Shift+F7 opens the Search Strip; the Find Files form keeps no default key (Done/FSPaneArch005.md).
+		self.assertEqual([{'keys': ['Shift+F7'], 'command': 'search_names'}], yaml.safe_load((plugin / 'Key Bindings.yaml').read_text()))
 		for name in ('LICENSE-MIT', 'THIRDPARTY.yml'):
 			self.assertGreater((plugin / 'licenses' / name).stat().st_size, 0)
 
@@ -236,3 +237,83 @@ class FindFilesTest(TestCase):
 				self.assertTrue(collector.limited)
 				self.assertEqual(2, collector.total)
 				self.assertEqual(['kept.txt'], [row.relative_path for row in collector.rows])
+
+
+class NamesGeneratorTest(TestCase):
+	"""The Search Strip's Names (fd) into a generated view, with the bundled fd."""
+
+	def setUp(self):
+		from fman.impl import views
+		from find_files.engine import resolve_engine
+		from tempfile import TemporaryDirectory
+		from pathlib import Path
+		if not os.path.isfile(resolve_engine()):
+			self.skipTest('The bundled fd.exe is unavailable')
+		temporary = TemporaryDirectory()
+		self.addCleanup(temporary.cleanup)
+		self.root = Path(temporary.name).resolve()
+		self.registry = views.Registry()
+		patcher = patch.object(views, 'REGISTRY', self.registry)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def search(self, query, **state):
+		from fman.impl import views
+		from fman.impl.search_query import NAMES, parse
+		from search_names.generator import GENERATOR
+		parsed = parse(query, NAMES)
+		options = dict({'mode': 'glob', 'case': 'smart', 'type': 'f'}, **state)
+		options.update(parsed.options, pattern=parsed.text)
+		number = self.registry.create(views.Step('names', query, options=tuple(sorted(options.items()))),
+			views.Input(str(self.root)), '')
+		run = self.registry.start(number, generator=GENERATOR)
+		self.assertTrue(run.finished.wait(10))
+		return self.registry.get(number)
+
+	def write(self, *names):
+		for name in names:
+			path = self.root / name
+			path.parent.mkdir(parents=True, exist_ok=True)
+			path.write_bytes(b'x')
+
+	def test_glob_matches_as_the_filter_bar_does_ignoring_case(self):
+		self.write('1-I.txt', '2-\u0131.txt', '3-\u0130.txt', '4-x.txt', 'sub/5-i.md')
+		view = self.search('i')
+		self.assertEqual('complete', view.status)
+		self.assertEqual(['1-I.txt', '2-\u0131.txt', '3-\u0130.txt', 'sub\\5-i.md'], sorted(view.listing.display_names))
+		self.assertEqual(['1-I.txt'], sorted(self.search('I').listing.display_names))
+		# `!` is literal, not the Filter Bar's negation.
+		self.assertEqual([], list(self.search('!x').listing.display_names))
+		self.assertEqual(['4-x.txt'], list(self.search('x.', mode='literal').listing.display_names))
+
+	def test_options_reach_fd(self):
+		self.write('a.cpp', 'b.H', 'c.txt', 'deep/d.cpp', 'deep/deeper/e.cpp', '.hidden.cpp')
+		names = lambda query: sorted(self.search(query).listing.display_names)
+		self.assertEqual(['a.cpp', 'b.H'], names('ext:cpp;h depth:1'))
+		self.assertEqual(['.hidden.cpp', 'a.cpp'], names('ext:cpp depth:1 hidden:on'))
+		self.assertEqual(['deep', 'deep\\deeper'], names('type:d'))
+		self.assertEqual(['a.cpp', 'deep\\d.cpp', 'deep\\deeper\\e.cpp'], names('.cpp not:.hidden*'))
+		view = self.search('cpp max:2')
+		self.assertEqual(('limited', 2), (view.status, len(view.listing)))
+
+	def test_a_name_fd_cannot_print_exactly_is_counted_not_listed(self):
+		self.write('row_\ud800.txt', 'row_\ufffd.txt', 'plain.txt')
+		view = self.search('row')
+		self.assertEqual((), view.listing.display_names)
+		self.assertIn('2 names could not be read exactly', view.notes)
+
+	def test_output_outside_the_root_is_refused(self):
+		from search_names.generator import _relatives
+		self.assertEqual((['a\\b.txt', 'x..y'], ['dir']), _relatives(b'./a/b.txt\0dir/\0x..y', None))
+		for block in (b'', b'a\0\0b', b'/abs', b'a\0\\\\server\\share', b'C:x', b'../up', b'a/../b', b'a\0..'):
+			with self.assertRaises(ValueError, msg=block):
+				_relatives(block, None)
+
+	def test_a_refused_output_block_ends_the_search_without_stop(self):
+		# More output than the pipe and one read hold: fd still writes when the block is refused.
+		from search_names import generator
+		for index in range(3000):
+			(self.root / ('file_%04d_%s.txt' % (index, 'x' * 40))).write_bytes(b'')
+		with patch.object(generator, '_relatives', side_effect=ValueError('Invalid fd result path.')):
+			view = self.search('file')
+		self.assertEqual(('error', ('Invalid fd result path.',)), (view.status, view.notes))

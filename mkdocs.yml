@@ -45,6 +45,7 @@ nav:
       - Your First Plug-in: plugins/index.md
       - API Overview: api/index.md
       - UI Elements: plugins/ui-elements.md
+      - UI Demos: plugins/ui-demos.md
 
 markdown_extensions:
   - admonition

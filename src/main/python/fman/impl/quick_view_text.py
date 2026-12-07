@@ -308,6 +308,7 @@ class TextPreview(QWidget):
 	def show_result(self, result, table_note=None):
 		self.clear()
 		formatted = bool(result.html)
+		self._plain = not formatted
 		self.browser.setLineWrapMode(QTextBrowser.WidgetWidth if result.mode == 'rendered' and formatted else QTextBrowser.NoWrap)
 		font = self.font() if result.mode == 'rendered' and formatted else QFontDatabase.systemFont(QFontDatabase.FixedFont)
 		self.browser.document().setDefaultFont(font)
@@ -335,6 +336,37 @@ class TextPreview(QWidget):
 		self.find_input.clear()
 		self.find_state.clear()
 		self.metadata.clear()
+
+	def go_to_line(self, line, find='', case_sensitive=False):
+		"""Show `line` (from 1) of a search result: select its first match of `find`, else the
+		line, and prepare Find so F3 steps through the matches (Done/FSPaneArch005.md)."""
+		if not getattr(self, '_plain', False):
+			self._note('Line %d: choose Source to see it' % line)
+			return
+		document = self.browser.document()
+		block = document.findBlockByNumber(line - 1)
+		if not block.isValid():
+			self._note('Line %d is beyond the preview' % line)
+			return
+		cursor = QTextCursor(block)
+		if find:
+			self.find_input.setText(find)
+			self.case_sensitive.setChecked(case_sensitive)
+			flags = QTextDocument.FindCaseSensitively if case_sensitive else QTextDocument.FindFlags()
+			found = document.find(find, cursor, flags)
+			if not found.isNull() and found.block() == block:
+				cursor = found
+			else:
+				cursor.select(QTextCursor.LineUnderCursor)
+		else:
+			cursor.select(QTextCursor.LineUnderCursor)
+		self.browser.setTextCursor(cursor)
+		bar = self.browser.verticalScrollBar()
+		bar.setValue(bar.value() + self.browser.cursorRect().center().y() - self.browser.viewport().height() // 2)
+
+	def _note(self, text):
+		current = self.metadata.text()
+		self.metadata.setText(current + (' | ' if current else '') + text)
 
 	def close_find(self):
 		self.find_bar.hide()

@@ -224,7 +224,7 @@ class SearchSession:
 
 class SearchFiles(DirectoryPaneCommand):
 	category = 'Search'
-	aliases = ('Search files', 'Search text in files')
+	aliases = ('Search files (UI Demo)', 'Search text in files (UI Demo)')
 
 	def is_visible(self):
 		path = self.pane.get_path()

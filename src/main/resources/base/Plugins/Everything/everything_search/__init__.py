@@ -220,7 +220,7 @@ def search_items(service, settings, query):
 	if state.status != 'ready':
 		return _hint('Starting Everything; try the query again shortly.')
 	if not query.strip():
-		return _hint('Search file by Everything')
+		return _hint('Find files (Everything)')
 	try:
 		results = service.client.query(settings.instance, state.identity, query,
 			settings.max_results, settings.sort, settings.query_timeout_ms)
@@ -254,7 +254,7 @@ def search_items(service, settings, query):
 
 class SearchFileByEverything(DirectoryPaneCommand):
 	category = 'Search'
-	aliases = ('Search file by Everything',)
+	aliases = ('Find files (Everything)', 'Search file by Everything')
 
 	def __call__(self):
 		try:

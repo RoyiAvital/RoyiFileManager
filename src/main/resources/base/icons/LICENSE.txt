@@ -3,6 +3,8 @@ Source: https://github.com/lucide-icons/lucide/blob/main/icons/copy.svg
 filter.svg: Lucide Funnel, https://lucide.dev/icons/funnel
 sort-ascending.svg: Lucide Arrow Up Narrow Wide, https://lucide.dev/icons/arrow-up-narrow-wide
 sort-descending.svg: Lucide Arrow Down Wide Narrow, https://lucide.dev/icons/arrow-down-wide-narrow
+text.svg, asterisk.svg, regex.svg, folder-tree.svg, eye.svg, git-branch.svg, link.svg: Lucide 0.468.0
+(Text, Asterisk, Regex, Folder Tree, Eye, Git Branch, Link), copied from the Find Files plug-in for the Search Strip.
 The host tints these icons with the current palette; only SVG whitespace differs.
 
 ISC License

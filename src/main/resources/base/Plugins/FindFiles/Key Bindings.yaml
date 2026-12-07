@@ -1,2 +1,3 @@
-# Key binding for Find files with fd; see the Core plug-in's Key Bindings.yaml for the format.
-- {keys: [Shift+F7], command: find_files}
+# Key binding for Find files (fd), the Search Strip's Names; see the Core plug-in's Key Bindings.yaml for the format.
+# The Find files with fd (UI Demo) form (find_files) keeps no default key; bind it here to use it.
+- {keys: [Shift+F7], command: search_names}

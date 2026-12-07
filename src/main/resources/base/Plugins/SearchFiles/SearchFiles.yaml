@@ -1,4 +1,4 @@
-# Search files with ripgrep (Alt+F7): bundled defaults for the search form.
+# Search files (UI Demo, Command Center): bundled defaults for the search form.
 # The form saves your last choices in UserSettings\Plugins\User\Settings\SearchFiles.yaml.
 
 # Name and content patterns: literal, glob or regex.

@@ -14,9 +14,10 @@ traversal uses `os.scandir`; other schemes use their provider APIs.
 - `Ctrl+F`: **Find files in current folder**.
 - `Ctrl+Shift+F`: **Find files recursively**, using breadth-first traversal.
 
-These commands and the fd panel (`Shift+F7`) are named **Find Files**. Only
-the ripgrep panel (`Alt+F7`) is named **Search Files**. Displaying result
-metadata here does not change filename matching into metadata filtering.
+These commands, **Find files (fd)** (`Shift+F7`) and **Find files (Everything)**
+(`Ctrl+E`) find files by name. **Search files (rg)** (`Alt+F7`) searches inside
+files. Displaying result metadata here does not change filename matching into
+metadata filtering.
 Command IDs and key bindings are unchanged; settings live in `SearchFileFuzzy.yaml`.
 
 Selecting a result opens its containing folder and places the cursor on the

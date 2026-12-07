@@ -229,7 +229,7 @@ class FindSession:
 
 class FindFiles(DirectoryPaneCommand):
 	category = 'Search'
-	aliases = ('Find files with fd', 'Find files')
+	aliases = ('Find files with fd (UI Demo)', 'Find files (UI Demo)')
 
 	def is_visible(self):
 		path = self.pane.get_path()

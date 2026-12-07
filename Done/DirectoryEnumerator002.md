@@ -24,7 +24,7 @@ It adds no feature. The plug-in API, the `Listing` contract and parity with the 
       - D3: the tuple build.
       - D4: the scope check's path query.
   - **Excluded**:
-    - The native Filter Bar, change sets and Qt model work: FSPaneArch005 tasks.
+    - The native Filter Bar, change sets and Qt model work: FSPaneArch007 tasks.
     - Native Size and Modified sorting.
     - UNC, FAT and exFAT enumeration.
   - **Compatibility**:
@@ -67,7 +67,7 @@ It adds no feature. The plug-in API, the `Listing` contract and parity with the 
   - **C2, empty volume root**. Only a volume root has no `.` and `..` entries. Its first directory query fails with `ERROR_FILE_NOT_FOUND`, which `read_batch` now treats as the end of the folder, as `FindFirstFileW` and `os.listdir` do. Never reproduced. Use an empty NTFS VHD (`New-VHD` and `Mount-VHD`, which need admin) or an NTFS-formatted USB stick, and compare with `os.listdir`.
   - **D1, thread-start fallback**. A reader, enumerator or key thread that cannot start fails the scan with `RuntimeError`. Key helpers and sort helpers already leave their work to the calling thread. Run the reader's, the enumerator's and the key builder's stage on the calling thread instead, in sequence, as the single-batch path does (`opened.complete()` in `python.rs`). Test it by injecting a spawn failure behind a test-only switch, or argue it unreachable and record the decision.
   - **D2, dominant bucket**. `sort.rs` splits work by the two key bytes after the leading bytes every first chunk shares. A folder whose names fall mostly into one bucket is sorted on one thread: 5.6 ms at 200,000 entries in near-Name enumeration order, 14 ms shuffled. A recursive split of an oversized bucket (its own common prefix, then the next two bytes) would use every thread. Measure with `bench_name_shapes` before and after.
-  - **D3, tuple build**. P's 1.2 million `PyTuple_SetItem` calls take 6.6 ms at 200,000 entries, the limited API's floor; with the sort they form the scan's tail. Writing tuple memory directly would leave the limited API and was rejected in 001 for robustness. Likely outcome: rejected here and left to lazy columns (FSPaneArch005 P1).
+  - **D3, tuple build**. P's 1.2 million `PyTuple_SetItem` calls take 6.6 ms at 200,000 entries, the limited API's floor; with the sort they form the scan's tail. Writing tuple memory directly would leave the limited API and was rejected in 001 for robustness. Likely outcome: rejected here and left to lazy columns (FSPaneArch007 P1).
   - **D4, scope check**. `GetFinalPathNameByHandleW` (DOS form) takes 36 µs of the 130 µs an empty folder costs; it is the reference's UNC check. The NT form is cheaper, but redirected drives (`\Device\Mup`, `\Device\LanmanRedirector`, WebDAV) would need their own rule, and parity with the reference's rule must hold. Change it only with a parity test over a mapped drive and a `subst` drive.
 - **Alternatives Considered**: Keeping these as `TODO.md` items. The operator moved them here so the release gates and the deferred changes share one record and one review.
 - **Runtime Effects**:
@@ -119,7 +119,7 @@ Directory Enumerator 001 is **not closed yet**. It is still at `Plan/DirectoryEn
   - Test: `ScanTest.test_link_to_a_device_reports_what_os_stat_reports`, a junction to `\??\C:`.
   - Rebuilt and recorded: binary `d54ac0cf…`, 16 Rust tests. `core.tests.fs.test_fsenum` and the other focused modules: 409 OK, 4 skipped.
 - The Implementation Review - Claude Opus 5.5 section was appended to 001.
-- TODO items moved here; FSPaneArch005 decision 1 marked settled.
+- TODO items moved here; FSPaneArch007 decision 1 marked settled.
 
 **OR2, the hang probe.** A disposable harness ran the set `fman_integrationtest.test_qt`, `test_application_context`, `test_favorites` and `test_search_file_fuzzy`, alternating this tree and a clean `HEAD` worktree. Each run used `faulthandler.dump_traceback_later(120, repeat=True)` and was killed after 300 s. The results are in the final status below. The worktree was removed when the probe stopped. To repeat it, create a `HEAD` worktree with `git worktree add --detach`, and run each tree's own `build._environment()` with `QT_QPA_PLATFORM=offscreen`.
 
@@ -259,7 +259,7 @@ Directory Enumerator 001 is **not closed yet**. It is still at `Plan/DirectoryEn
 
     - Scan, alternating the binaries, four rounds of 31: 200,000 camera names (`IMG_2024MMDD_HHMMSS.jpg`) 24.6–24.7 ms → 22.4–22.8 ms; `flat-large-v1` within noise (−0.6 to +0.5 ms per round).
     - Test: `sort::tests::a_dominant_stem_is_split_again_and_equals_the_reference` (a dominant stem with duplicates and directories on four threads, and stems nested deeper than the level limit), with the existing sort tests and the gauge's order parity.
-  - **D3, rejected**: the tuple build is 1.2 million `PyTuple_SetItem` calls at 200,000 entries, the floor of the limited API. Writing tuple memory directly would leave abi3 and depend on CPython's object layout, which 001 rejected for robustness. Lazy, native-backed columns belong to FSPaneArch005 P1.
+  - **D3, rejected**: the tuple build is 1.2 million `PyTuple_SetItem` calls at 200,000 entries, the floor of the limited API. Writing tuple memory directly would leave abi3 and depend on CPython's object layout, which 001 rejected for robustness. Lazy, native-backed columns belong to FSPaneArch007 P1.
   - **D4, rejected**: on this machine `GetFinalPathNameByHandleW` takes 11–14 µs in the DOS form and 5–8 µs in the NT form, and a scan of an empty folder 31–46 µs. The 6 µs saved per scan is below 0.1% of any pane load. The NT form would need its own rule for each redirector to keep the reference's UNC fallback.
   - **ReFS**, at the operator's request (`E:`, a hard disk; the NTFS volume `D:` is an SSD, so absolute times do not compare the file systems):
     - `core.tests.fs.test_fsenum` and `core.tests.fs.test_local` with `TEMP` on `E:`: 95 tests OK, 5 skipped (symbolic links; ReFS has no 8.3 names). Their live scans, junctions, dangling junctions, Unicode names, prefix reuse and cancellation all ran on ReFS.

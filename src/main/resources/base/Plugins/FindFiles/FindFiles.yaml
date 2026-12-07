@@ -1,4 +1,4 @@
-# Find files with fd (Shift+F7): bundled defaults for the search form.
+# Find files with fd (UI Demo, Command Center): bundled defaults for the search form.
 # The form saves your last choices in UserSettings\Plugins\User\Settings\FindFiles.yaml.
 
 # Name pattern: literal, glob or regex.

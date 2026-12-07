@@ -41,9 +41,10 @@ def exercise(context, root, output):
 	try:
 		wait_for(lambda: len(context.window.get_panes()) == 2 and all(pane.get_path() == as_url(root) for pane in context.window.get_panes()), 'Startup panes did not restore')
 		pane = context.window.get_panes()[0]
-		assert pane.get_command_aliases('find_files')[0] == 'Find files with fd'
+		assert pane.get_command_aliases('find_files')[0] == 'Find files with fd (UI Demo)'
 		bindings = context.key_bindings.get_sanitized_bindings()
-		assert next(binding for binding in bindings if binding['keys'] == ['Shift+F7'])['command'] == 'find_files'
+		# Shift+F7 opens the Search Strip; the form keeps its command without a default key.
+		assert next(binding for binding in bindings if binding['keys'] == ['Shift+F7'])['command'] == 'search_names'
 		pane.run_command('find_files')
 		wait_for(lambda: any(host.owner is FindUI.owner for host in _hosts.values()), 'Find Files panel did not open')
 		host = gui(lambda: next(host for host in _hosts.values() if host.owner is FindUI.owner))

@@ -1,6 +1,12 @@
 # Find Files
 
-Press **Shift+F7** in a local folder, or run **Find files with fd**. The dock
+**Shift+F7** (**Find files (fd)**) opens the Search Strip's Names in the active pane (the
+`search_names` package, [Find Files (fd)](../../../../../../docs/search.md#find-files-fd)):
+`fd` results stream into the pane as a search result. It reuses this plug-in's
+engine through host internals; **Flat view** lists every file below a folder.
+
+The form below, an example of the UI Elements on the public API, runs from
+**Find files with fd (UI Demo)** in Command Center and has no default key. The dock
 follows its invoking pane; navigation, panel close and plug-in unload cancel
 the current search and reject stale results. Search starts only on request.
 

@@ -135,12 +135,46 @@ class CalculateStatusSummaryTest(TestCase):
 			unsupported, True, 10
 		)
 		self.assertFalse(result.size_supported)
+	def test_a_file_system_without_sizes_shows_them_as_unsupported(self):
+		def missing(_):
+			raise AttributeError('size_bytes')
+		result = calculate_status_summary((StatusEntry('other://a', False, True, False),), missing, True, 10)
+		self.assertEqual((1, False), (result.file_count, result.size_supported))
 	def test_cancellation_discards_result(self):
 		result = calculate_status_summary(
 			(StatusEntry('file://a', False, True, False),),
 			lambda _: 1, True, 10, lambda: True
 		)
 		self.assertIsNone(result)
+
+
+class ViewSummaryTest(TestCase):
+	"""A search result's totals come from its table, never from the file system."""
+
+	def test_names_count_folders_and_files_and_sum_known_sizes(self):
+		from array import array
+		from fman.impl.status_bar import ViewStatus, calculate_view_summary
+		from fman.listing import Listing
+		listing = Listing.create('view://1', ('a', 'sub', 'b', 'c'), is_dir=(False, True, False, False),
+			sizes=(10, None, 20, None))
+		every = calculate_view_summary(ViewStatus('', False, listing, array('I', (3, 0, 1, 2)), array('I', (2,))))
+		self.assertEqual((1, 3, 30, False), every[:4])
+		self.assertEqual((0, 1, 20, True), every[6:10])
+		self.assertIsNone(every.line_count)
+		# Filtered: only the shown rows count, and every size of them is known.
+		shown = calculate_view_summary(ViewStatus('', False, listing, array('I', (0, 2)), array('I')))
+		self.assertEqual((0, 2, 30, True), shown[:4])
+		self.assertEqual((0, 0, 0), shown[6:9])
+
+	def test_lines_count_each_file_once(self):
+		from array import array
+		from fman.impl.status_bar import ViewStatus, calculate_view_summary
+		from fman.listing import Listing
+		listing = Listing.create('view://2', ('a.cpp:1', 'a.cpp:5', 'sub|b.h:2'), sizes=(100, 100, 7),
+			labels=('a.cpp', 'a.cpp', 'sub\\b.h'))
+		result = calculate_view_summary(ViewStatus('', True, listing, array('I', (0, 1, 2)), array('I', (0, 1))))
+		self.assertEqual((3, 2, 107, True), (result.line_count, result.file_count, result.size_bytes, result.size_complete))
+		self.assertEqual((2, 1, 100), (result.selected_line_count, result.selected_file_count, result.selected_size_bytes))
 
 
 class PaneStatusWidgetTest(TestCase):
@@ -157,6 +191,22 @@ class PaneStatusWidgetTest(TestCase):
 		self.assertEqual(
 			'Selected: 0 dirs, 1 files, 42 B', widget._selection.text()
 		)
+		self.assertIsNotNone(app)
+	def test_a_failed_calculation_clears_the_last_totals(self):
+		app = QApplication.instance() or QApplication([])
+		event_loop = QEventLoop()
+		failing = _FileSystem()
+		failing.query = lambda url, attribute: 1 / 0
+		service = StatusCalculationService(failing)
+		widget = PaneStatusWidget(service, 10, 1024)
+		widget._files.setText('36 files')
+		widget._size.setText('Size: 65.2 MiB')
+		widget.bind(_Pane())
+		QTimer.singleShot(500, event_loop.quit)
+		event_loop.exec()
+		service.shutdown()
+		self.assertEqual(('', ''), (widget._files.text(), widget._size.text()))
+		self.assertEqual('Hidden: hidden', widget._hidden.text())
 		self.assertIsNotNone(app)
 
 

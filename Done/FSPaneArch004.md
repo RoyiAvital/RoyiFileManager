@@ -2,7 +2,7 @@
 
 Status: Done (2026-12-05), unreleased. Implemented as one step (D5); both implementation reviews are addressed (Final Implementation) and the operator accepted its recommendations. Final Design approved by the operator ("Implement").
 
-A pane learns about changes by rescanning, and rescans stay the single source of truth: a folder of 200,000 entries rescans in about 40 ms. What a rescan cannot tell is which files the application itself just changed. This task adds a small journal: every change the application makes is recorded with a sequence number. The journal is also the one path every change notification takes, from the functions plug-ins call to the panes; today three mechanisms deliver them, and a pane misses a copy over a file it shows. Its first use keeps marks across a refresh in locations without file IDs, such as network shares and FAT or exFAT drives, where today any change drops every mark. Its second use, designed here and built in P6, lets virtual folders follow their own Delete, Move and Rename without rerunning a search. It replaces P2 of [FSPaneArch005](../Plan/FSPaneArch005.md) (item store and change sets): no store, no versions and no deltas applied to tables.
+A pane learns about changes by rescanning, and rescans stay the single source of truth: a folder of 200,000 entries rescans in about 40 ms. What a rescan cannot tell is which files the application itself just changed. This task adds a small journal: every change the application makes is recorded with a sequence number. The journal is also the one path every change notification takes, from the functions plug-ins call to the panes; today three mechanisms deliver them, and a pane misses a copy over a file it shows. Its first use keeps marks across a refresh in locations without file IDs, such as network shares and FAT or exFAT drives, where today any change drops every mark. Its second use, designed here and built in P6, lets virtual folders follow their own Delete, Move and Rename without rerunning a search. It replaces P2 of [FSPaneArch007](../Plan/FSPaneArch007.md) (item store and change sets): no store, no versions and no deltas applied to tables.
 
 ## Task & Guidelines
 
@@ -37,10 +37,10 @@ A pane learns about changes by rescanning, and rescans stay the single source of
     - The design of the second use, virtual folders, so reviewers can check that the records serve it.
     - Tests, the gauge of the journal and of name pairing, [PlugIn.md](../PlugIn.md) (the reporting rule, `notify_file_moved`, reporting changes keeps marks) and CHANGELOG.
   - **Excluded**:
-    - Building virtual folders and their row updates: FSPaneArch005 P6, on the design below.
+    - Building virtual folders and their row updates: FSPaneArch007 P6, on the design below.
     - Skipping rescans or patching tables from records: a later use, on a measured need.
     - Changes made by other programs. They are seen at the next refresh, as today.
-    - The incremental view (P3) and marks owned by the model (FSPaneArch005 F13 and F20).
+    - The incremental view (P3) and marks owned by the model (FSPaneArch007 F13 and F20).
     - Not needed now: reporting changes in batches, tagging them by operation, a delivery thread and a pane following a move of its own location (it goes to the parent folder, as today).
   - **Compatibility**:
     - Rescans, their coalescing and the CodeReview007 setting are unchanged.
@@ -115,7 +115,7 @@ A pane learns about changes by rescanning, and rescans stay the single source of
       1. The scan job reads the journal's sequence just before the scanner runs. The listing comes back with it.
       2. The model keeps the sequence of the listing it shows.
       3. When it projects a new listing against the shown one, the projection job, on its worker, asks `touched(location, shown sequence)` and passes it to `reconcile`. The query never runs on Qt.
-    - **Ordering (FSPaneArch005 F16)**: every change recorded after the shown snapshot's scan started counts as touched, whether the new scan saw it or not. A change recorded during the new scan also reloads the model through its subscription, so another rescan follows. Nothing is rolled back, because the newest rescan is always the one shown.
+    - **Ordering (FSPaneArch007 F16)**: every change recorded after the shown snapshot's scan started counts as touched, whether the new scan saw it or not. A change recorded during the new scan also reloads the model through its subscription, so another rescan follows. Nothing is rolled back, because the newest rescan is always the one shown.
     - The only cost of this rule: a change that reached the disk just before the new scan started, but was recorded after, is treated as touched once more at the following refresh. That can drop one mark the user set in between, which is the safe side.
   - **Native `reconcile`** ([table.rs](../src/main/rust/items/src/table.rs)): `_items.reconcile(previous, current, touched)`.
     - `touched` None: today's behavior. `ALL`: no name pairing.
@@ -126,7 +126,7 @@ A pane learns about changes by rescanning, and rescans stay the single source of
       - and the size and the modification time are equal (D1). A file another program edited therefore loses its mark, the safe side. The only residual risk is a replacement by another program that keeps the name, kind, size, modification time and creation time.
     - The GIL is released for the pass, as it is today.
   - **Fallback creation times**: [`_scan_entries`](../src/main/resources/base/Plugins/Core/core/fs/local/__init__.py) passes `created_ns` from `st_birthtime_ns`, from the same `stat` call. A file replaced under the same name usually gets a new creation time, so name pairing can tell.
-  - **Virtual folders** (FSPaneArch005 P6), designed here so reviewers can check that the records serve them; built in P6:
+  - **Virtual folders** (FSPaneArch007 P6), designed here so reviewers can check that the records serve them; built in P6:
     - **Rows**: a virtual folder is a listing of a tool's result (Find Files, Search Files, Everything, a flat view, an operation's result). Each row has:
       - a stable key, assigned when the result is produced (its `name`);
       - a display name (its label);
@@ -148,7 +148,7 @@ A pane learns about changes by rescanning, and rescans stay the single source of
       | `added` X      | None                 | None: a result is a fixed set; a refresh reruns its steps                                 |
 
     - **Marks**: rows keep their keys, so marks stay on the same items, moved ones included, and leave with removed rows. Virtual folders need no name pairing.
-    - **Changes by other programs** are not in the journal. An explicit refresh reruns the steps, as FSPaneArch005 plans. Until then, a row whose target vanished stays, and an action on it reports the missing file, as acting on a stale folder row does today.
+    - **Changes by other programs** are not in the journal. An explicit refresh reruns the steps, as FSPaneArch007 plans. Until then, a row whose target vanished stays, and an action on it reports the missing file, as acting on a stale folder row does today.
     - **Overflow**: when the virtual folder's sequence left the window, it cannot know what changed. It checks every target with one `stat`, in batches on its worker and cancellable. Above a size limit it shows the result as stale until a refresh instead (reviewer question 1).
   - **Growth**, outside this task:
     - **Rescan skipping**: a fast path for huge or slow folders could patch the table from records and verify later. The ordering rule above already covers it.
@@ -156,7 +156,7 @@ A pane learns about changes by rescanning, and rescans stay the single source of
     - **A pane following a move** of its location or of a folder above it, instead of going to the parent folder: `concerns` already sees the destination.
     - **Watching other programs' changes**: an OS watcher would be one more producer, through the same path.
 - **Alternatives Considered**:
-  - **P2 as designed** (store, versions and deltas): a second source of truth that drifts, with the ordering and lifetime problems of FSPaneArch005 F16 and F17. Rescans are fast enough. Rejected by the operator.
+  - **P2 as designed** (store, versions and deltas): a second source of truth that drifts, with the ordering and lifetime problems of FSPaneArch007 F16 and F17. Rescans are fast enough. Rejected by the operator.
   - **Rescans only (today)**: marks are lost where file IDs are unknown, and virtual folders cannot follow their own operations.
   - **Name pairing without a journal**: the application's own same-named replacement (a copy over a file) would inherit the mark: exactly what `reconcile` guards against. Rejected.
   - **Hints passed from an operation straight to the panes**: couples operations to panes, leaves the ordering open, and virtual folders need the same facts. The journal is those hints, kept in one place.
@@ -239,7 +239,7 @@ A pane learns about changes by rescanning, and rescans stay the single source of
 
 6. **High - Subscribe-before-query does not arm a provider watch retroactively.** Today's [navigation](../src/main/python/fman/impl/model/__init__.py) installs `ScanObservation` *before* enumeration; it acquires the provider watch. A provider that reports only while watched produces no journal record in the proposed unwatched interval. Acquire the first watch before the scan and transfer its lease, or arm it after the scan and unconditionally verify once when it was previously unarmed. Bind subscriptions and watch counts to the **provider instance and pane generation**, not just the scheme string. Roll back failed registration; late callbacks or a final `unwatch` from an unloaded provider must not disturb a new provider using its scheme. Test two panes, closing the first during a scan, failed watch/retry and unload/reload while a `gone` wakeup is queued.
 
-7. **High for P6 - Path replay is not evidence of object continuity.** Core's [same-volume move](../src/main/resources/base/Plugins/Core/core/fs/local/__init__.py) can replace an existing destination. For `X -> Y`, a result row for old `Y` must not silently become a row for `X`; multiple match rows for `X` may follow only a verified move. Two actual moves `A -> B -> C` can also be *reported* `B -> C`, then `A -> B`. Replaying in perfect journal order still leaves the wrong target. Similarly, a remove followed by recreation during the initial tool scan may predate the row the tool actually returned. Treat ambiguous rows as stale, not as instructions to retarget. A row key tracks an occurrence in the result; it is not the target's identity. Keep the [grand plan's destructive-action recheck](../Plan/FSPaneArch005.md#data-safety). A missing target is different from access denied or an offline share. In P6, consume records through a fixed boundary and recheck for later reports after installing new targets, so a removal of `B` is not lost while a row still subscribes to `A`. No virtual-folder implementation is needed in this task.
+7. **High for P6 - Path replay is not evidence of object continuity.** Core's [same-volume move](../src/main/resources/base/Plugins/Core/core/fs/local/__init__.py) can replace an existing destination. For `X -> Y`, a result row for old `Y` must not silently become a row for `X`; multiple match rows for `X` may follow only a verified move. Two actual moves `A -> B -> C` can also be *reported* `B -> C`, then `A -> B`. Replaying in perfect journal order still leaves the wrong target. Similarly, a remove followed by recreation during the initial tool scan may predate the row the tool actually returned. Treat ambiguous rows as stale, not as instructions to retarget. A row key tracks an occurrence in the result; it is not the target's identity. Keep the [grand plan's destructive-action recheck](../Plan/FSPaneArch007.md#data-safety). A missing target is different from access denied or an offline share. In P6, consume records through a fixed boundary and recheck for later reports after installing new targets, so a removal of `B` is not lost while a row still subscribes to `A`. No virtual-folder implementation is needed in this task.
 
 #### Cost and Reviewer Decisions
 
@@ -320,7 +320,7 @@ A pane learns about changes by rescanning, and rescans stay the single source of
   - **Producers**: Core's move within a volume publishes `moved`; `touch` on an existing file publishes `changed`; the fallback scan reports creation times from the entry's own `stat`. The archive extraction, unpacking into a folder and the File Attributes Editor report entries, or the folder above 1,024 entries in one folder. A move across volumes reports `added` or `changed`, then `removed`. Robocopy is unchanged: its default copy replaces only files whose size or time differs, which D1 rejects; `/IS` and `/IT` are the documented limit.
 - **Review Decisions**:
   - Accepted: Astra 1, 2 (atomic reads), 4, 5, 6 and 7 (recorded for P6); Gemini 1 to 6; both answers to the four questions (stale at any size for virtual folders, no `stat` fallback).
-  - Narrowed (operator, 2026-12-05): Astra 2's write-before-report window is not tracked. The report triggers a refresh whose `touched` covers it, since the shown sequence precedes it, so a mark passed in that window is dropped then. The guarantee holds for reported changes; destructive actions keep FSPaneArch005's recheck.
+  - Narrowed (operator, 2026-12-05): Astra 2's write-before-report window is not tracked. The report triggers a refresh whose `touched` covers it, since the shown sequence precedes it, so a mark passed in that window is dropped then. The guarantee holds for reported changes; destructive actions keep FSPaneArch007's recheck.
   - Narrowed (operator: "using robocopy is extreme case"): no record kind for unknown changes below a folder. Robocopy keeps its direct reloads.
   - Not taken: the cache's case-sensitive keys (existing behavior, outside this task); a dedicated shortcut for a full in-place remap beyond the None result (measure first).
 - **Implementation Steps**: one step (D5), in the order of the Initial Design's list.

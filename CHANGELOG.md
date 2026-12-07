@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-08
+
+This release makes the _Table Object_ based pipeline vision come true.  
+_Find files (`fd`)_ and _Search files (`rg`)_ now run inside the pane.
+The results form a _virtual folder_ you can browse, open, copy and search, one step after another as a _pipeline_.  
+Next steps bring the same experience to _Find files (`Everything`)_, and allow move, rename and delete in a virtual folder.
+
+### Added
+
+- The Search Strip: **Shift+F7** (names, `fd`) and **Alt+F7** (contents, `ripgrep`) turn the pane's location bar into a
+  query line, and the results stream into the pane as a search result. Options are toggles (Alt keys), `key:value`
+  tokens (`ext:cpp;h`, `size:>10k`, `mod:<7d`, `name:*test*`, ...) or fields of an options sheet (Ctrl+Space); Tab
+  completes a token and Up recalls the last queries.
+- Search results are pane locations: the path bar shows how one was made (`C:\src › fd *.cpp › rg TODO`), Backspace
+  returns to where the search ran with its filter and cursor, Ctrl+R reruns the chain and Ctrl+L edits a step. A
+  contents search runs on a folder or on the items a result shows or selects, so `fd` then `rg` is a pipeline.
+- In a search result, Enter, F3, F4, QuickView, Copy (F5) and the clipboard commands act on the files. QuickView shows a
+  matching line's file at that line. Lines of one file show its path once, and the Text column marks the matches.
+- **Flat view** in Command Center lists every file below the current folder.
+
+### Changed
+
+- Shift+F7 (**Find files (fd)**) and Alt+F7 (**Search files (rg)**) open the Search Strip. The panel forms stay in
+  Command Center, without a default key, as **Find files with fd (UI Demo)** and **Search files (UI Demo)**.
+- Search command names say what they do and with which tool: _Find_ matches names, _Search_ looks inside files. Ctrl+E
+  is now **Find files (Everything)**; its old name, **Search file by Everything**, still finds it in Command Center.
+- Copy and Move of files from several folders put each one directly into the destination, whatever their order; a file
+  inside a chosen folder is transferred once, with its folder. Copy from a search result refuses two files with the
+  same name before anything is written.
+
+### Performance
+
+On the reference machine, with the performance suite's `view.fd.large` (`flat-large-v1`) and `view.fd.tree`
+(`recursive-v1`) workloads: **Find files (fd)** into a search result, three fresh processes each. 0.25.0 has no Search
+Strip to compare with.
+
+| Measure                                | Target   | 200,000 files, one folder | 50,000 files, a tree |
+| -------------------------------------- | -------- | ------------------------- | -------------------- |
+| Longest UI pause while results stream  | ≤ 17 ms  | 11.1 ms                   | 10.7–12.4 ms         |
+| Whole result, sizes and dates included | ≤ 1 s    | 650–677 ms                | 255–279 ms           |
+| First rows, after `fd`'s first output  | ≤ 100 ms | 11–23 ms                  | 44–46 ms             |
+| Stop ends the search and `fd`          | ≤ 100 ms | 6.2–6.5 ms                | 3.7–4.2 ms           |
+| Page Down to paint, while streaming    | —        | 5.6–8.2 ms                | 7.4–11.8 ms          |
+| `fd`'s first output                    | —        | 144 ms                    | 25 ms                |
+| Peak working set                       | —        | 257–262 MiB               | 143–144 MiB          |
+
+> [!NOTE]
+> * _Longest UI pause_: the pane's longest gap between heartbeats, measured every 1 ms until the result is complete. On the same 200,000 files, the streaming work of this release cut it from 45–49 ms to 14.2–16.2 ms in the review's reproduction.
+> * A search of 200,000 files updates the pane twice: the first 512 rows at about 170 ms, then the whole result.
+> * `fd`'s first output and the peak working set come from the previous run of the same workloads.
+
+### Documentation
+
+- The [search guide](docs/search.md) defines the Search Strip's parts and its query syntax: the pattern, tokens,
+  quoting, pattern modes and case. **Find Files (fd)** and **Search Files (rg)** each have their tokens, size and date
+  forms, worked examples and screenshots; the shortcuts page and the workflows use them.
+- The panel forms, their results table and their settings moved to the new
+  [UI Demos](docs/plugins/ui-demos.md) page of the plug-in section.
+
 ## [0.25.0] - 2026-12-06
 
 This release focuses on a faster _Filter Bar_.  

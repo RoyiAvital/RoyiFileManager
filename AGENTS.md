@@ -4,6 +4,10 @@ These instructions apply to the entire repository.
 
 ## Guidelines
 
+ - We develop a File Manager for Windows.
+ - We prioritize data integrity, performance and simplicity.
+ - The use case is a single user working on his own computer files.
+
 ### General & Environment
 
 - The operator (Royi) has the final decision on any choice and may overrule any guidance.

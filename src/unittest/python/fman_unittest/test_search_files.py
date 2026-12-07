@@ -49,7 +49,7 @@ class SearchEngineTest(TestCase):
 		from threading import Event
 		from unittest.mock import Mock
 		from search_files import SearchFiles
-		self.assertEqual(('Search files', 'Search text in files'), SearchFiles.aliases)
+		self.assertEqual(('Search files (UI Demo)', 'Search text in files (UI Demo)'), SearchFiles.aliases)
 		registry = PaneCommandRegistry(Mock(), Mock())
 		registry.register_command('search_files', SearchFiles)
 		pane = Mock()
@@ -491,3 +491,146 @@ class ExtendedModeTest(TestCase):
 		self.assertEqual(('Unknown', 'Unknown'), snapshot[1].cells[1:3])
 		self.assertEqual(('a.txt', 1234, 0, 'needle'), snapshot[0].values)
 		self.assertEqual({0: 'file'}, schema.roles)
+
+
+class ContentsGeneratorTest(TestCase):
+	"""The Search Strip's Contents (rg) into a generated view, with the bundled rg."""
+
+	def setUp(self):
+		import ctypes
+		from fman.impl import views
+		from search_files.engine import resolve_engine
+		if not Path(resolve_engine()).is_file():
+			self.skipTest('The bundled rg.exe is unavailable')
+		temporary = TemporaryDirectory()
+		self.addCleanup(temporary.cleanup)
+		self.root = Path(temporary.name).resolve()
+		files = {'src/a.cpp': 'x\nTODO one\nTODO two\n', 'src/b.h': 'TODO\n', 'src/test_c.cpp': 'TODO\n',
+			'notes.txt': 'todo later\n', '.dot.cpp': 'TODO\n', 'attr.cpp': 'TODO\n', 'bin.cpp': 'TODO\x00\n',
+			'build/x.cpp': 'TODO\n'}
+		for name, text in files.items():
+			path = self.root / name
+			path.parent.mkdir(parents=True, exist_ok=True)
+			path.write_text(text, newline='')
+		ctypes.windll.kernel32.SetFileAttributesW(str(self.root / 'attr.cpp'), 2)
+		self.registry = views.Registry()
+		patcher = patch.object(views, 'REGISTRY', self.registry)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def search(self, query, items=None, **state):
+		from fman.impl import views
+		from fman.impl.search_query import CONTENTS, parse
+		from search_contents.generator import GENERATOR
+		parsed = parse(query, CONTENTS)
+		options = dict({'mode': 'literal', 'case': 'smart'}, **state)
+		options.update(parsed.options, pattern=parsed.text)
+		rows = views.LINES if options.get('rows', 'lines') == 'lines' else views.FILES
+		number = self.registry.create(views.Step('contents', query, options=tuple(sorted(options.items())), rows=rows),
+			views.Input(str(self.root), items), '')
+		run = self.registry.start(number, generator=GENERATOR)
+		self.assertTrue(run.finished.wait(10))
+		return self.registry.get(number)
+
+	def test_lines_of_a_folder_with_snippets_and_spans(self):
+		view = self.search('TODO')
+		self.assertEqual('complete', view.status, view.notes)
+		listing = view.listing
+		rows = sorted(zip(listing.names, listing.column('line'), listing.column('text'), listing.column('spans')))
+		# Smart case: TODO is sensitive, so notes.txt's "todo" is out; hidden and binary files are out.
+		self.assertEqual([('build|x.cpp:1', 1, 'TODO', '0-4'), ('src|a.cpp:2', 2, 'TODO one', '0-4'),
+			('src|a.cpp:3', 3, 'TODO two', '0-4'), ('src|b.h:1', 1, 'TODO', '0-4'),
+			('src|test_c.cpp:1', 1, 'TODO', '0-4')], rows)
+		self.assertEqual('src\\a.cpp', listing.labels[listing.index_of('src|a.cpp:2')])
+
+	def test_extensions_and_names_combine_and_keep_hidden_files_out(self):
+		view = self.search('TODO ext:cpp;h name:test* not:build', rows='files')
+		self.assertEqual(['src\\test_c.cpp'], sorted(view.listing.labels))
+		view = self.search('TODO ext:cpp', rows='files')
+		self.assertEqual(['build\\x.cpp', 'src\\a.cpp', 'src\\test_c.cpp'], sorted(view.listing.labels))
+		self.assertEqual(['src\\a.cpp'], sorted(self.search(r'TODO name:/^a\./', rows='files').listing.labels))
+
+	def test_items_are_searched_once_without_files_under_a_chosen_folder(self):
+		items = (('src', True, None), ('src\\a.cpp', False, 18), ('notes.txt', False, 11), ('missing.txt', False, None))
+		view = self.search('TODO', items, rows='files', case='sensitive')
+		self.assertEqual(['src\\a.cpp', 'src\\b.h', 'src\\test_c.cpp'], sorted(view.listing.labels))
+		self.assertIn('1 items skipped', view.notes)
+		view = self.search('todo', (('notes.txt', False, 11), ('.dot.cpp', False, 5)), case='insensitive')
+		self.assertEqual(['.dot.cpp', 'notes.txt'], sorted(view.listing.labels))
+
+	def test_hidden_items_chosen_explicitly_stay_with_extensions(self):
+		# fd hidden:on, then rg ext:cpp on its items: the host filtered them, hidden ones too.
+		items = (('.dot.cpp', False, 5), ('attr.cpp', False, 5), ('notes.txt', False, 11))
+		view = self.search('TODO ext:cpp', items, rows='files')
+		self.assertEqual(['.dot.cpp', 'attr.cpp'], sorted(view.listing.display_names))
+
+	def test_folders_inside_chosen_folders_and_paths_outside_the_root(self):
+		from search_contents.generator import _outermost, _relative
+		self.assertEqual(['src', 'a b', 'a\\x'], _outermost(['src', 'SRC\\inner\\', 'a b', 'a\\x', 'Src']))
+		self.assertEqual('a\\b.txt', _relative('./a/b.txt'))
+		for path in ('', '..\\x', 'a\\..\\..\\x', 'C:\\x', 'C:x', '\\\\server\\share\\x', '\\x'):
+			with self.assertRaises(ValueError, msg=path):
+				_relative(path)
+
+	def test_an_empty_batch_runs_nothing_and_a_bad_pattern_is_an_error(self):
+		view = self.search('TODO', (('src\\a.cpp', False, 18),), ext=('h',), rows='files')
+		self.assertEqual(('complete', ()), (view.status, view.listing.names))
+		view = self.search('(', mode='regex')
+		self.assertEqual('error', view.status)
+		self.assertTrue(view.notes and 'regex' in view.notes[0].lower(), view.notes)
+
+	def test_an_oversized_line_ends_the_search_without_stop(self):
+		# rg still writes the 2 MiB record when the 1 MiB limit refuses it.
+		(self.root / 'long.txt').write_text('TODO ' + 'x' * (2 * 1024 * 1024) + '\n')
+		view = self.search('TODO')
+		self.assertEqual('error', view.status, view.notes)
+
+	def test_explicit_files_are_not_walked_and_a_file_named_dash_is_read(self):
+		(self.root / '-').write_text('TODO dash\n')
+		(self.root / 'chosen.txt').mkdir()
+		(self.root / 'chosen.txt' / 'not-selected.txt').write_text('TODO\n')
+		items = (('-', False, 10), ('chosen.txt', False, 5))
+		self.assertEqual(['-'], sorted(self.search('TODO', items, rows='files').listing.display_names))
+		self.assertEqual(['-'], sorted(self.search('TODO', items).listing.display_names))
+
+
+class ContentsBatchesTest(TestCase):
+	def test_batches_match_the_whole_command_line_count(self):
+		from random import Random
+		from unittest.mock import Mock
+		from search_contents.generator import COMMAND_UNITS, Search, _units
+		random = Random(5)
+		alphabet = 'ab \\"\U0001F600\u00e9'
+		paths = [''.join(random.choice(alphabet) for _ in range(random.randint(1, 60))) for _ in range(3000)]
+		paths.append('x' * COMMAND_UNITS)
+		prefix = ['rg.exe', '--threads', '2', '--']
+		expected, batch = [], []
+		for path in paths:
+			if _units(prefix + [path]) > COMMAND_UNITS:
+				continue
+			if batch and _units(prefix + batch + [path]) > COMMAND_UNITS:
+				expected.append(prefix + batch)
+				batch = []
+			batch.append(path)
+		expected.append(prefix + batch)
+		search = Search.__new__(Search)
+		search.sink = Mock()
+		self.assertEqual([(arguments, True) for arguments in expected], list(search._batches(prefix, paths, True)))
+		self.assertGreater(len(expected), 2)
+		search.sink.skip.assert_called_once_with('skipped')
+
+	def test_no_batch_is_packed_once_the_view_is_full(self):
+		from unittest.mock import Mock
+		from search_contents import generator
+		search = generator.Search.__new__(generator.Search)
+		search.sink, search.root, search.base, search.options = Mock(), 'C:\\root', ['rg.exe'], {}
+		search.extensions, search.exclusions, search.name, search.full = (), (), None, False
+		calls = []
+		def read(arguments, explicit=False):
+			calls.append(arguments)
+			search.full = True
+		search._read = read
+		# One file per batch: the prefix takes 35 units, each file 12 more.
+		with patch.object(generator, 'COMMAND_UNITS', 50):
+			search.items([('file_%02d.txt' % index, False, 1) for index in range(60)])
+		self.assertLessEqual(len(calls), generator.PARALLEL)

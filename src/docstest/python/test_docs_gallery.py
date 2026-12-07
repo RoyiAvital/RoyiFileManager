@@ -381,11 +381,15 @@ expected = {
 	'quick-view-pdf': ['window'],
 	'unpack-to': ['window', 'prompt'],
 	'find-blocking-processes': ['table'],
+	'find-files-strip': ['window', 'window'],
+	'search-files-strip': ['window'],
 }[capture]
 assert captured == expected, (capture, captured)
-screenshots._validate_image(screenshots._source_outputs(args.output_dir, capture)[0])
+for output in screenshots._source_outputs(args.output_dir, capture):
+	screenshots._validate_image(output)
 '''
-		for capture in ('quick-view-markdown', 'quick-view-pdf', 'unpack-to', 'find-blocking-processes'):
+		for capture in ('quick-view-markdown', 'quick-view-pdf', 'unpack-to', 'find-blocking-processes',
+				'find-files-strip', 'search-files-strip'):
 			with self.subTest(capture=capture), resolved_temporary_directory() as directory, \
 					patch.object(screenshots, 'WORK_DIR', Path(directory)):
 				settings = screenshots._prepare_settings('source-' + capture, initialize=False)

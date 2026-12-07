@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Search Strip Options Sheet: Three Layouts</title>
+<style>
+	:root {
+		--bg: #272822; --fg: #f8f8f2; --dim: #75715e; --head: #8f908a; --panel: #34352f; --panel-border: #55564f;
+		--rule: #45463f; --blue: #2a7fd4; --orange: #f68f33; --pink: #f92672; --yellow: #e6db74; --cyan: #66d9ef;
+		--token: #7d8f93; --chip: #3e3d32;
+	}
+	body { background: #1d1e1a; color: var(--fg); font: 13px "Segoe UI", sans-serif; margin: 24px; }
+	h1 { font-size: 20px; margin: 0 0 6px; }
+	h2 { font-size: 15px; margin: 0 0 4px; color: var(--orange); }
+	p, li { color: var(--head); line-height: 1.45; max-width: 1240px; }
+	code { font: 12px Consolas, monospace; color: var(--cyan); }
+	.layouts { display: flex; flex-wrap: wrap; gap: 32px; margin-top: 18px; }
+	.layout { width: 600px; }
+	.caption { color: var(--head); margin: 0 0 8px; min-height: 54px; }
+
+	/* The pane, 600 px wide as in the screenshot. */
+	.pane { position: relative; width: 600px; height: 560px; background: var(--bg); border: 1px solid #000;
+		box-shadow: 0 6px 24px rgba(0,0,0,.5); overflow: hidden; }
+	.strip { background: #303030; border-bottom: 1px solid #49483e; padding: 4px 5px 3px; }
+	.line1, .line2 { display: flex; align-items: center; gap: 6px; }
+	.line2 { margin-top: 3px; color: #a6a79f; font-size: 12px; }
+	.mode { color: #a6a79f; }
+	.query { flex: 1; background: var(--bg); border: 1px solid #55564f; padding: 2px 5px; font: 12px Consolas, monospace; }
+	.chip { background: var(--chip); border-radius: 2px; padding: 0 2px; }
+	.chip b { color: var(--cyan); font-weight: normal; } .chip i { color: var(--yellow); font-style: normal; }
+	.chip.err i { color: var(--pink); }
+	.tb { padding: 0 5px; border: 1px solid transparent; border-radius: 2px; }
+	.tb.on { background: #49483e; color: var(--fg); }
+	.status { margin-left: auto; color: var(--head); }
+	.rows { padding-top: 2px; color: #5d5e57; font-size: 12px; }
+	.rows div { padding: 3px 8px; }
+
+	/* The sheet: colours of FSPaneArch005.html. */
+	.sheet { position: absolute; left: 8px; right: 8px; top: 56px; background: var(--panel);
+		border: 1px solid var(--panel-border); border-radius: 4px; box-shadow: 0 10px 28px rgba(0,0,0,.55); padding: 7px 10px 9px; }
+	.title { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3px; }
+	.title b { font-weight: 600; }
+	.title span { color: var(--head); font-size: 11px; }
+	table { width: 100%; border-collapse: collapse; }
+	td { padding: 1px 3px; height: 23px; vertical-align: middle; white-space: nowrap; }
+	td.lbl { color: var(--head); width: 1%; }
+	td.fld { width: 1%; }
+	td.tok { font: 11.5px Consolas, monospace; color: var(--token); width: 1%; }
+	td.tok.set { color: var(--cyan); } td.tok.err { color: var(--pink); }
+	td.help { color: var(--head); font-size: 11.5px; white-space: normal; line-height: 1.25; }
+	td.help.err { color: var(--pink); }
+	td.help.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
+	td.key { text-align: right; width: 1%; }
+	kbd { font: 10.5px Consolas, monospace; color: var(--fg); background: #3a3b35; border: 1px solid #55564f;
+		border-radius: 3px; padding: 0 3px; }
+	.field { display: inline-block; box-sizing: border-box; width: 112px; height: 20px; line-height: 18px; padding: 0 5px;
+		background: var(--bg); border: 1px solid #55564f; font: 12px Consolas, monospace; color: var(--fg); vertical-align: middle; }
+	.field.combo { font-family: "Segoe UI", sans-serif; }
+	.field.combo::after { content: "\25be"; float: right; color: var(--head); }
+	.field.empty { color: #5d5e57; }
+	.field.focus { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+	.field.err { border-color: var(--pink); }
+	.check { display: inline-flex; box-sizing: border-box; width: 14px; height: 14px; border: 1px solid #6c6d63;
+		border-radius: 2px; vertical-align: middle; align-items: center; justify-content: center; font-size: 10px; color: #fff; }
+	.check.on { background: var(--blue); border-color: var(--blue); }
+
+	/* The focused field's syntax, below the rows. */
+	.footer { margin-top: 5px; border-top: 1px solid var(--rule); padding-top: 5px; }
+	.footer .name { color: var(--orange); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; }
+	.footer .name code { color: var(--token); letter-spacing: 0; text-transform: none; margin-left: 6px; }
+	.syntax { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 1px 10px; margin: 3px 0 2px; font-size: 11.5px; }
+	.syntax code { color: var(--yellow); }
+	.syntax span { color: var(--head); }
+	.units { color: var(--head); font-size: 11.5px; }
+	.units b { color: var(--fg); font-weight: normal; font-family: Consolas, monospace; }
+	.units.err { color: var(--pink); margin-bottom: 3px; }
+</style>
+</head>
+<body>
+
+<h1>Search Strip Options Sheet: Three Layouts</h1>
+<p>Each layout keeps today's options and fields: line fields, drop-downs and check boxes. Only the colours of
+<a href="../Done/FSPaneArch005.html" style="color:var(--cyan)">FSPaneArch005.html</a> and the assistive text are new.
+The pane is 600 px wide, as in your screenshot. The keyboard is unchanged: <kbd>Ctrl+Space</kbd> opens the sheet,
+<kbd>Tab</kbd> moves, <kbd>Esc</kbd> closes it and keeps the query. A token's colour tells its state: grey is the syntax
+to type, cyan is set in the line, red cannot be read (and is ignored).</p>
+
+<div class="layouts">
+
+<!-- A: help column -->
+<div class="layout">
+	<h2>A. A Help Column</h2>
+	<div class="caption">Every row says what it does and its syntax, in the width beside the token. Long syntax wraps to a
+	second line (Size, Modified), so the sheet grows taller.</div>
+	<div class="pane">
+		<div class="strip">
+			<div class="line1"><span class="mode">Names &#9662;</span>
+				<span class="query">*.md <span class="chip"><b>ext</b>:<i>md;txt</i></span> <span class="chip"><b>size</b>:<i>&gt;10k</i></span></span><span>&#8943;</span></div>
+			<div class="line2"><span class="tb on">*</span><span class="tb">Aa smart</span><span class="tb on">&#8615;</span><span class="tb">&#9673;</span><span class="tb on">git</span><span class="tb">&#8734;</span><span class="tb">in D:\Applications\Documents &#9662;</span><span class="status">1,213 items</span></div>
+		</div>
+		<div class="rows"><div>FixelAlgorithms\Courses\README.md</div><div>FixelAlgorithms\Courses\Projects.md</div></div>
+		<div class="sheet">
+			<div class="title"><b>All options &middot; Names (fd)</b><span>Tab moves &middot; Esc closes &middot; a field writes its token</span></div>
+			<table>
+				<tr><td class="lbl">Pattern</td><td class="fld"><span class="field combo">Glob</span></td><td class="tok">&mdash;</td><td class="help">Literal &middot; Glob: <code>*</code> any, <code>?</code> one, <code>[ab]</code>, <code>^</code> start, <code>$</code> end &middot; Regex</td><td class="key"><kbd>Alt+R</kbd></td></tr>
+				<tr><td class="lbl">Case</td><td class="fld"><span class="field combo">Smart</span></td><td class="tok">case:sensitive</td><td class="help">Smart: sensitive when the text has a capital</td><td class="key"><kbd>Alt+C</kbd></td></tr>
+				<tr><td class="lbl">Extensions</td><td class="fld"><span class="field">md;txt</span></td><td class="tok set">ext:md;txt</td><td class="help">Without dots, <code>;</code> between</td><td class="key"></td></tr>
+				<tr><td class="lbl">Exclude</td><td class="fld"><span class="field empty"></span></td><td class="tok">not:build;*.tmp</td><td class="help">Globs on names or paths, <code>;</code> between</td><td class="key"></td></tr>
+				<tr><td class="lbl">Type</td><td class="fld"><span class="field combo">Files</span></td><td class="tok">type:d</td><td class="help"><code>f</code> files, <code>d</code> folders, <code>l</code> links, <code>x</code> executables, <code>all</code>&hellip;</td><td class="key"></td></tr>
+				<tr><td class="lbl">Size</td><td class="fld"><span class="field focus">&gt;10k</span></td><td class="tok set">size:&gt;10k</td><td class="help"><code>&gt;10k</code> at least, <code>&lt;2g</code> at most, <code>1m..5m</code> both; <code>k</code> <code>m</code> <code>g</code> are &times;1,000, none is bytes</td><td class="key"></td></tr>
+				<tr><td class="lbl">Modified</td><td class="fld"><span class="field empty"></span></td><td class="tok">mod:&lt;7d</td><td class="help"><code>&lt;7d</code> within, <code>&gt;2w</code> before, <code>2026-12-01..2026-12-07</code>; <code>min s h d w</code></td><td class="key"></td></tr>
+				<tr><td class="lbl">Depth</td><td class="fld"><span class="field empty"></span></td><td class="tok">depth:3</td><td class="help">Folder levels; <code>1</code> is this folder only</td><td class="key"></td></tr>
+				<tr><td class="lbl">Full path</td><td class="fld"><span class="check"></span></td><td class="tok">path:on</td><td class="help">Match the path below the folder, not only the name</td><td class="key"></td></tr>
+				<tr><td class="lbl">Max results</td><td class="fld"><span class="field empty"></span></td><td class="tok">max:1000</td><td class="help">Stop after this many rows</td><td class="key"></td></tr>
+				<tr><td class="lbl">Subfolders</td><td class="fld"><span class="check on">&#10003;</span></td><td class="tok">depth:1</td><td class="help">Off searches this folder only</td><td class="key"><kbd>Alt+S</kbd></td></tr>
+				<tr><td class="lbl">Hidden entries</td><td class="fld"><span class="check"></span></td><td class="tok">hidden:on</td><td class="help">Include hidden files and folders</td><td class="key"><kbd>Alt+H</kbd></td></tr>
+				<tr><td class="lbl">Honor .gitignore</td><td class="fld"><span class="check on">&#10003;</span></td><td class="tok">ignore:off</td><td class="help">Skip what <code>.gitignore</code> files exclude</td><td class="key"><kbd>Alt+G</kbd></td></tr>
+				<tr><td class="lbl">Follow links</td><td class="fld"><span class="check"></span></td><td class="tok">links:on</td><td class="help">Walk into linked folders</td><td class="key"><kbd>Alt+L</kbd></td></tr>
+			</table>
+		</div>
+	</div>
+</div>
+
+<!-- B: focused field's syntax below -->
+<div class="layout">
+	<h2>B. The Focused Field's Syntax Below</h2>
+	<div class="caption">The rows stay compact, as today. Below them, the field with the focus shows its full syntax, with
+	every form and the units. <kbd>Tab</kbd> walks the fields and the help follows.</div>
+	<div class="pane">
+		<div class="strip">
+			<div class="line1"><span class="mode">Names &#9662;</span>
+				<span class="query">*.md <span class="chip"><b>ext</b>:<i>md;txt</i></span> <span class="chip"><b>size</b>:<i>&gt;10k</i></span></span><span>&#8943;</span></div>
+			<div class="line2"><span class="tb on">*</span><span class="tb">Aa smart</span><span class="tb on">&#8615;</span><span class="tb">&#9673;</span><span class="tb on">git</span><span class="tb">&#8734;</span><span class="tb">in D:\Applications\Documents &#9662;</span><span class="status">1,213 items</span></div>
+		</div>
+		<div class="rows"><div>FixelAlgorithms\Courses\README.md</div><div>FixelAlgorithms\Courses\Projects.md</div></div>
+		<div class="sheet">
+			<div class="title"><b>All options &middot; Names (fd)</b><span>Tab moves &middot; Esc closes &middot; a field writes its token</span></div>
+			<table>
+				<tr><td class="lbl">Pattern</td><td class="fld"><span class="field combo">Glob</span></td><td class="tok">&mdash;</td><td></td><td class="key"><kbd>Alt+R</kbd></td></tr>
+				<tr><td class="lbl">Case</td><td class="fld"><span class="field combo">Smart</span></td><td class="tok">case:sensitive</td><td></td><td class="key"><kbd>Alt+C</kbd></td></tr>
+				<tr><td class="lbl">Extensions</td><td class="fld"><span class="field">md;txt</span></td><td class="tok set">ext:md;txt</td><td></td><td class="key"></td></tr>
+				<tr><td class="lbl">Exclude</td><td class="fld"><span class="field empty"></span></td><td class="tok">not:build;*.tmp</td><td></td><td class="key"></td></tr>
+				<tr><td class="lbl">Type</td><td class="fld"><span class="field combo">Files</span></td><td class="tok">type:d</td><td></td><td class="key"></td></tr>
+				<tr><td class="lbl">Size</td><td class="fld"><span class="field focus">&gt;10k</span></td><td class="tok set">size:&gt;10k</td><td></td><td class="key"></td></tr>
+				<tr><td class="lbl">Modified</td><td class="fld"><span class="field empty"></span></td><td class="tok">mod:&lt;7d</td><td></td><td class="key"></td></tr>
+				<tr><td class="lbl">Depth</td><td class="fld"><span class="field empty"></span></td><td class="tok">depth:3</td><td></td><td class="key"></td></tr>
+				<tr><td class="lbl">Full path</td><td class="fld"><span class="check"></span></td><td class="tok">path:on</td><td></td><td class="key"></td></tr>
+				<tr><td class="lbl">Max results</td><td class="fld"><span class="field empty"></span></td><td class="tok">max:1000</td><td></td><td class="key"></td></tr>
+				<tr><td class="lbl">Subfolders</td><td class="fld"><span class="check on">&#10003;</span></td><td class="tok">depth:1</td><td></td><td class="key"><kbd>Alt+S</kbd></td></tr>
+				<tr><td class="lbl">Hidden entries</td><td class="fld"><span class="check"></span></td><td class="tok">hidden:on</td><td></td><td class="key"><kbd>Alt+H</kbd></td></tr>
+				<tr><td class="lbl">Honor .gitignore</td><td class="fld"><span class="check on">&#10003;</span></td><td class="tok">ignore:off</td><td></td><td class="key"><kbd>Alt+G</kbd></td></tr>
+				<tr><td class="lbl">Follow links</td><td class="fld"><span class="check"></span></td><td class="tok">links:on</td><td></td><td class="key"><kbd>Alt+L</kbd></td></tr>
+			</table>
+			<div class="footer">
+				<div class="name">Size <code>size:value</code></div>
+				<div class="syntax">
+					<code>&gt;10k</code><span>at least 10 kB</span><code>&lt;2g</code><span>at most 2 GB</span>
+					<code>1m..5m</code><span>from 1 MB to 5 MB</span><code>10k</code><span>exactly 10 kB</span>
+					<code>1m..</code><span>1 MB or more</span><code>..5m</code><span>5 MB or less</span>
+				</div>
+				<div class="units">Units: none or <b>b</b> bytes &middot; <b>k</b> 1,000 &middot; <b>m</b> 1,000,000 &middot; <b>g</b> 1,000,000,000. Both bounds are included.</div>
+			</div>
+		</div>
+	</div>
+</div>
+
+<!-- C: both -->
+<div class="layout">
+	<h2>C. One Line of Help per Row, and the Focused Field's Syntax</h2>
+	<div class="caption">A's help, cut to one line, so the rows stay as tall as today; B's syntax for the focused field.
+	Here the Modified field holds a token that can't be read: the row and the syntax say why.</div>
+	<div class="pane">
+		<div class="strip">
+			<div class="line1"><span class="mode">Names &#9662;</span>
+				<span class="query">*.md <span class="chip"><b>ext</b>:<i>md;txt</i></span> <span class="chip err"><b>mod</b>:<i>&lt;7y</i></span></span><span>&#8943;</span></div>
+			<div class="line2"><span class="tb on">*</span><span class="tb">Aa smart</span><span class="tb on">&#8615;</span><span class="tb">&#9673;</span><span class="tb on">git</span><span class="tb">&#8734;</span><span class="tb">in D:\Applications\Documents &#9662;</span><span class="status" style="color:var(--pink)">mod:&lt;7y &mdash; Use a duration&hellip;</span></div>
+		</div>
+		<div class="rows"><div>FixelAlgorithms\Courses\README.md</div><div>FixelAlgorithms\Courses\Projects.md</div></div>
+		<div class="sheet">
+			<div class="title"><b>All options &middot; Names (fd)</b><span>Tab moves &middot; Esc closes &middot; a field writes its token</span></div>
+			<table>
+				<tr><td class="lbl">Pattern</td><td class="fld"><span class="field combo">Glob</span></td><td class="tok">&mdash;</td><td class="help cut">Literal &middot; Glob: <code>*</code> <code>?</code> <code>[ab]</code> <code>^</code> <code>$</code> &middot; Regex</td><td class="key"><kbd>Alt+R</kbd></td></tr>
+				<tr><td class="lbl">Case</td><td class="fld"><span class="field combo">Smart</span></td><td class="tok">case:sensitive</td><td class="help cut">Smart: sensitive when the text has a capital</td><td class="key"><kbd>Alt+C</kbd></td></tr>
+				<tr><td class="lbl">Extensions</td><td class="fld"><span class="field">md;txt</span></td><td class="tok set">ext:md;txt</td><td class="help cut">Without dots, <code>;</code> between</td><td class="key"></td></tr>
+				<tr><td class="lbl">Exclude</td><td class="fld"><span class="field empty"></span></td><td class="tok">not:build;*.tmp</td><td class="help cut">Globs on names or paths</td><td class="key"></td></tr>
+				<tr><td class="lbl">Type</td><td class="fld"><span class="field combo">Files</span></td><td class="tok">type:d</td><td class="help cut">Files, folders, links, executables, empty&hellip;</td><td class="key"></td></tr>
+				<tr><td class="lbl">Size</td><td class="fld"><span class="field empty"></span></td><td class="tok">size:&gt;10k</td><td class="help cut">At least, at most or between; k m g</td><td class="key"></td></tr>
+				<tr><td class="lbl">Modified</td><td class="fld"><span class="field focus err">&lt;7y</span></td><td class="tok err">mod:&lt;7y</td><td class="help cut err">Use a duration such as 30min, 12h, 7d or 2w.</td><td class="key"></td></tr>
+				<tr><td class="lbl">Depth</td><td class="fld"><span class="field empty"></span></td><td class="tok">depth:3</td><td class="help cut">Folder levels; 1 is this folder only</td><td class="key"></td></tr>
+				<tr><td class="lbl">Full path</td><td class="fld"><span class="check"></span></td><td class="tok">path:on</td><td class="help cut">Match the path, not only the name</td><td class="key"></td></tr>
+				<tr><td class="lbl">Max results</td><td class="fld"><span class="field empty"></span></td><td class="tok">max:1000</td><td class="help cut">Stop after this many rows</td><td class="key"></td></tr>
+				<tr><td class="lbl">Subfolders</td><td class="fld"><span class="check on">&#10003;</span></td><td class="tok">depth:1</td><td class="help cut">Off searches this folder only</td><td class="key"><kbd>Alt+S</kbd></td></tr>
+				<tr><td class="lbl">Hidden entries</td><td class="fld"><span class="check"></span></td><td class="tok">hidden:on</td><td class="help cut">Include hidden files and folders</td><td class="key"><kbd>Alt+H</kbd></td></tr>
+				<tr><td class="lbl">Honor .gitignore</td><td class="fld"><span class="check on">&#10003;</span></td><td class="tok">ignore:off</td><td class="help cut">Skip what .gitignore files exclude</td><td class="key"><kbd>Alt+G</kbd></td></tr>
+				<tr><td class="lbl">Follow links</td><td class="fld"><span class="check"></span></td><td class="tok">links:on</td><td class="help cut">Walk into linked folders</td><td class="key"><kbd>Alt+L</kbd></td></tr>
+			</table>
+			<div class="footer">
+				<div class="name">Modified <code>mod:value</code></div>
+				<div class="units err">mod:&lt;7y cannot be read: use a duration such as 30min, 12h, 7d or 2w. It is ignored.</div>
+				<div class="syntax">
+					<code>&lt;7d</code><span>within the last 7 days</span><code>&gt;2w</code><span>before the last 2 weeks</span>
+					<code>2026-12-01..</code><span>from that day</span><code>..2026-12-07</code><span>until that day</span>
+					<code>2026-12-01</code><span>that day</span><code>2026-12-01..2026-12-07</code><span>both days included</span>
+				</div>
+				<div class="units">Durations: <b>min</b> minutes &middot; <b>s</b> seconds &middot; <b>h</b> hours &middot; <b>d</b> days &middot; <b>w</b> weeks</div>
+			</div>
+		</div>
+	</div>
+</div>
+
+<!-- C for Contents -->
+<div class="layout">
+	<h2>C in Contents Mode (rg)</h2>
+	<div class="caption">The same layout lists <code>rg</code>'s options. The focused File name field shows its two forms.</div>
+	<div class="pane" style="height: 430px">
+		<div class="strip">
+			<div class="line1"><span class="mode">Contents &#9662;</span>
+				<span class="query">TODO <span class="chip"><b>name</b>:<i>*test*</i></span></span><span>&#8943;</span></div>
+			<div class="line2"><span class="tb">T</span><span class="tb">Aa smart</span><span class="tb on">&#8615;</span><span class="tb">Lines</span><span class="tb">in 1,213 shown items &#9662;</span><span class="status">48 lines</span></div>
+		</div>
+		<div class="rows"><div>FixelAlgorithms\Courses\README.md</div></div>
+		<div class="sheet">
+			<div class="title"><b>All options &middot; Contents (rg)</b><span>Tab moves &middot; Esc closes &middot; a field writes its token</span></div>
+			<table>
+				<tr><td class="lbl">Pattern</td><td class="fld"><span class="field combo">Literal</span></td><td class="tok">&mdash;</td><td class="help cut">Literal &middot; Glob: <code>*</code> <code>?</code> <code>[ab]</code> &middot; Regex</td><td class="key"><kbd>Alt+R</kbd></td></tr>
+				<tr><td class="lbl">Case</td><td class="fld"><span class="field combo">Smart</span></td><td class="tok">case:sensitive</td><td class="help cut">Smart: sensitive when the text has a capital</td><td class="key"><kbd>Alt+C</kbd></td></tr>
+				<tr><td class="lbl">Extensions</td><td class="fld"><span class="field empty"></span></td><td class="tok">ext:cpp;h</td><td class="help cut">Without dots, <code>;</code> between</td><td class="key"></td></tr>
+				<tr><td class="lbl">Exclude</td><td class="fld"><span class="field empty"></span></td><td class="tok">not:build;*.tmp</td><td class="help cut">Globs on names or paths</td><td class="key"></td></tr>
+				<tr><td class="lbl">File name</td><td class="fld"><span class="field focus">*test*</span></td><td class="tok set">name:*test*</td><td class="help cut">Only files whose name matches</td><td class="key"></td></tr>
+				<tr><td class="lbl">Depth</td><td class="fld"><span class="field empty"></span></td><td class="tok">depth:3</td><td class="help cut">Folder levels; 1 is this folder only</td><td class="key"></td></tr>
+				<tr><td class="lbl">Encoding</td><td class="fld"><span class="field combo">Automatic</span></td><td class="tok">enc:windows-1252</td><td class="help cut">Automatic reads UTF-8 and UTF-16 with a mark</td><td class="key"></td></tr>
+				<tr><td class="lbl">Rows</td><td class="fld"><span class="field combo">Lines</span></td><td class="tok">rows:files</td><td class="help cut">A row per matching line, or per file</td><td class="key"><kbd>Alt+W</kbd></td></tr>
+				<tr><td class="lbl">Max results</td><td class="fld"><span class="field empty"></span></td><td class="tok">max:1000</td><td class="help cut">Stop after this many rows</td><td class="key"></td></tr>
+				<tr><td class="lbl">Subfolders</td><td class="fld"><span class="check on">&#10003;</span></td><td class="tok">depth:1</td><td class="help cut">Off searches this folder only</td><td class="key"><kbd>Alt+S</kbd></td></tr>
+			</table>
+			<div class="footer">
+				<div class="name">File name <code>name:value</code></div>
+				<div class="syntax" style="grid-template-columns: auto 1fr">
+					<code>*test*</code><span>a glob on the name: <code>*</code> any text, <code>?</code> one character, <code>[ab]</code> a set</span>
+					<code>/^test_.*\.py$/</code><span>a regular expression, between slashes</span>
+				</div>
+				<div class="units">Ignores case. Extensions and Exclude narrow it further.</div>
+			</div>
+		</div>
+	</div>
+</div>
+
+</div>
+
+<p style="margin-top: 22px">My recommendation is <b>C</b>: the rows stay as short as today, a glance at the help column says what
+each option is, and the focused field shows its full syntax (every form of Size and Modified, and the units) without
+making the sheet wider or every row taller. A shows more at once but grows tall when the pane is narrow; B is the
+quietest but says nothing about the fields you haven't reached.</p>
+
+</body>
+</html>

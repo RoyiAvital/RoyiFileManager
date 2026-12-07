@@ -2,6 +2,8 @@ from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 from fman.impl.location_info import native_local_scope
 from fman.url import as_human_readable, join
+from itertools import compress
+from operator import not_
 import shutil
 from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot, QTimer
 from PyQt5.QtWidgets import QWidget, QHBoxLayout, QLabel
@@ -42,19 +44,26 @@ StatusSummary = namedtuple(
 		'directory_count', 'file_count', 'size_bytes', 'size_complete',
 		'size_supported', 'size_limited', 'selected_directory_count',
 		'selected_file_count', 'selected_size_bytes',
-		'selected_size_complete', 'free_bytes', 'total_bytes'
-	), defaults=(None, None)
+		'selected_size_complete', 'free_bytes', 'total_bytes', 'line_count', 'selected_line_count'
+	), defaults=(None, None, None, None)
 )
 PaneStatusSnapshot = namedtuple(
-	'PaneStatusSnapshot', ('location', 'entries', 'all_rows_loaded', 'show_hidden', 'free_space_path'), defaults=(None,)
+	'PaneStatusSnapshot', ('location', 'entries', 'all_rows_loaded', 'show_hidden', 'free_space_path', 'view'),
+	defaults=(None, None)
 )
+# A search result (Done/FSPaneArch005.md): its mark, whether its rows are lines, its
+# immutable listing, the shown entries and the marked ones.
+ViewStatus = namedtuple('ViewStatus', ('title', 'lines', 'listing', 'visible', 'selected'))
 
 def free_space_path(location, listing):
 	return as_human_readable(location) if native_local_scope(location, listing) else None
 
 
 def calculate_status_snapshot(snapshot, query_size, max_entries, is_cancelled):
-	result = calculate_status_summary(snapshot.entries, query_size, snapshot.all_rows_loaded, max_entries, is_cancelled)
+	if snapshot.view is not None:
+		result = calculate_view_summary(snapshot.view)
+	else:
+		result = calculate_status_summary(snapshot.entries, query_size, snapshot.all_rows_loaded, max_entries, is_cancelled)
 	if result is None or is_cancelled():
 		return None
 	if snapshot.free_space_path:
@@ -65,6 +74,34 @@ def calculate_status_snapshot(snapshot, query_size, max_entries, is_cancelled):
 		else:
 			result = result._replace(free_bytes=usage.free, total_bytes=usage.total)
 	return None if is_cancelled() else result
+
+
+def calculate_view_summary(view):
+	"""A search result's totals, from the sizes its search read: no file system call. Each
+	step is one C-level pass over a column, so 200,000 rows hold the GIL a few
+	milliseconds. Line rows count lines, and each file once."""
+	listing = view.listing
+	total = _view_totals(listing, view.visible, view.lines)
+	selected = _view_totals(listing, view.selected, view.lines)
+	return StatusSummary(total[0], total[1], total[2], total[3], True, False,
+		selected[0], selected[1], selected[2], selected[3],
+		line_count=total[4], selected_line_count=selected[4])
+
+
+def _view_totals(listing, entries, lines):
+	"""(folders, files, bytes, every size known, lines or None) of `entries`."""
+	count = len(entries)
+	if listing is None or not count:
+		return 0, 0, 0, True, 0 if lines else None
+	every = count == len(listing)
+	pick = (lambda column: column) if every else (lambda column: tuple(map(column.__getitem__, entries)))
+	sizes = pick(listing.sizes)
+	if lines:
+		files = dict(zip(pick(listing.display_names), sizes)).values()
+		return 0, len(files), sum(filter(None, files)), None not in files, count
+	folders = pick(listing.is_dir)
+	files = tuple(compress(sizes, map(not_, folders)))
+	return count - len(files), len(files), sum(filter(None, files)), None not in files, None
 
 
 def validate_status_bar_settings(value):
@@ -148,7 +185,8 @@ def calculate_status_summary(
 		queried += 1
 		try:
 			size = query_size(entry.url)
-		except NotImplementedError:
+		except (NotImplementedError, AttributeError):
+			# A file system without size_bytes (AttributeError) has no sizes to show.
 			size_complete = False
 			size_supported = False
 			if entry.is_selected:
@@ -208,12 +246,12 @@ class StatusCalculationService(QObject):
 		try:
 			result = future.result()
 		except Exception:
+			# Published as None: the widget clears its totals rather than keep the last ones.
 			result = None
-		if result is not None:
-			try:
-				self.finished.emit(owner_id, generation, result)
-			except RuntimeError:
-				pass
+		try:
+			self.finished.emit(owner_id, generation, result)
+		except RuntimeError:
+			pass
 	def shutdown(self):
 		self._shutdown = True
 		self._executor.shutdown(wait=False, cancel_futures=True)
@@ -230,6 +268,7 @@ class PaneStatusWidget(QWidget):
 		self._generation = 0
 		self._token = None
 		self._hidden = QLabel(self)
+		self._hidden.setObjectName('pane-status-kind')
 		self._directories = QLabel(self)
 		self._files = QLabel(self)
 		self._size = QLabel(self)
@@ -282,9 +321,14 @@ class PaneStatusWidget(QWidget):
 		if self._pane is None:
 			return
 		snapshot = self._pane.get_status_snapshot()
-		self._hidden.setText(
-			'Hidden: shown' if snapshot.show_hidden else 'Hidden: hidden'
-		)
+		view = snapshot.view
+		# A search result is marked as one: the pane's hidden-files setting doesn't apply to it.
+		self._hidden.setText(view.title if view is not None else
+			'Hidden: shown' if snapshot.show_hidden else 'Hidden: hidden')
+		if self._hidden.property('virtual') != (view is not None):
+			self._hidden.setProperty('virtual', view is not None)
+			self._hidden.style().unpolish(self._hidden)
+			self._hidden.style().polish(self._hidden)
 		if snapshot.location.startswith('null://'):
 			self._clear()
 			return
@@ -297,12 +341,21 @@ class PaneStatusWidget(QWidget):
 	def _on_finished(self, owner_id, generation, summary):
 		if owner_id != id(self) or generation != self._generation:
 			return
+		if summary is None:
+			for label in (self._directories, self._files, self._size, self._selection, self._free_space):
+				label.clear()
+			return
 		self._render(summary)
 	def _render(self, summary):
 		self._free_space.setText('' if summary.free_bytes is None else 'Free: %s of %s' % (
 			format_size(summary.free_bytes, self._size_divisor), format_size(summary.total_bytes, self._size_divisor)))
-		self._directories.setText('%d dirs' % summary.directory_count)
-		self._files.setText('%d files' % summary.file_count)
+		lines = summary.line_count is not None
+		if lines:
+			self._directories.setText('{:,} lines'.format(summary.line_count))
+			self._files.setText('in {:,} files'.format(summary.file_count))
+		else:
+			self._directories.setText('%d dirs' % summary.directory_count)
+			self._files.setText('%d files' % summary.file_count)
 		if not summary.size_supported:
 			size = '-'
 		elif summary.size_limited:
@@ -324,6 +377,10 @@ class PaneStatusWidget(QWidget):
 			selected_size = format_size(
 				summary.selected_size_bytes, self._size_divisor
 			)
+		if lines:
+			self._selection.setText('Selected: {:,} lines in {:,} files, {}'.format(
+				summary.selected_line_count, summary.selected_file_count, selected_size))
+			return
 		self._selection.setText(
 			'Selected: %d dirs, %d files, %s' % (
 				summary.selected_directory_count, summary.selected_file_count,

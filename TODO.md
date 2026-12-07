@@ -95,6 +95,12 @@
 - [x] BUG: Race conditions in the Everything test suite when awaiting pane navigation.
 - [x] DOCUMENTATION: Add a note about how to _Unblock_ the `exe` file.
 - [ ] FEATURE: Add support for [Zar](https://github.com/brmmm3/zar-rs). See [Hacker News Discussion - Zar](https://news.ycombinator.com/item?id=50701857).
+- [ ] CHANGE: Optimize the deletion of a batch of files process which is slow now (Since `send2trash` is called per file).
+- [ ] CHANGE: Generated views: join a search's rows with their folder's metadata natively (Rust, `_items`), the first
+  native candidate of [Generated Views 001](Done/GeneratedViews001.md#final-implementation). Adopt it only for a
+  measured end-to-end gain without responsiveness regressions: an A/B on `view.fd.*`, one million rows, broad
+  patterns, `rg` Files and two panes at once.
+  - Royi (2026-12-07): "in the long run we'll move all low level operations to Rust while the top level UI and API will be in Python."
 
 
 ## Performance
@@ -130,3 +136,5 @@ Each task should be pretty localized and low risk.
 - [NCrs](https://github.com/CosmicDriftGameStudio/ncrs).
 - [Furman](https://github.com/fenio/furman).
 - [lvdExplorer](https://github.com/lvdsystems/lvdExplorer).
+- [VimCommander](https://github.com/vim4all/VimCommander).
+- [RustyFiles](https://github.com/gelenmedya/rustyfiles).

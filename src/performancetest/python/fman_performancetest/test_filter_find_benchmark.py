@@ -150,6 +150,9 @@ class PerformanceReportTest(TestCase):
 			if test['workload'] == 'csv':
 				result['samples'] = [dict(ui=dict(samples=[dict(action_id='csv.first-rows', input_to_paint_ms=40),
 					dict(action_id='csv.full', input_to_paint_ms=900, peak_working_set_mib=200)]))]
+			if test['workload'] == 'view':
+				result['samples'] = [dict(ui=dict(samples=[dict(action_id='view.first-rows', input_to_paint_ms=170, paint_ms=25),
+					dict(action_id='view.complete', input_to_paint_ms=700, heartbeat_gap_ms={'max': 12})]))]
 			if test['workload'] == 'copy':
 				result['samples'] = [dict(ui=dict(samples=[
 					dict(action_id='copy.selection', paint_ms=2, input_ready_ms=3, readback_ms=1, selected_count=15000),
@@ -163,7 +166,7 @@ class PerformanceReportTest(TestCase):
 		compact = records.statistics_record(current)
 		self.assertEqual(report.overview(current), report.overview(compact))
 		overview = report.overview(compact)
-		self.assertEqual(17, len(overview))
+		self.assertEqual(19, len(overview))
 		selections = [item for item in overview if item['test_id'].startswith('selection.')]
 		self.assertEqual(['selection.small', 'selection.large'], [item['test_id'] for item in selections])
 		for item, selected in zip(selections, (64, 1000)):
@@ -186,8 +189,8 @@ class PerformanceReportTest(TestCase):
 		current = self.selection_record(full=True)
 		data = report.report_data(current, {})
 		self.assertEqual('full', data['suite_mode'])
-		self.assertEqual(25, data['expected_tests'])
-		self.assertEqual(28, len(data['tests']))
+		self.assertEqual(27, data['expected_tests'])
+		self.assertEqual(30, len(data['tests']))
 		self.assertTrue(data['complete'])
 		medium = next(item for item in data['tests'] if item['test_id'] == 'selection.medium')
 		self.assertEqual(35, medium['headline']['median'])
@@ -220,6 +223,14 @@ class PerformanceReportTest(TestCase):
 		self.assertEqual(('csv.full.input_to_paint_ms', 900), (row['headline']['metric'], row['headline']['median']))
 		self.assertEqual(40, row['metrics']['csv.first-rows.input_to_paint_ms']['median'])
 		self.assertIn('QuickView Table / 64 MB CSV', report.render_html(self.selection_record(), {}))
+
+	def test_view_report_headlines_the_longest_stall(self):
+		rows = {item['test_id']: item for item in report.overview(self.selection_record())}
+		for identity in ('view.fd.large', 'view.fd.tree'):
+			row = rows[identity]
+			self.assertEqual(('view.complete.heartbeat_gap_ms.max', 12), (row['headline']['metric'], row['headline']['median']))
+			self.assertEqual(700, row['metrics']['view.complete.input_to_paint_ms']['median'])
+		self.assertIn('Search Results / Flat (200,000 Files)', report.render_html(self.selection_record(), {}))
 
 	def test_copy_report_keeps_selection_startup_and_completion_separate(self):
 		current = self.selection_record(full=True)
@@ -946,7 +957,7 @@ class SyntheticFixtureTest(TestCase):
 class PerformanceRecordTest(TestCase):
 	def test_full_mode_adds_medium_without_default_fixture_io(self):
 		catalog = records.load_catalog()
-		self.assertEqual(14, len(catalog['tests']))
+		self.assertEqual(16, len(catalog['tests']))
 		self.assertEqual(['pane.load.medium', 'refresh.medium', 'filter.medium',
 			'fuzzy.medium', 'quickview.medium', 'selection.medium', 'copy.flat', 'copy.tree',
 			'copy.flat.deferred', 'copy.flat.large', 'copy.flat.large.deferred'],
@@ -974,7 +985,7 @@ class PerformanceRecordTest(TestCase):
 				invoke.assert_not_called()
 				self.assertEqual(['flat-small-v1', 'flat-large-v1', 'recursive-v1', 'flat-small-v2', 'flat-large-v2', 'csv-64mb-v1'] +
 					(['flat-medium-v1', 'flat-medium-v2', 'copy-flat-v1', 'copy-tree-v1'] if full else []), prepared)
-				self.assertEqual(25 if full else 14, len(published[0]['catalog']['tests']))
+				self.assertEqual(27 if full else 16, len(published[0]['catalog']['tests']))
 				self.assertEqual('full' if full else 'regular', published[0]['suite_mode'])
 				self.assertNotIn('full_tests', published[0]['catalog'])
 
@@ -1146,6 +1157,16 @@ class PerformanceRecordTest(TestCase):
 			self.assertEqual(0, suite.child(test, catalog, Path('fixture'), False, None))
 		child.assert_called_once_with(Path('fixture'), catalog['protocol']['viewport'], fixture)
 
+	def test_view_dispatch_expects_every_fixture_file(self):
+		from fman_performancetest import generated_views
+		catalog = records.load_catalog()
+		tests = [test for test in catalog['tests'] if test['workload'] == 'view']
+		self.assertEqual(['view.fd.large', 'view.fd.tree'], [test['id'] for test in tests])
+		for test, files in zip(tests, (200000, 50000)):
+			with self.subTest(identity=test['id']), patch.object(generated_views, 'child', return_value=0) as child:
+				self.assertEqual(0, suite.child(test, catalog, Path('fixture'), False, None))
+				child.assert_called_once_with(Path('fixture'), catalog['protocol']['viewport'], files)
+
 	def test_refresh_dispatch_uses_catalog_cases_without_navigation(self):
 		from fman_performancetest import pane_rendering_benchmark
 		catalog = records.load_catalog()
@@ -1212,7 +1233,7 @@ class PerformanceRecordTest(TestCase):
 	def test_catalog_has_unique_ids_and_keeps_comments_untouched(self):
 		before = records.CATALOG.read_bytes()
 		catalog = records.load_catalog()
-		self.assertEqual(14, len(catalog['tests']))
+		self.assertEqual(16, len(catalog['tests']))
 		self.assertEqual(before, records.CATALOG.read_bytes())
 		self.assertEqual(records.digest(catalog), records.digest(json.loads(json.dumps(catalog))))
 

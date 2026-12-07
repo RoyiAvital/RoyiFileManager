@@ -1,7 +1,7 @@
 # Human-maintained definitions. The runner never rewrites this file.
 schema_version: 1
 suite_id: royifilemanager.desktop
-suite_revision: 17
+suite_revision: 18
 protocol:
   repetitions: 3
   cache: warm
@@ -77,6 +77,10 @@ tests:
   - {id: csv.load, revision: 1, workload: csv, fixture: csv-64mb-v1}
   - {id: selection.small, revision: 5, workload: selection, fixture: flat-small-v1, selection_count: 64}
   - {id: selection.large, revision: 5, workload: selection, fixture: flat-large-v1, selection_count: 1000}
+  # Generated views (Done/GeneratedViews001.md): Enter in the Search Strip lists every file with fd,
+  # hidden and .gitignore off; Page Down while rows stream; the longest heartbeat gap until complete; Stop.
+  - {id: view.fd.large, revision: 1, workload: view, fixture: flat-large-v1}
+  - {id: view.fd.tree, revision: 1, workload: view, fixture: recursive-v1}
 full_tests:
   - {id: pane.load.medium, revision: 1, workload: pane, fixture: flat-medium-v1}
   - {id: refresh.medium, revision: 1, workload: refresh, fixture: flat-medium-v1}

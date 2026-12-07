@@ -657,6 +657,23 @@ class FileTreeOperationAT:
 		return [file_outside_dir, dir_]
 	def test_directory_several_files_dest_dir_does_not_exist(self):
 		self._directory_several_files(dest_dir=join(self.dest, 'subdir'))
+	def test_files_from_several_folders_land_in_the_destination_in_any_order(self):
+		for order in (1, -1):
+			with self.subTest(order=order):
+				first, second = join(self.src, 'a%d.txt' % order), join(self.src, 'sub', 'b%d.txt' % order)
+				self._touch(first, 'a')
+				self._touch(second, 'b')
+				self._perform_on(*(first, second)[::order])
+				self.assertTrue({'a%d.txt' % order, 'b%d.txt' % order} <= set(self._fs.iterdir(self.dest)))
+				self.assertNotIn('sub', set(self._fs.iterdir(self.dest)))
+	def test_a_file_inside_a_chosen_folder_is_transferred_once(self):
+		dir_ = join(self.src, 'dir')
+		inner = join(dir_, 'inner.txt')
+		self._touch(inner, 'x')
+		self._perform_on(inner, dir_)
+		self._expect_files({'dir'})
+		self._expect_files({'inner.txt'}, join(self.dest, 'dir'))
+		self._assert_file_contents_equal(join(self.dest, 'dir', 'inner.txt'), 'x')
 	def test_overwrite_files(self):
 		self._overwrite_files()
 	def _overwrite_files(

@@ -1,3 +1,4 @@
+from array import array
 from fman.impl.model.listing import ROW_MAP_LIMIT
 from fman.impl.util.qt import Key_Home, Key_End, \
 	ShiftModifier, Key_Return, Key_Enter, ToolTipRole, connect_once
@@ -32,6 +33,9 @@ class FileListView(
 		self._init_vertical_header()
 		self._delegate = FileListItemDelegate()
 		self.add_delegate(self._delegate)
+		from fman.impl.view.match_highlights import MatchHighlights
+		self._highlights = self.column_delegate(MatchHighlights)
+		self._highlighted_column = None
 		self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 		self.setContextMenuPolicy(Qt.DefaultContextMenu)
 		self._snapshot_state = None
@@ -164,6 +168,25 @@ class FileListView(
 					for row in range(span.top(), span.bottom() + 1))
 			return urls_for_rows(rows)
 		return [model.url(index) for index in selection.selectedRows(column=0)]
+	def marked_entries(self, visible):
+		"""The entries (`visible[row]`) of the marked rows, in the pane's order. Read as row
+		ranges: a mark per row would take seconds on Qt for 200,000 marked rows (Ctrl+A)."""
+		selection = self.selectionModel()
+		ranges = selection.selection()
+		if not ranges:
+			return array('I')
+		last = self.model().columnCount() - 1
+		if all(span.left() == 0 and span.right() == last for span in ranges):
+			rows = sorted((span.top(), span.bottom()) for span in ranges)
+		else:
+			rows = [(row, row) for row in sorted(index.row() for index in selection.selectedRows(0))]
+		result, end = array('I'), 0
+		for top, bottom in rows:
+			top = max(top, end)
+			if top <= bottom:
+				result.extend(visible[top:bottom + 1])
+				end = bottom + 1
+		return result
 	def get_file_under_cursor(self):
 		index = self.currentIndex()
 		if index.isValid():
@@ -314,7 +337,22 @@ class FileListView(
 		self._dragged_index = None
 		if self.state() == self.DraggingState:
 			QDrag.cancel()
+		self._place_highlights()
 		super()._on_model_reset()
+	def _place_highlights(self):
+		# Match highlights paint the Text column of line results only (Done/GeneratedViews001.md).
+		from fman.impl.views import TEXT_COLUMN
+		source = getattr(self.model(), 'sourceModel', lambda: None)()
+		column = None
+		if getattr(source, '_groups_lines', False):
+			names = [column.get_qualified_name() for column in source.get_columns()]
+			column = names.index(TEXT_COLUMN) if TEXT_COLUMN in names else None
+		if column != self._highlighted_column:
+			if self._highlighted_column is not None:
+				self.setItemDelegateForColumn(self._highlighted_column, None)
+			if column is not None:
+				self.setItemDelegateForColumn(column, self._highlights)
+			self._highlighted_column = column
 	def _init_vertical_header(self):
 		# The vertical header is what would in Excel be displayed as the row
 		# numbers 0, 1, ... to the left of the table. Qt displays it by default.

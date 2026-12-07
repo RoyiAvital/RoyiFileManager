@@ -20,9 +20,9 @@ Minimal interface. Fast navigation. Powerful search. Commands are always close.
 - **Data Safety** - Careful handling protects files during copies, moves, link operations and archive transfers.
 - **Performance** - Architecture based on snapshot file listing, virtual rows and background projections for **responsiveness** and **reactivity**.
 - **Fuzzy Find Files** - Search the path hierarchy with [`fzf`](https://github.com/junegunn/fzf) style search syntax.
-- **Search Files** - Search files and content through an easy to use UI panel powered by [`ripgrep`](https://github.com/burntsushi/ripgrep) with an extension to filter by date and file size.
-- **Find Files** - Find files by name, date, size, type and traversal rules through an easy to use UI panel powered by [`fd`](https://github.com/sharkdp/fd).
-- **Search Files with Everything** - Search files and content using the _built in_ [Everything](https://www.voidtools.com) search engine with a full support of the [everything search syntax](https://www.voidtools.com/support/everything/search_syntax) and a dedicated indexed folder manager.
+- **Search Files (`rg`)** - Search file contents with [`ripgrep`](https://github.com/burntsushi/ripgrep): matching lines stream into the pane as a search result. The panel form stays as _Search files (UI Demo)_.
+- **Find Files (`fd`)** - Find files by name, extension, date, size and type with [`fd`](https://github.com/sharkdp/fd): results stream into the pane as a search result you open, copy and search again. The panel form stays as _Find files with fd (UI Demo)_.
+- **Find Files (Everything)** - Find files by name and path using the _built in_ [Everything](https://www.voidtools.com) search engine with a full support of the [everything search syntax](https://www.voidtools.com/support/everything/search_syntax) and a dedicated indexed folder manager.
 - **Pane Filter** - Type directly in a pane to filter names with globs, anchors and negation.
 - **QuickView Mode** - Preview the selected files over the other pane with ++ctrl+q++.
 - **UI Components** - Build richer plug-ins with reusable dialogs, panels and controls.

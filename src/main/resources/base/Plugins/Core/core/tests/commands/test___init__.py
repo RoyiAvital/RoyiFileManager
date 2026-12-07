@@ -2201,6 +2201,19 @@ class FromHumanReadableTest(TestCase):
 			_from_human_readable(path, dir_url, None)
 		)
 
+class ViewTargetsTest(TestCase):
+	def test_a_file_inside_a_chosen_folder_is_no_name_clash(self):
+		from core.commands import _view_targets
+		root = 'file:///C:/r/'
+		chosen = [root + 'sub', root + 'sub/a.txt', root + 'other/a.txt']
+		with patch('core.commands.views.targets', return_value=chosen), patch('core.commands.show_alert') as alert:
+			# sub/a.txt is copied with sub: only sub and other/a.txt land in the destination.
+			self.assertEqual([root + 'sub', root + 'other/a.txt'], _view_targets(['view://1/x']))
+			alert.assert_not_called()
+		with patch('core.commands.views.targets', return_value=chosen[1:]), patch('core.commands.show_alert') as alert:
+			self.assertIsNone(_view_targets(['view://1/x']))
+		self.assertIn('same name', alert.call_args[0][0])
+
 class HistoryTest(TestCase):
 	def test_empty_back(self):
 		with self.assertRaises(ValueError):
@@ -2227,6 +2240,11 @@ class HistoryTest(TestCase):
 		self.assertEqual('a', self._go_back())
 		self._go_to('c')
 		self.assertEqual(['a', 'c'], self._history._paths)
+	def test_a_repeated_location_is_one_entry(self):
+		# Keeping a search result reports its location again (Done/FSPaneArch005.md).
+		self._go_to('a', 'view://1', 'view://1')
+		self.assertEqual(['a', 'view://1'], self._history._paths)
+		self.assertEqual('a', self._go_back())
 	def setUp(self):
 		super().setUp()
 		self._history = History()

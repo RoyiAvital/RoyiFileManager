@@ -98,43 +98,14 @@ max_recursive_entries: 100000
 max_results: 250
 ```
 
-### Search Files
+### Search Strip
 
-Use `SearchFiles.yaml`.
+The Search Strip saves its toggles, pattern mode, case and its last 20 queries
+of each mode in `SearchStrip.yaml`. The strip writes it; you don't need to edit
+it. See [the Search Strip](search.md#search-strip).
 
-| Parameter        | Default   | Effect                                              |
-| ---------------- | --------: | --------------------------------------------------- |
-| `name_mode`      | `glob`    | Filename matching: `literal`, `glob` or `regex`.    |
-| `content_mode`   | `literal` | Content matching: `literal`, `glob` or `regex`.     |
-| `recursive`      | `true`    | Include subfolders.                                 |
-| `extended`       | `false`   | Add Size and Date Modified columns (Extended mode). |
-| `encoding`       | `auto`    | Use `auto` or `windows-1252`.                       |
-| `max_rows`       | 10,000    | Maximum result rows retained.                       |
-| `max_text_bytes` | 16 MiB    | Maximum retained result text and payload.           |
-| `max_file_lines` | 200       | Maximum matching lines retained per file.           |
-| `max_file_bytes` | 50 MiB    | Largest file eligible for content search.           |
-
-Numeric limits must be positive. They can be lowered, but not raised above their defaults.
-
-### Find Files with `fd`
-
-Use `FindFiles.yaml` or change these options in the Find Files panel.
-
-| Parameter                        | Default | Effect                                              |
-| -------------------------------- | ------: | --------------------------------------------------- |
-| `pattern_mode`                   | `glob`  | Name matching: `literal`, `glob` or `regex`.        |
-| `case_mode`                      | `smart` | Use `smart`, `sensitive` or `insensitive` matching. |
-| `type`                           | `f`     | Search for files by default.                        |
-| `full_path`                      | `false` | Match the absolute path instead of only the name.   |
-| `recursive`                      | `true`  | Include subfolders.                                 |
-| `hidden`                         | `false` | Include hidden entries.                             |
-| `honor_gitignore`                | `true`  | Honor `.gitignore` rules.                           |
-| `follow_symlinks`                | `false` | Follow symbolic links.                              |
-| `min_size_unit`, `max_size_unit` | `b`     | Default size units for panel bounds.                |
-
-**Max Results** is a per-search field. Leave it blank to count all matches, or enter a positive integer.
-
-The results table retains at most 10,000 rows or 16 MiB. An uncapped search can continue counting after the table is full.
+The settings of the panel forms, now [UI Demos](plugins/ui-demos.md#settings),
+are on their page.
 
 ### Other Behavior Settings
 

@@ -180,6 +180,9 @@ def child(test, catalog, directory, algorithm, profile_directory, selection_case
 	if workload == 'csv':
 		from fman_performancetest.quickview_csv import child as csv_table
 		return csv_table(directory, protocol['viewport'], catalog['fixtures'][test['fixture']])
+	if workload == 'view':
+		from fman_performancetest.generated_views import child as generated_view
+		return generated_view(directory, protocol['viewport'], catalog['fixtures'][test['fixture']]['files'])
 	from fman_performancetest.quickview import child as quickview
 	return quickview(directory, protocol['viewport'], protocol['navigation_repetitions'])
 
@@ -290,7 +293,11 @@ def main(argv=None, *, record_saved=None):
 					if result['status'] == 'failed':
 						result['error'] = '%d selection case failures' % len(result['failures'])
 				except Exception as error:
-					result['error'] = str(error)
+					# A child's own traceback, not just its exit code: the end of its stderr.
+					details = getattr(error, 'stderr', None) or ''
+					if isinstance(details, bytes):
+						details = details.decode('utf-8', errors='replace')
+					result['error'] = str(error) + ('\n' + details[-2000:] if details else '')
 					traceback.print_exc()
 				result['summary'] = summarize(result)
 		failed = [result for result in record['results'] if result['status'] != 'passed']

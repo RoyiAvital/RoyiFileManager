@@ -21,6 +21,8 @@ from fman_performancetest.records import CATALOG, ROOT, digest, load_catalog, ne
 VERSIONS = ('0.9.0', '0.9.1', '0.9.2', '0.9.3', '0.10.0', '0.10.1', '0.10.2', 'Unreleased')
 METADATA_PATHS = ('src/AppMeta.json', 'src/build/settings/AppMeta.json', 'src/build/settings/base.json')
 SOURCE_PATHS = ('src/main', *METADATA_PATHS, 'environment.yml', 'conda-lock.yml')
+# Released versions predate the CSV Table View and generated views.
+UNRELEASED = ('csv', 'view')
 
 
 def revision(label):
@@ -169,7 +171,7 @@ def measure(output, selected, catalog_path, repetitions):
 		return 0 if all(json.loads(Path(path).read_text(encoding='utf-8'))['status'] == 'passed' for path in paths.values()) else 1
 	catalog_path = output / 'catalog.yaml'
 	catalog = load_catalog(catalog_path)
-	catalog['tests'] = [test for test in catalog['tests'] if test['workload'] != 'csv']
+	catalog['tests'] = [test for test in catalog['tests'] if test['workload'] not in UNRELEASED]
 	started = time.perf_counter()
 	for test in selected:
 		for iteration in range(repetitions):
@@ -247,8 +249,7 @@ def main(argv=None):
 		return suite.child(test, catalog, args.directory, args.algorithm, None)
 	if args.output is None or args.repeat < 1:
 		parser.error('--output and a positive --repeat are required')
-	# Released versions predate the CSV Table View.
-	selected = [test for test in catalog['tests'] if test['workload'] != 'csv' and (not args.test or
+	selected = [test for test in catalog['tests'] if test['workload'] not in UNRELEASED and (not args.test or
 		any(fnmatch.fnmatchcase(test['id'], pattern) for pattern in args.test))]
 	if not selected:
 		parser.error('No matching regular workloads')

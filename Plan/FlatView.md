@@ -1,5 +1,11 @@
 # Flat View
 
+Status (2026-12-07): to be absorbed by
+[FSPaneArch005: Generated Views](../Done/FSPaneArch005.md), where a flat view is Find
+Files (`fd`) with no pattern, opened as a view in the pane. This document stays
+until that design is approved; its feature-parity and settings notes are input
+to it.
+
 ## Task
 
 Add a per pane *flat view* that lists every file below the current directory

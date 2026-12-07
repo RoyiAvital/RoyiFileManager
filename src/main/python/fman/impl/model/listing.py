@@ -219,7 +219,7 @@ class Projection:
 @dataclass(frozen=True, slots=True)
 class TableField:
 	"""A bundled column's opt-in to the native sort, as its `field` attribute
-	(host-private until the plug-in API replacement, Plan/FSPaneArch005.md P7):
+	(host-private until the plug-in API replacement, Plan/FSPaneArch007.md P7):
 	`key` is 'name', 'size', 'modified' or ('extra', provider column key). A
 	plug-in's own `field` or `overlay` attribute of any other type is ignored."""
 	key: object
@@ -344,6 +344,7 @@ class ListingModel(DragAndDrop):
 		self._listing = listing
 		self._displayed = None
 		self._visible = ()
+		self._groups_lines = False
 		self._last_projection = None
 		self._text_cache = OrderedDict()
 		self._icon_cells = OrderedDict()
@@ -555,6 +556,7 @@ class ListingModel(DragAndDrop):
 		self._recheck = False
 		self._displayed = result.listing
 		self._visible = result.visible
+		self._groups_lines = self._location.startswith('view://') and 'line' in result.listing._keys
 		self._last_projection = result
 		if result.order is not None:
 			self._order_cache = result.listing, result.column, result.ascending, result.order
@@ -608,7 +610,13 @@ class ListingModel(DragAndDrop):
 				self._text_cache[key] = self._columns[index.column()].text(self._displayed, key[0])
 				if len(self._text_cache) > 512:
 					self._text_cache.popitem(last=False)
-			return self._text_cache[key]
+			text = self._text_cache[key]
+			# Matching lines of one file show its path once (Done/FSPaneArch005.md): paint only.
+			if role == Qt.DisplayRole and index.column() == 0 and self._groups_lines and index.row() and \
+					self._displayed.display_name_at(self._visible[index.row() - 1]) == \
+					self._displayed.display_name_at(key[0]):
+				return '\u00b7'
+			return text
 		if role == Qt.DecorationRole and index.column() == 0:
 			if self._icons is not None:
 				entry = self._visible[index.row()]
@@ -630,10 +638,12 @@ class ListingModel(DragAndDrop):
 			return self._columns[section].display_name
 		return None
 	def flags(self, index):
+		# A generated view's rows are search results: no drop, drag or inline rename (Done/FSPaneArch005.md).
+		generated = self._location.startswith('view://')
 		if not index.isValid():
-			return Qt.ItemIsDropEnabled
+			return Qt.NoItemFlags if generated else Qt.ItemIsDropEnabled
 		result = Qt.ItemIsSelectable | Qt.ItemIsEnabled
-		if index.column() == 0:
+		if index.column() == 0 and not generated:
 			result |= Qt.ItemIsEditable | Qt.ItemIsDragEnabled
 			if self._displayed.is_dir_at(self._visible[index.row()]):
 				result |= Qt.ItemIsDropEnabled

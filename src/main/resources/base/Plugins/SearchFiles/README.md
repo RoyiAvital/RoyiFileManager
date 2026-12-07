@@ -1,7 +1,12 @@
 # Search Files
 
-Press **Alt+F7** in a local folder, or use **Search files** in the command
-palette. The Panel stays tied to that pane. A half-filled square marks it; hover for
+**Alt+F7** (**Search files (rg)**) opens the Search Strip's Contents in the active pane (the
+`search_contents` package, [Search Files (rg)](../../../../../../docs/search.md#search-files-rg)):
+`rg` matches stream into the pane as a search result, on a folder or on the
+items a result shows. It reuses this plug-in's engine through host internals.
+
+The form below, an example of the UI Elements on the public API, runs from
+**Search files (UI Demo)** in the command palette and has no default key. The Panel stays tied to that pane. A half-filled square marks it; hover for
 "Left pane" or "Right pane". Its folder follows that pane while idle. Changing
 the other pane has no effect.
 An active search and its results keep their captured root; the form then

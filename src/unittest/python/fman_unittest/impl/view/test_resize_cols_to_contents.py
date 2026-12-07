@@ -1,5 +1,5 @@
 from fman.impl.view.resize_cols_to_contents import \
-	_get_ideal_column_widths, _resize_column, ResizeColumnsToContents
+	_get_ideal_column_widths, _lines_widths, _resize_column, ResizeColumnsToContents
 from types import SimpleNamespace
 from unittest import TestCase
 
@@ -41,6 +41,12 @@ class GetIdealColumnWidthsTest(TestCase):
 		self._expect([400, 100], [500, 100], [500, 100], 500, delta_percent=3)
 	def test_maximize_window(self):
 		self._expect([2, 1], [1, 1], [1, 1], 3)
+	def test_spare_width_can_go_to_the_last_column(self):
+		# A search result's Text keeps the room it has, and gets what a resize adds.
+		self.assertEqual([100, 40, 260], _get_ideal_column_widths([100, 40, 160], [60, 40, 50], 400, True))
+		self.assertEqual([100, 40, 160], _get_ideal_column_widths([100, 40, 160], [60, 40, 50], 300, True))
+	def test_lines_give_the_first_column_a_share_and_the_last_the_rest(self):
+		self.assertEqual([180, 45, 375], _lines_widths([60, 45, 2000], 600, .3))
 	def _expect(
 		self, result, widths, min_widths, available_width, delta_percent=0
 	):

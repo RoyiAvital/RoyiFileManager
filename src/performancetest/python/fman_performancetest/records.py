@@ -13,7 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 CATALOG = ROOT / 'src/performancetest/catalog.yaml'
-WORKLOADS = {'pane', 'refresh', 'filter', 'fuzzy', 'recursive', 'quickview', 'selection', 'copy', 'csv'}
+WORKLOADS = {'pane', 'refresh', 'filter', 'fuzzy', 'recursive', 'quickview', 'selection', 'copy', 'csv', 'view'}
 
 
 def digest(value):

@@ -7,8 +7,17 @@ class ResizeColumnsToContents(UniformRowHeights):
 		self.horizontalHeader().sectionResized.connect(self._on_col_resized)
 		self._old_col_widths = None
 		self._handle_col_resize = True
+		self._last_takes_space = False
 	def resizeColumnsToContents(self):
+		self._last_takes_space = False
 		self._resize_cols_to_contents()
+	def fit_lines(self, first_share):
+		"""A search result's lines: the first column (Name) gets `first_share` of the width,
+		the middle ones (Line) their contents and the last (Text) the rest. Until the next
+		fit, a resize gives its spare width to the last column, not the first."""
+		self._last_takes_space = True
+		self._apply_column_widths(_lines_widths(
+			self._get_min_col_widths(), self._get_width_excl_scrollbar(), first_share))
 	def resizeEvent(self, event):
 		super().resizeEvent(event)
 		num_rows_visible = self._get_num_visible_rows()
@@ -36,7 +45,7 @@ class ResizeColumnsToContents(UniformRowHeights):
 			curr_widths = self._get_column_widths()
 		min_widths = self._get_min_col_widths()
 		width = self._get_width_excl_scrollbar()
-		ideal_widths = _get_ideal_column_widths(curr_widths, min_widths, width)
+		ideal_widths = _get_ideal_column_widths(curr_widths, min_widths, width, self._last_takes_space)
 		self._apply_column_widths(ideal_widths)
 	def _get_width_excl_scrollbar(self):
 		return self.width() - self._get_vertical_scrollbar_width()
@@ -92,7 +101,7 @@ class ResizeColumnsToContents(UniformRowHeights):
 		finally:
 			self._handle_col_resize = True
 
-def _get_ideal_column_widths(curr_widths, min_widths, available_width):
+def _get_ideal_column_widths(curr_widths, min_widths, available_width, last_takes_space=False):
 	if not min_widths:
 		raise ValueError(repr(min_widths))
 	if len(curr_widths) != len(min_widths):
@@ -128,11 +137,19 @@ def _get_ideal_column_widths(curr_widths, min_widths, available_width):
 			for c, trim in enumerate(col_trims):
 				result[c] -= trim
 	elif width < available_width:
-		result[0] += available_width - width
+		result[-1 if last_takes_space else 0] += available_width - width
+	if last_takes_space:
+		return result
 	last_col_excess = result[-1] - min_widths[-1]
 	if last_col_excess > 0:
 		result[-1] -= last_col_excess
 		result[0] += last_col_excess
+	return result
+
+def _lines_widths(min_widths, available_width, first_share):
+	result = list(min_widths)
+	result[0] = int(available_width * first_share)
+	result[-1] = max(0, available_width - sum(result[:-1]))
 	return result
 
 def _distribute_evenly(width, proportions):

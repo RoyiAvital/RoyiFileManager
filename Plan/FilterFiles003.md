@@ -12,7 +12,7 @@ Scope widened (operator, 2026-12-05): this task becomes the Filter Bar's
 extension: multiple terms, column terms on the table's fields and an extended
 mode that is opened on purpose rather than by typing. It follows
 [FilterFiles002](../Done/FilterFiles002.md) and comes after P6, P7 and P8 of
-[FSPaneArch005](FSPaneArch005.md); its design below needs a revision then,
+[FSPaneArch007](FSPaneArch007.md); its design below needs a revision then,
 on FilterFiles002's kernel. Direction (operator, 2026-12-06): two modes, a
 simple one as today and an advanced one with column filtering; see
 [Operator Direction](#operator-direction-2026-12-06).

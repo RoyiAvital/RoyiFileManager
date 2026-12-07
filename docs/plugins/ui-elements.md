@@ -487,8 +487,8 @@ then selects the returned positions in the pane. Name and path kinds add Copy
 and Go To to the cell menu.
 
 A row is visible when it matches the text query **and** every column filter.
-Search Files and Find Files show their results in a QuickTable; see the
-[results table](../search.md#results-table) from the user's side.
+The [UI Demos](ui-demos.md) show their results in a QuickTable; see their
+[results table](ui-demos.md#results-table) from the user's side.
 
 | Key                          | Effect                                                 |
 | ---------------------------- | ------------------------------------------------------ |
@@ -503,7 +503,7 @@ Search Files and Find Files show their results in a QuickTable; see the
 
 <figure class="product-shot" markdown>
   ![Search Files Panel with patterns, match modes and actions](../assets/royifilemanager-search-files-panel.png)
-  <figcaption>The Search Files Panel.</figcaption>
+  <figcaption>The Panel of Search files (UI Demo).</figcaption>
 </figure>
 
 A Panel docks across the main window above the status bar. It holds operation

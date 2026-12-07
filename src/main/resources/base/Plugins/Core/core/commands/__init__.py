@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from core.commands.util import get_program_files, get_program_files_x86, \
 	is_hidden
-from core.fileoperations import CopyFiles, MoveFiles
+from core.fileoperations import CopyFiles, MoveFiles, without_descendants
 from core.os_ import open_terminal_in_directory, open_native_file_manager, \
 	get_popen_kwargs_for_opening
 from core.util import listdir_absolute, is_parent
@@ -12,6 +12,7 @@ from fman import *
 from fman.fs import exists, touch, is_dir, delete, samefile, \
 	iterdir, resolve, prepare_copy, prepare_move, prepare_delete, \
 	FileSystem, prepare_trash, query, makedirs, notify_file_added
+from fman.impl import views
 from fman.impl.plugins.key_bindings import get_shortcuts_for_command
 from fman.impl.product import APP_NAME
 from fman.impl.util.qt.thread import run_in_main_thread
@@ -211,6 +212,9 @@ class GoUp(DirectoryPaneCommand):
 
 def go_up(pane):
 	path_before = pane.get_path()
+	if views.is_view(path_before):
+		_leave_view(pane, path_before)
+		return
 	scheme, path = splitscheme(path_before)
 	if scheme == 'file://' and re.fullmatch('[A-Za-z]:/?', path):
 		parent_dir = _get_volumes_url()
@@ -236,6 +240,26 @@ def go_up(pane):
 		pane.set_path(parent_dir, callback)
 	except FileNotFoundError:
 		pass
+
+def _leave_view(pane, url):
+	"""Go Up from a search result: back to its input, with that location's Filter Bar
+	text and cursor as they were when the search began (Done/FSPaneArch005.md)."""
+	try:
+		parent, filter_text, cursor = views.parent_of(url)
+	except FileNotFoundError:
+		parent, filter_text, cursor = None, '', None
+	parent = parent or views.root_folder(url)
+	if not parent:
+		return
+	def restore():
+		if filter_text:
+			pane._widget.set_filter_text(filter_text)
+		if cursor:
+			try:
+				pane.place_cursor_at(cursor)
+			except ValueError:
+				pass
+	pane.set_path(parent, restore)
 
 class Open(DirectoryPaneCommand):
 	category = 'File'
@@ -614,6 +638,8 @@ def _find_extension_start(file_name, start=0):
 class _TreeCommand(DirectoryPaneCommand):
 	category = 'File'
 	_defer_preparation = False
+	# Whether the command takes search results (rows of a view://): only Copy, for now.
+	_takes_views = False
 	def __call__(self, files=None, dest_dir=None):
 		if files is None:
 			files = self.get_chosen_files()
@@ -621,8 +647,19 @@ class _TreeCommand(DirectoryPaneCommand):
 		else:
 			# This for instance happens in Drag and Drop operations.
 			src_dir = None
+		if views.is_view(src_dir or '') or any(views.is_view(url) for url in files):
+			if not self._takes_views:
+				show_alert(views.READ_ONLY)
+				return
+			files = _view_targets(files)
+			if files is None:
+				return
+			src_dir = None
 		if dest_dir is None:
 			dest_dir = _get_opposite_pane(self.pane).get_path()
+		if views.is_view(dest_dir):
+			show_alert('A search result is not a folder. Choose a folder to %s the files to.' % self._verb())
+			return
 		proceed = self._confirm_tree_operation(files, dest_dir, src_dir)
 		if proceed:
 			dest_dir, dest_name = proceed
@@ -765,6 +802,26 @@ def _get_opposite_pane(pane):
 	panes = pane.window.get_panes()
 	return panes[(panes.index(pane) + 1) % len(panes)]
 
+def _view_targets(urls):
+	"""The files of search-result rows, each once (several lines of one file are one
+	file), without those inside a chosen folder (copied with it); None after an alert
+	when there are none or two share a name, ignoring case: both would land in one folder."""
+	files = without_descendants(views.targets(urls))
+	if not files:
+		show_alert('The chosen files are no longer in the search result.')
+		return None
+	names = {}
+	for url in files:
+		names.setdefault(url_basename(url).casefold(), []).append(url)
+	clashes = [group for group in names.values() if len(group) > 1]
+	if clashes:
+		lines = [as_human_readable(url) for group in clashes[:5] for url in group]
+		more = len(clashes) - 5
+		show_alert('These files have the same name and would overwrite each other. Nothing was copied.\n\n' +
+			'\n'.join(lines) + ('\n... and %d more names' % more if more > 0 else ''))
+		return None
+	return files
+
 def _from_human_readable(path_or_url, dest_dir, src_dir):
 	try:
 		splitscheme(path_or_url)
@@ -789,6 +846,7 @@ def _split(url):
 
 class Copy(_TreeCommand):
 	_defer_preparation = True
+	_takes_views = True
 	def _call(self, files, dest_dir, dest_name=None):
 		submit_task(CopyFiles(files, dest_dir, dest_name))
 
@@ -1076,7 +1134,7 @@ class CopyFilePath(DirectoryPaneCommand):
 	aliases = ('Copy item(s) path',)
 
 	def __call__(self):
-		to_copy = self.get_chosen_files() or [self.pane.get_path()]
+		to_copy = _files_of_rows(self.get_chosen_files()) or [_folder_of(self.pane.get_path())]
 		clipboard.clear()
 		clipboard.set_text('\n'.join(map(as_human_readable, to_copy)))
 		_report_clipboard_action('Copied', to_copy, ' to the clipboard', 'path')
@@ -1162,13 +1220,21 @@ class CopyFileName(DirectoryPaneCommand):
 	aliases = ('Copy item(s) name',)
 
 	def __call__(self):
-		files = self.get_chosen_files()
+		files = _files_of_rows(self.get_chosen_files())
 		if files:
 			clipboard.clear()
 			clipboard.set_text('\n'.join(map(url_basename, files)))
 			_report_clipboard_action('Copied', files, ' to the clipboard', 'name')
 	def is_visible(self):
 		return bool(self.get_chosen_files())
+
+def _files_of_rows(urls):
+	"""Search-result rows as their files, each once; other URLs as they are."""
+	return views.targets(urls) if any(views.is_view(url) for url in urls) else urls
+
+def _folder_of(url):
+	"""A search result's folder; other locations as they are."""
+	return views.root_folder(url) or url if views.is_view(url) else url
 
 def _report_clipboard_action(verb, files, suffix='', ftype='file'):
 	num = len(files)
@@ -1184,7 +1250,7 @@ def _report_clipboard_action(verb, files, suffix='', ftype='file'):
 class CopyToClipboard(DirectoryPaneCommand):
 	category = 'Clipboard'
 	def __call__(self):
-		files = self.get_chosen_files()
+		files = _files_of_rows(self.get_chosen_files())
 		if files:
 			clipboard.copy_files(files)
 			_report_clipboard_action('Copying', files)
@@ -1367,10 +1433,13 @@ def _hidden_file_filter(url):
 	return not is_hidden(path)
 
 def _snapshot_hidden_file_filter():
+	# A search result's Hidden toggle already decided which hidden entries it holds.
 	def predicate(listing, index):
-		return not listing.attributes_at(index) & 2
+		return listing.location.startswith(views.SCHEME) or not listing.attributes_at(index) & 2
 	def filter_indices(listing, order, check):
 		check()
+		if listing.location.startswith(views.SCHEME):
+			return order
 		return listing._without_attributes(order, 2)
 	predicate.filter_indices = filter_indices
 	return predicate
@@ -1647,7 +1716,10 @@ class HistoryListener(DirectoryPaneListener):
 		else:
 			self.pane.set_path(path)
 	def on_path_changed(self):
-		self._history.path_changed(self.pane.get_path())
+		path = self.pane.get_path()
+		# A search the strip shows enters history when it is kept.
+		if not views.is_pending(path):
+			self._history.path_changed(path)
 
 class History:
 	def __init__(self):
@@ -1671,6 +1743,8 @@ class History:
 			return
 		if self._ignore_next_path_change:
 			self._ignore_next_path_change = False
+			return
+		if 0 <= self._curr_path < len(self._paths) and self._paths[self._curr_path] == path:
 			return
 		self._curr_path += 1
 		del self._paths[self._curr_path:]
@@ -2041,7 +2115,50 @@ class Reload(DirectoryPaneCommand):
 	aliases = ('Reload', 'Refresh')
 
 	def __call__(self):
-		self.pane.reload()
+		url = self.pane.get_path()
+		if views.is_view(url):
+			# A search result reruns its chain; reloading a pane only redisplays it.
+			try:
+				views.REGISTRY.rerun(views.split(url)[0])
+			except (KeyError, FileNotFoundError):
+				self.pane.reload()
+		else:
+			self.pane.reload()
+
+# Commands that change files or need the pane's own folder (Done/FSPaneArch005.md):
+# search results are read-only in this slice; FSPaneArch006 adds Move, Rename and Delete.
+_VIEW_REFUSED = frozenset(('move', 'move_to_trash', 'delete_permanently', 'rename', 'cut', 'paste', 'paste_cut',
+	'create_directory', 'new_empty_file', 'create_and_edit_file', 'duplicate_file', 'pack', 'pack_here',
+	'unpack_archive', 'unpack_archive_to', 'symlink'))
+
+class SearchResultListener(DirectoryPaneListener):
+	def on_command(self, command_name, args):
+		if command_name in _VIEW_REFUSED and views.is_view(self.pane.get_path()):
+			return 'search_result_read_only', {}
+
+class SearchResultReadOnly(DirectoryPaneCommand):
+	category = 'File'
+	def __call__(self):
+		show_alert(views.READ_ONLY)
+	def is_visible(self):
+		return False
+
+class EditSearch(DirectoryPaneCommand):
+	category = 'Search'
+	aliases = ('Edit search', 'Edit the search of this result')
+
+	def __call__(self):
+		url = self.pane.get_path()
+		if not views.is_view(url):
+			show_status_message('Edit search works in a search result (Shift+F7 or Alt+F7).', timeout_secs=3)
+			return
+		try:
+			view = views.REGISTRY.get(views.split(url)[0])
+		except FileNotFoundError:
+			return
+		self.pane._widget.open_search_strip(view.step.kind, self.pane, view.number)
+	def is_visible(self):
+		return views.is_view(self.pane.get_path())
 
 class SwitchPanes(DirectoryPaneCommand):
 	category = 'View'
@@ -2131,6 +2248,13 @@ class SortByColumn(DirectoryPaneCommand):
 class RememberSortSettings(DirectoryPaneListener):
 	def before_location_change(self, url, sort_column='', ascending=True):
 		self._remember_curr_sort_column()
+		if views.is_view(url):
+			# A search result's sort lives with it for the session, not in Sort Settings.json.
+			try:
+				sort = views.REGISTRY.get(views.split(url)[0]).sort
+			except FileNotFoundError:
+				return
+			return None if sort is None else (url, sort[0], sort[1])
 		try:
 			# Consider: We're at zip:///foo.zip and go up. This moves us to
 			# zip:/// - which resolves to file:///. The sort settings will have
@@ -2151,6 +2275,9 @@ class RememberSortSettings(DirectoryPaneListener):
 	def _remember_curr_sort_column(self):
 		column, is_ascending = self.pane.get_sort_column()
 		url = self.pane.get_path()
+		if views.is_view(url):
+			views.REGISTRY.set_sort(views.split(url)[0], (column, is_ascending))
+			return
 		settings = load_json('Sort Settings.json', default={})
 		default = (self.pane.get_columns()[0], True)
 		if (column, is_ascending) == default:

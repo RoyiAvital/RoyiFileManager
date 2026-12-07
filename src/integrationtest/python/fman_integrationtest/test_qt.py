@@ -1353,6 +1353,26 @@ class QuickViewTextIT(QtIT):
 				session.close()
 		self.run_in_app(check)
 
+	def test_a_search_line_moves_to_its_match_and_prepares_find(self):
+		from fman.impl.quick_view_text import TextPreview, TextContent, convert_text
+		def check():
+			view = TextPreview(self.panes[0], self.window)
+			try:
+				content = TextContent('one\ntwo\nx = 1  # TODO later\nfour', 'sample.txt', 'utf-8', (), 34)
+				view.show_result(convert_text(content))
+				view.go_to_line(3, 'TODO', True)
+				cursor = view.browser.textCursor()
+				self.assertEqual((2, 'TODO'), (cursor.blockNumber(), cursor.selectedText()))
+				self.assertEqual('TODO', view.find_input.text())
+				self.assertTrue(view.case_sensitive.isChecked())
+				view.go_to_line(2)
+				self.assertEqual((1, 'two'), (view.browser.textCursor().blockNumber(), view.browser.textCursor().selectedText()))
+				view.go_to_line(9)
+				self.assertIn('Line 9 is beyond the preview', view.metadata.text())
+			finally:
+				view.deleteLater()
+		self.run_in_app(check)
+
 	def test_resources_are_denied_and_plain_text_stays_literal(self):
 		from fman.impl.quick_view_text import TextPreview, TextContent, convert_text
 		from PyQt5.QtCore import QByteArray, QUrl
@@ -5791,7 +5811,7 @@ class EverythingIT(QtIT):
 				self.assertEqual(visible | hidden, pane_registry.get_commands())
 				self.assertEqual(visible, {name for name in pane_registry.get_commands()
 					if pane_registry.is_command_visible(name, Mock())})
-				self.assertEqual(('Search file by Everything',),
+				self.assertEqual(('Find files (Everything)', 'Search file by Everything'),
 					pane_registry.get_command_aliases('search_file_by_everything'))
 				self.assertEqual(('Add folder to Everything database',),
 					pane_registry.get_command_aliases('add_folder_to_everything_database'))
@@ -11843,6 +11863,496 @@ class FavoritesManagerIT(QtIT):
 		self.open()
 		self.owner.invalidate()
 		self.closed()
+
+
+class SearchStripIT(QtIT):
+	"""The Search Strip and generated views (Done/FSPaneArch005.md) with the bundled fd and rg."""
+
+	def setUp(self):
+		from core import Name, Size, Modified, OpenDirectory
+		from core.fs.local import LocalFileSystem
+		from fman import DirectoryPane, Window
+		from fman.impl import views
+		from fman.impl.plugins.builtin import NullFileSystem, NullColumn
+		from fman.impl.plugins.command_registry import PaneCommandRegistry
+		from fman.impl.plugins.mother_fs import MotherFileSystem
+		from fman.impl.plugins.plugin import FileSystemWrapper
+		from fman.impl.widgets import MainWindow
+		from find_files.engine import resolve_engine as fd
+		from search_files.engine import resolve_engine as rg
+		from search_names.generator import GENERATOR as NAMES
+		from search_contents.generator import GENERATOR as CONTENTS
+		from pathlib import Path
+		from tempfile import TemporaryDirectory
+		from unittest.mock import Mock, patch
+		if not (Path(fd()).is_file() and Path(rg()).is_file()):
+			self.skipTest('The bundled fd.exe and rg.exe are unavailable')
+		temporary = TemporaryDirectory()
+		self.addCleanup(temporary.cleanup)
+		self.root = Path(temporary.name).resolve()
+		for name, text in (('a.cpp', 'TODO a\n'), ('b.cpp', 'nothing\n'), ('c.txt', 'TODO c\n'), ('sub/d.cpp', 'x\nTODO d\n')):
+			path = self.root / name
+			path.parent.mkdir(parents=True, exist_ok=True)
+			path.write_text(text)
+		self.registry = views.Registry()
+		self.addCleanup(self.join_runs)
+		for target in ('REGISTRY',):
+			patcher = patch.object(views, target, self.registry)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+		patcher = patch('fman.fs._get_mother_fs', side_effect=lambda: self.filesystem)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		saved = dict(views._generators)
+		self.addCleanup(lambda: (views._generators.clear(), views._generators.update(saved)))
+		views.register_generator(NAMES)
+		views.register_generator(CONTENTS)
+		self.errors = Mock()
+		self.filesystem = MotherFileSystem()
+		for backend in (LocalFileSystem(), NullFileSystem(), views.ViewFileSystem(self.registry)):
+			self.filesystem.add_child(backend.scheme, FileSystemWrapper(backend, self.filesystem, self.errors))
+		for column in (Name(), Size(), Modified(), NullColumn(), views.Line(), views.Text()):
+			self.filesystem.register_column(column.get_qualified_name(), column)
+		styles = Path(__file__).parents[3] / 'main/resources/base/styles.qss'
+		def prepare():
+			from core.commands import Copy, GoUp, MoveToTrash, Reload, SearchResultListener, SearchResultReadOnly
+			self.main = MainWindow(QApplication.instance(), Mock(), Mock(), self.filesystem, 'null://')
+			self.main.set_controller(Mock(handle_shortcut=Mock(return_value=False),
+				handle_nonexistent_shortcut=Mock(return_value=False)))
+			self.main.setStyleSheet(styles.read_text())
+			registry = PaneCommandRegistry(self.errors, Mock())
+			for name, command in (('open_directory', OpenDirectory), ('go_up', GoUp), ('reload', Reload),
+					('copy', Copy), ('move_to_trash', MoveToTrash), ('search_result_read_only', SearchResultReadOnly)):
+				registry.register_command(name, command)
+			window = Window(self.main, Mock())
+			self.panes = [DirectoryPane(window, self.main.add_pane(), registry) for index in range(2)]
+			for pane in self.panes:
+				pane._add_listener(SearchResultListener(pane))
+			window._panes = self.panes
+			self.main.resize(1000, 700)
+			self.main.show()
+			self.main.activateWindow()
+		self.run_in_app(prepare)
+		self.addCleanup(self.close_window)
+		self.pane, self.widget = self.panes[0], self.panes[0]._widget
+		for pane in self.panes:
+			self.navigate(pane, self.root)
+
+	def close_window(self):
+		def close():
+			for pane in self.panes:
+				pane._widget._model.shutdown()
+			self.main.close()
+		self.run_in_app(close)
+		self.run_in_app(self.main.deleteLater)
+		self.errors.report.assert_not_called()
+
+	def join_runs(self):
+		# A stopped run's fd or rg may still be exiting: the root can't be deleted before.
+		import re
+		from threading import enumerate as threads
+		for view in self.registry.views().values():
+			if view.run is not None:
+				view.run.stop()
+		for thread in threads():
+			if re.fullmatch(r'view-\d+', thread.name):
+				thread.join(5)
+
+	def navigate(self, pane, path):
+		from fman.url import as_url
+		loaded = Event()
+		pane.set_path(as_url(str(path)), callback=loaded.set)
+		self.assertTrue(loaded.wait(5))
+		self.drain_model(pane._widget._model)
+
+	def wait_until(self, condition, message, timeout=10):
+		from time import monotonic, sleep
+		deadline = monotonic() + timeout
+		while monotonic() < deadline:
+			if self.run_in_app(condition):
+				return
+			sleep(.02)
+		self.fail(message)
+
+	def strip(self, kind='names', widget=None):
+		widget = widget or self.widget
+		return self.run_in_app(widget.open_search_strip, kind, self.pane if widget is self.widget else self.panes[1])
+
+	def type(self, strip, text):
+		self.run_in_app(strip.query.set_text, text)
+
+	def key(self, strip, key, modifiers=Qt.NoModifier):
+		from PyQt5.QtTest import QTest
+		self.run_in_app(QTest.keyClick, strip.query, key, modifiers)
+
+	def labels(self, widget=None):
+		widget = widget or self.widget
+		def read():
+			source = widget._model.sourceModel()
+			listing = source._displayed
+			return sorted(listing.display_name_at(entry) for entry in source._visible)
+		return self.run_in_app(read)
+
+	def settled_view(self, widget=None, count=None):
+		from fman.impl.views import COMPLETE, is_view, split
+		widget = widget or self.widget
+		def done():
+			location = widget.get_location()
+			if not is_view(location):
+				return False
+			view = self.registry.get(split(location)[0])
+			source = widget._model.sourceModel()
+			return view.run is None and view.status == COMPLETE and source._displayed is view.listing and \
+				(count is None or len(source._visible) == count)
+		self.wait_until(done, 'The view did not settle')
+		return widget.get_location()
+
+	def test_names_stream_into_the_pane_and_enter_keeps_the_step(self):
+		strip = self.strip()
+		self.type(strip, 'cpp')
+		location = self.settled_view(count=3)
+		self.assertEqual(['a.cpp', 'b.cpp', 'sub\\d.cpp'], self.labels())
+		number = int(location.rsplit('/', 1)[-1])
+		self.assertFalse(self.registry.get(number).kept)
+		self.key(strip, Qt.Key_Return)
+		self.assertIsNone(self.run_in_app(self.widget.get_search_strip))
+		self.assertTrue(self.registry.get(number).kept)
+		self.assertEqual('%s \u203a fd cpp \u00b7 3 items' % self.root, self.run_in_app(self.widget._location_bar.text))
+
+	def test_escape_returns_home_with_its_filter_text_and_cursor(self):
+		from fman.url import as_url
+		self.run_in_app(self.widget.set_filter_text, 'txt')
+		self.wait_until(lambda: len(self.widget._model.sourceModel()._visible) == 1, 'Filter not applied')
+		self.run_in_app(self.widget.place_cursor_at, as_url(str(self.root / 'c.txt')))
+		strip = self.strip()
+		self.type(strip, 'cpp')
+		location = self.settled_view(count=3)
+		self.key(strip, Qt.Key_Escape)
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(self.root)) and
+			self.widget.get_file_under_cursor() == as_url(str(self.root / 'c.txt')), 'Not back home')
+		self.assertEqual('txt', self.run_in_app(self.widget.get_filter_text))
+		self.assertIsNone(self.run_in_app(self.widget.get_search_strip))
+		with self.assertRaises(FileNotFoundError):
+			self.registry.get(int(location.rsplit('/', 1)[-1]))
+
+	def test_contents_searches_the_shown_items_of_a_view(self):
+		strip = self.strip()
+		self.type(strip, 'cpp')
+		names = self.settled_view(count=3)
+		self.key(strip, Qt.Key_Return)
+		strip = self.strip('contents')
+		self.assertEqual('shown', strip.scope)
+		self.type(strip, 'TODO')
+		lines = self.settled_view(count=2)
+		self.assertNotEqual(names, lines)
+		self.assertEqual(['a.cpp', 'sub\\d.cpp'], self.labels())
+		self.key(strip, Qt.Key_Return)
+		self.assertIn('\u203a fd cpp \u203a rg TODO', self.run_in_app(self.widget._location_bar.text))
+		self.assertEqual(['core.Name', 'fman.impl.views.Line', 'fman.impl.views.Text'], self.run_in_app(self.widget.get_columns))
+		# The strip closed: the kept step no longer holds its expanded items.
+		self.assertIsNone(self.registry.get(int(lines.rsplit('/', 1)[-1])).input.capture._items)
+
+	def test_zero_shown_items_stay_the_scope_and_a_refused_line_keeps_nothing(self):
+		self.run_in_app(self.widget.set_filter_text, 'zzz')
+		self.wait_until(lambda: len(self.widget._model.sourceModel()._visible) == 0, 'Filter not applied')
+		strip = self.strip('contents')
+		self.assertEqual('shown', strip.scope)
+		self.type(strip, 'TODO')
+		self.key(strip, Qt.Key_Return)
+		self.assertIs(strip, self.run_in_app(self.widget.get_search_strip))
+		self.assertEqual(('No items to search', None), self.run_in_app(lambda: (strip.status.text(), strip.pending)))
+		# A result of the folder, then a refused scope: Enter keeps nothing.
+		self.run_in_app(strip.set_scope, 'folder')
+		self.run_in_app(strip.run, True)
+		preview = self.settled_view(count=3)
+		self.run_in_app(strip.set_scope, 'shown')
+		self.key(strip, Qt.Key_Return)
+		self.assertIs(strip, self.run_in_app(self.widget.get_search_strip))
+		self.assertFalse(self.registry.get(int(preview.rsplit('/', 1)[-1])).kept)
+		self.assertEqual('No items to search', self.run_in_app(strip.status.text))
+
+	def test_items_of_a_running_result_are_searched_once_it_has_finished(self):
+		from threading import Event
+		from fman.impl import views
+		from fman.url import as_url
+		release = Event()
+		self.addCleanup(release.set)
+		class Held:
+			kind = 'names'
+			def run(self, request, sink):
+				sink.add_paths(['a.cpp'])
+				while not release.wait(.01):
+					sink.check()
+				sink.add_paths(['c.txt', 'sub\\d.cpp'])
+		number = self.registry.create(views.Step('names', 'held'), views.Input(str(self.root)), as_url(str(self.root)))
+		self.registry.keep(number)
+		self.registry.start(number, generator=Held())
+		location = views.SCHEME + str(number)
+		self.pane.set_path(location)
+		source = lambda: self.widget._model.sourceModel()
+		self.wait_until(lambda: self.widget.get_location() == location and len(source()._visible) == 1, 'No first rows')
+		strip = self.strip('contents')
+		self.assertEqual('shown', strip.scope)
+		self.type(strip, 'TODO')
+		self.wait_until(lambda: 'still running' in strip.status.text(), 'Not refused while running')
+		release.set()
+		view = self.registry.get(number)
+		self.wait_until(lambda: view.run is None and source()._displayed is view.listing, 'Not finished')
+		# Not the one row the strip saw when it opened: all three.
+		self.assertTrue(self.run_in_app(strip.run))
+		self.settled_view(count=3)
+		self.assertEqual(['a.cpp', 'c.txt', 'sub\\d.cpp'], self.labels())
+
+	def test_selected_items_are_read_in_the_pane_order(self):
+		from fman.url import as_url
+		self.run_in_app(self.widget.select, [as_url(str(self.root / name)) for name in ('c.txt', 'a.cpp')])
+		strip = self.strip('contents')
+		self.run_in_app(strip.set_scope, 'selected')
+		self.type(strip, 'TODO')
+		self.settled_view(count=2)
+		self.assertEqual(['a.cpp', 'c.txt'], self.labels())
+		self.key(strip, Qt.Key_Escape)
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(self.root)), 'Not back home')
+		# Every row, the folder included: one range.
+		self.run_in_app(self.widget.select_all)
+		strip = self.strip('contents')
+		self.run_in_app(strip.set_scope, 'selected')
+		self.type(strip, 'TODO')
+		self.settled_view(count=3)
+		self.assertEqual(['a.cpp', 'c.txt', 'sub\\d.cpp'], self.labels())
+
+	def test_ctrl_enter_keeps_the_result_in_the_other_pane(self):
+		from fman.url import as_url
+		strip = self.strip()
+		self.type(strip, 'txt')
+		location = self.settled_view(count=1)
+		self.key(strip, Qt.Key_Return, Qt.ControlModifier)
+		other = self.panes[1]._widget
+		self.wait_until(lambda: other.get_location() == location, 'Not shown in the other pane')
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(self.root)), 'Not back home')
+		self.assertEqual(['c.txt'], self.labels(other))
+
+	def test_toggles_tokens_and_the_sheet_edit_one_query(self):
+		from PyQt5.QtWidgets import QLineEdit
+		strip = self.strip()
+		self.key(strip, Qt.Key_H, Qt.AltModifier)
+		self.assertTrue(self.run_in_app(lambda: strip.states['names']['hidden']))
+		self.type(strip, 'cpp hidden:off')
+		self.assertFalse(self.run_in_app(strip.effective, 'hidden'))
+		self.assertFalse(self.run_in_app(lambda: strip.toggle_buttons['hidden'].isChecked()))
+		self.key(strip, Qt.Key_Space, Qt.ControlModifier)
+		self.assertTrue(self.run_in_app(strip.sheet.isVisible))
+		def edit_extensions():
+			field = strip.sheet.fields['ext'][1]
+			self.assertIsInstance(field, QLineEdit)
+			field.setText('cpp')
+			field.textEdited.emit('cpp')
+			return strip.query.text()
+		self.assertEqual('cpp hidden:off ext:cpp', self.run_in_app(edit_extensions))
+		self.type(strip, 'cpp type:zz')
+		self.assertIn('Type is one of', self.run_in_app(strip.status.text))
+
+	def test_the_sheet_keeps_the_keyboard_and_shows_the_focused_fields_syntax(self):
+		from PyQt5.QtTest import QTest
+		from PyQt5.QtWidgets import QApplication
+		strip = self.strip()
+		self.type(strip, 'ext:md mod:<7y')
+		self.key(strip, Qt.Key_Space, Qt.ControlModifier)
+		sheet = strip.sheet
+		def press(key, count=1):
+			for _ in range(count):
+				QTest.keyClick(QApplication.focusWidget(), key)
+			focus = QApplication.focusWidget()
+			return sheet.current, sheet.syntax.name, focus is sheet.fields[sheet.current][1]
+		self.assertEqual(('mode', 'mode', True), self.run_in_app(press, Qt.Key_Tab, 0))
+		self.assertEqual(('mod', 'mod', True), self.run_in_app(press, Qt.Key_Tab, 6))
+		def states():
+			return sheet.tokens['ext'].property('state'), sheet.tokens['mod'].property('state'), \
+				sheet.fields['mod'][1].property('error'), sheet.syntax.error
+		ext, mod, error, reason = self.run_in_app(states)
+		self.assertEqual(('set', 'error', True), (ext, mod, error))
+		self.assertIn('mod:<7y cannot be read', reason)
+		# Tab goes round the fields: it never leaves the sheet.
+		self.assertEqual(('links', 'links', True), self.run_in_app(press, Qt.Key_Backtab, 7))
+		self.assertEqual(('mode', 'mode', True), self.run_in_app(press, Qt.Key_Tab))
+		self.run_in_app(press, Qt.Key_Escape)
+		self.assertFalse(self.run_in_app(sheet.isVisible))
+		self.assertTrue(self.run_in_app(strip.query.hasFocus))
+		# Switching the mode, the focus in the sheet, rebuilds it with that mode's options.
+		self.key(strip, Qt.Key_Space, Qt.ControlModifier)
+		self.run_in_app(strip.switch, 'contents')
+		self.assertEqual((True, True, True, False, True), self.run_in_app(lambda: (strip.isVisible(),
+			sheet.isVisible(), 'name' in sheet.fields, 'links' in sheet.fields, sheet.isAncestorOf(QApplication.focusWidget()))))
+
+	def test_tab_reaches_the_buttons_and_space_presses_them(self):
+		from PyQt5.QtTest import QTest
+		from PyQt5.QtWidgets import QApplication
+		strip = self.strip()
+		def press(key, count=1):
+			for _ in range(count):
+				QTest.keyClick(QApplication.focusWidget(), key)
+			return QApplication.focusWidget()
+		# A token offered: Tab completes it.
+		self.run_in_app(QTest.keyClicks, strip.query, 'cpp ex')
+		self.wait_until(strip.completer.isVisible, 'No token offered')
+		self.run_in_app(press, Qt.Key_Tab)
+		self.assertEqual('cpp ext:', self.run_in_app(strip.query.text))
+		# None offered: Tab moves on, in reading order, and Space presses the button.
+		self.assertIs(strip.sheet_button, self.run_in_app(press, Qt.Key_Tab))
+		mode = self.run_in_app(lambda: strip.state['mode'])
+		self.assertIs(strip.mode_button, self.run_in_app(press, Qt.Key_Tab))
+		self.run_in_app(press, Qt.Key_Space)
+		self.assertNotEqual(mode, self.run_in_app(lambda: strip.state['mode']))
+		recursive = self.run_in_app(strip.effective, 'recursive')
+		self.assertIs(strip.toggle_buttons['recursive'], self.run_in_app(press, Qt.Key_Tab, 2))
+		self.run_in_app(press, Qt.Key_Space)
+		self.assertNotEqual(recursive, self.run_in_app(strip.effective, 'recursive'))
+		# Shift+Tab goes back, round the strip: never out of it.
+		self.assertIs(strip.query, self.run_in_app(press, Qt.Key_Backtab, 4))
+		self.assertIs(strip.kind_button, self.run_in_app(press, Qt.Key_Backtab))
+		# Typing on a button types in the query; Esc returns to it.
+		self.assertIs(strip.query, self.run_in_app(press, Qt.Key_X))
+		self.assertEqual('cpp ext:x', self.run_in_app(strip.query.text))
+		self.run_in_app(press, Qt.Key_Tab)
+		self.assertIs(strip.query, self.run_in_app(press, Qt.Key_Escape))
+		self.assertTrue(self.run_in_app(strip.isVisible))
+
+	def test_a_new_query_reuses_the_pending_view_and_stop_keeps_rows(self):
+		strip = self.strip()
+		self.type(strip, 'cpp')
+		first = self.settled_view(count=3)
+		self.type(strip, 'txt')
+		second = self.settled_view(count=1)
+		self.assertEqual(first, second)
+		self.assertEqual(['c.txt'], self.labels())
+
+	def test_another_root_makes_a_new_pending_view_and_tokens_alone_run(self):
+		self.navigate(self.panes[1], self.root / 'sub')
+		strip = self.strip()
+		self.type(strip, 'ext:cpp')
+		first = self.settled_view(count=3)
+		# The other pane's folder: a row's target is its label joined to the view's root.
+		self.run_in_app(strip.set_scope, 'other')
+		second = self.settled_view(count=1)
+		self.assertNotEqual(first, second)
+		self.assertEqual(['d.cpp'], self.labels())
+
+	def keep(self, kind, query, count):
+		# Enter runs and keeps; Contents on a folder runs only on Enter.
+		strip = self.strip(kind)
+		self.type(strip, query)
+		self.key(strip, Qt.Key_Return)
+		return self.settled_view(count=count)
+
+	def test_go_up_returns_to_the_input_with_its_filter_text_and_cursor(self):
+		from fman.url import as_url
+		self.run_in_app(self.widget.set_filter_text, 'cpp')
+		self.wait_until(lambda: len(self.widget._model.sourceModel()._visible) == 2, 'Filter not applied')
+		cursor = as_url(str(self.root / 'b.cpp'))
+		self.run_in_app(self.widget.place_cursor_at, cursor)
+		self.keep('contents', 'nothing', 1)
+		self.assertEqual(['b.cpp'], self.labels())
+		self.pane.run_command('go_up')
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(self.root)) and
+			self.widget.get_file_under_cursor() == cursor, 'Go Up did not return to the input')
+		self.assertEqual('cpp', self.run_in_app(self.widget.get_filter_text))
+
+	def test_reload_reruns_the_search(self):
+		self.keep('names', 'cpp', 3)
+		(self.root / 'e.cpp').write_text('')
+		self.pane.run_command('reload')
+		self.settled_view(count=4)
+		self.assertIn('e.cpp', self.labels())
+
+	def test_the_status_bar_marks_a_result_and_totals_it_from_its_table(self):
+		from fman.impl.status_bar import calculate_status_snapshot
+		self.keep('names', 'cpp', 3)
+		self.run_in_app(self.widget.select_all)
+		snapshot = self.run_in_app(self.widget.get_status_snapshot)
+		summary = calculate_status_snapshot(snapshot, None, 5000, lambda: False)
+		size = sum((self.root / name).stat().st_size for name in ('a.cpp', 'b.cpp', 'sub/d.cpp'))
+		self.assertEqual('Search result: fd cpp', snapshot.view.title)
+		self.assertEqual((0, 3, size, True), summary[:4])
+		self.assertEqual((0, 3, size), summary[6:9])
+		self.assertIsNotNone(summary.free_bytes)
+		# Contents on its shown items: lines, each file once.
+		self.keep('contents', 'TODO', 2)
+		summary = calculate_status_snapshot(self.run_in_app(self.widget.get_status_snapshot), None, 5000, lambda: False)
+		self.assertEqual((2, 2), (summary.line_count, summary.file_count))
+
+	def test_commands_that_change_files_refuse_in_a_view(self):
+		from fman.impl.views import READ_ONLY
+		from unittest.mock import patch
+		self.keep('names', 'cpp', 3)
+		with patch('core.commands.show_alert') as alert:
+			self.pane.run_command('move_to_trash')
+		alert.assert_called_once_with(READ_ONLY)
+		self.assertTrue((self.root / 'a.cpp').exists())
+
+	def test_copy_from_lines_copies_each_file_once_and_refuses_same_names(self):
+		from unittest.mock import patch
+		destination = self.root.parent / (self.root.name + '-out')
+		destination.mkdir()
+		self.addCleanup(lambda: __import__('shutil').rmtree(destination, ignore_errors=True))
+		self.navigate(self.panes[1], destination)
+		(self.root / 'a.cpp').write_text('TODO 1\nTODO 2\n')
+		self.keep('contents', 'TODO', 4)
+		self.run_in_app(self.widget.select_all)
+		with patch('fman.show_prompt', return_value=(str(destination), True)), \
+				patch('core.commands.submit_task', side_effect=lambda task: task()):
+			self.pane.run_command('copy')
+		self.assertEqual(['a.cpp', 'c.txt', 'd.cpp'], sorted(path.name for path in destination.iterdir()))
+		for path in destination.iterdir():
+			path.unlink()
+		(self.root / 'sub' / 'c.txt').write_text('TODO again\n')
+		self.pane.run_command('reload')
+		self.settled_view(count=5)
+		self.run_in_app(self.widget.select_all)
+		with patch('core.commands.show_alert') as alert, patch('fman.show_prompt') as prompt:
+			self.pane.run_command('copy')
+		prompt.assert_not_called()
+		self.assertIn('same name', alert.call_args[0][0])
+		self.assertEqual([], list(destination.iterdir()))
+
+	def test_lines_of_one_file_show_its_path_once(self):
+		from PyQt5.QtCore import Qt as QtCore
+		from fman.url import as_url
+		(self.root / 'a.cpp').write_text('TODO 1\nTODO 2\n')
+		self.keep('contents', 'TODO', 4)
+		def names():
+			model = self.widget._model
+			return [model.index(row, 0).data(QtCore.DisplayRole) for row in range(model.rowCount())]
+		self.assertEqual(['a.cpp', '\u00b7', 'c.txt', 'sub\\d.cpp'], self.run_in_app(names))
+		# Only the Text column of lines paints in Python (its match marks), and only there.
+		view = self.widget._file_view
+		self.assertIs(view._highlights, self.run_in_app(view.itemDelegateForColumn, 2))
+		self.pane.run_command('go_up')
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(self.root)), 'Go Up did not return')
+		self.assertIsNone(self.run_in_app(view.itemDelegateForColumn, 2))
+
+	def test_lines_give_their_text_the_room_and_leave_folder_widths_alone(self):
+		from fman.impl.widgets import LINES_NAME_SHARE
+		from fman.url import as_url
+		widget, view = self.widget, self.widget._file_view
+		def remember(widths):
+			for index, width in enumerate(widths):
+				view.setColumnWidth(index, width)
+			return widget.get_column_widths_by_name()
+		remembered = self.run_in_app(remember, [250, 80])
+		self.keep('contents', 'TODO', 3)
+		def layout():
+			return [view.columnWidth(index) for index in range(3)], view._get_width_excl_scrollbar()
+		(name, line, text), available = self.run_in_app(layout)
+		self.assertEqual(int(available * LINES_NAME_SHARE), name)
+		self.assertGreaterEqual(name + line + text, available)
+		# A wider pane gives its spare width to Text; the result's widths aren't remembered.
+		self.run_in_app(lambda: self.main.resize(self.main.width() + 200, self.main.height()))
+		self.wait_until(lambda: layout()[0][2] >= text + 100, 'Text did not get the spare width')
+		self.assertEqual(name, self.run_in_app(layout)[0][0])
+		self.assertEqual(remembered, self.run_in_app(widget.get_column_widths_by_name))
+		self.pane.run_command('go_up')
+		self.wait_until(lambda: widget.get_location() == as_url(str(self.root)), 'Go Up did not return')
+		self.assertEqual([250, 80], self.run_in_app(lambda: [view.columnWidth(index) for index in range(2)]))
 
 
 def setUpModule():

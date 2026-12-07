@@ -1,2 +1,3 @@
-# Key binding for Search files with ripgrep; see the Core plug-in's Key Bindings.yaml for the format.
-- {keys: [Alt+F7], command: search_files}
+# Key binding for Search files (rg), the Search Strip's Contents; see the Core plug-in's Key Bindings.yaml for the format.
+# The Search files (UI Demo) form (search_files) keeps no default key; bind it here to use it.
+- {keys: [Alt+F7], command: search_contents}

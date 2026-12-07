@@ -19,6 +19,9 @@ from PyQt5.QtWidgets import QWidget, QMainWindow, QSplitter, QStatusBar, \
 	QFrame, QSizePolicy, QProgressDialog, QProgressBar
 from PyQt5 import sip
 
+# A search result's lines: the Name column's share of the pane's width when it loads.
+LINES_NAME_SHARE = 0.3
+
 class Application(QApplication):
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
@@ -69,6 +72,8 @@ class DirectoryPaneWidget(QWidget):
 		self._controller = controller
 		self._model.location_changed.connect(self._on_location_changed)
 		self._model.location_loaded.connect(self._on_location_loaded)
+		# A view's status (running, stopped, ...) changes with its publications.
+		self._model.all_rows_loaded.connect(self._on_rows_loaded)
 		self._location_bar.clicked.connect(
 			lambda: self.location_bar_clicked.emit(self)
 		)
@@ -78,6 +83,7 @@ class DirectoryPaneWidget(QWidget):
 		self._hidden_files_shown = False
 		self._status_tracking = False
 		self._column_widths_by_name = {}
+		self._search_strip = None
 	def resizeEvent(self, e):
 		super().resizeEvent(e)
 		self._filter_bar.reposition()
@@ -216,13 +222,63 @@ class DirectoryPaneWidget(QWidget):
 	def is_filtering(self):
 		return self._filter_bar.is_active()
 	@run_in_main_thread
+	def get_filter_text(self):
+		return self._filter_bar.text()
+	@run_in_main_thread
+	def set_filter_text(self, text):
+		self._filter_bar.set_text(text)
+	@run_in_main_thread
+	def open_search_strip(self, kind, pane, edit=None):
+		"""Show the Search Strip in place of the location bar (Done/FSPaneArch005.md); `edit`
+		is a view whose step it edits. An open strip switches to `kind`."""
+		from fman.impl.view.search_strip import SearchStrip
+		strip = self._search_strip
+		if strip is None:
+			strip = self._search_strip = SearchStrip(self, pane, kind, edit)
+			self.layout().replaceWidget(self._location_bar, strip)
+			self._location_bar.hide()
+			strip.show()
+		else:
+			strip.switch(kind)
+		strip.query.setFocus()
+		return strip
+	@run_in_main_thread
+	def close_search_strip(self, strip):
+		if strip is not self._search_strip:
+			return
+		self._search_strip = None
+		self.layout().replaceWidget(strip, self._location_bar)
+		self._location_bar.show()
+		strip.hide()
+		for widget in (strip.completer, strip.sheet, strip):
+			widget.deleteLater()
+		self._refresh_location_bar()
+		self._file_view.setFocus()
+	def get_search_strip(self):
+		return self._search_strip
+	@run_in_main_thread
 	def publish_filter_count(self):
 		self._filter_bar.publish_count()
 	def set_hidden_files_shown(self, value):
 		self._hidden_files_shown = value
 		self.status_changed.emit()
 	def get_status_snapshot(self):
-		from fman.impl.status_bar import free_space_path
+		from fman.impl.status_bar import ViewStatus, free_space_path
+		from fman.impl import views
+		location = self._model.get_location()
+		if views.is_view(location):
+			# A search result: totals from its table, in place of a query per file.
+			try:
+				view = views.REGISTRY.get(views.split(location)[0])
+			except FileNotFoundError:
+				view = None
+			if view is not None:
+				source = self._model.sourceModel()
+				listing = source._displayed
+				visible = array('I', source._visible) if listing is not None else array('I')
+				return PaneStatusSnapshot(location, (), True, self._hidden_files_shown, view.input.root,
+					ViewStatus(views.status_title(view), view.step.rows == views.LINES, listing, visible,
+						self._file_view.marked_entries(visible)))
 		selected_urls = set(self.get_selected_files())
 		entries = self._model.get_status_entries(selected_urls)
 		location = self._model.get_location()
@@ -274,7 +330,10 @@ class DirectoryPaneWidget(QWidget):
 		return [self._file_view.columnWidth(index) for index in range(self._model.columnCount() - 1)]
 	@run_in_main_thread
 	def get_column_widths_by_name(self):
-		self._column_widths_by_name.update(zip(self.get_columns(), self.get_column_widths()))
+		from fman.impl.views import is_view
+		# A search result's widths stay its own: folders keep the ones they remembered.
+		if not is_view(self._model.get_location()):
+			self._column_widths_by_name.update(zip(self.get_columns(), self.get_column_widths()))
 		return dict(self._column_widths_by_name)
 	@run_in_main_thread
 	def get_default_column_widths(self):
@@ -306,8 +365,7 @@ class DirectoryPaneWidget(QWidget):
 		def restore():
 			if sip.isdeleted(self) or sip.isdeleted(self._model) or self._model.sourceModel() is not new_model:
 				return
-			self._file_view.resizeColumnsToContents()
-			self._apply_column_widths()
+			self._size_columns()
 			self.select(selected, ignore_errors=True)
 			if cursor:
 				try:
@@ -347,14 +405,36 @@ class DirectoryPaneWidget(QWidget):
 	def _on_location_changed(self, url):
 		self._filter_bar.finish_selection()
 		self._filter_bar.close()
-		self._location_bar.setText(as_human_readable(url))
+		self._refresh_location_bar(url)
 		self.status_changed.emit()
+	def _refresh_location_bar(self, url=None):
+		from fman.impl.views import describe, is_view
+		url = self._model.get_location() if url is None else url
+		if is_view(url):
+			text = describe(url)
+			self._location_bar.setText(text)
+			self._location_bar.setToolTip(text)
+		elif url is not None:
+			self._location_bar.setText(as_human_readable(url))
+			self._location_bar.setToolTip('')
 	def _on_location_loaded(self, url):
 		if not self.get_file_under_cursor():
 			self.move_cursor_home()
+		self._size_columns()
+		self.location_changed.emit(self)
+	def _size_columns(self):
+		"""Fit the columns to the rows, then apply the widths remembered from folders. A search
+		result's lines instead give their Text the room (it loads before its rows stream in).
+		Either way, only this location's table changes."""
+		from fman.impl.views import TEXT_COLUMN
+		if self.get_columns()[-1:] == [TEXT_COLUMN]:
+			self._file_view.fit_lines(LINES_NAME_SHARE)
+			return
 		self._file_view.resizeColumnsToContents()
 		self._apply_column_widths()
-		self.location_changed.emit(self)
+	def _on_rows_loaded(self):
+		if self._model.get_location().startswith('view://'):
+			self._refresh_location_bar()
 
 class FilterBar(QFrame):
 	filter_changed = pyqtSignal(str, int, int)
@@ -389,6 +469,13 @@ class FilterBar(QFrame):
 		)
 	def is_active(self):
 		return self._active
+	def text(self):
+		"""The filter text; the selection preview's text is not it."""
+		session = self._selection_session
+		return session['text'] if session is not None else self._input.text()
+	def set_text(self, text):
+		self.finish_selection()
+		self._input.setText(text[:MAX_FILTER_LENGTH])
 	def begin_selection(self, selecting):
 		from fman.impl.model.listing import LatestJobs
 		self.finish_selection()

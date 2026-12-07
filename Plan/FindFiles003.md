@@ -18,7 +18,7 @@ implemented [Find Files 002](../Done/FindFiles002.md), not a new results widget.
 - **Why**: this design predates the Everything integration. The
   [Everything Plug-In](../Done/EverythingPlugIn.md) (0.11.0, `Ctrl+E`) already
   sends Everything's own syntax to a resident index. In
-  [FSPaneArch005](FSPaneArch005.md) P6, Everything becomes a step of virtual
+  [FSPaneArch007](FSPaneArch007.md) P6, Everything becomes a step of virtual
   folders: it runs on a pane's items or selection, opens its results in a pane
   and chains with other steps, like a pipe.
 - **Direction**: when resumed, revise this task into a new UI and UX for
@@ -30,7 +30,7 @@ implemented [Find Files 002](../Done/FindFiles002.md), not a new results widget.
   Everything's index does not cover removable drives, network shares or archives.
   A UI for Everything must say what it does in those locations.
 - **Not the Filter Bar's grammar**: the pane's column terms and its extended
-  mode are [Filter Files 003](FilterFiles003.md), as decided in FSPaneArch005.
+  mode are [Filter Files 003](FilterFiles003.md), as decided in FSPaneArch007.
 - **Schedule**: on hold until the operator resumes it.
 
 ## Task

@@ -1,0 +1,41 @@
+"""Names for the Search Strip (Done/FSPaneArch005.md): `fd` as a generator of views.
+
+The Find Files form (find_files) stays as it is, an example of the UI Elements;
+this package adapts its engine to generated views through host internals.
+"""
+
+from fman import DirectoryPaneCommand, show_alert
+from fman.impl.plugins.plugin import PluginService
+from fman.impl.views import Input, Step, open_view, register_generator, root_of, unregister_generator
+from search_names.generator import GENERATOR
+
+FLAT_OPTIONS = (('case', 'smart'), ('mode', 'glob'), ('pattern', ''), ('type', 'f'))
+
+
+class SearchNamesService(PluginService):
+	def start(self):
+		register_generator(GENERATOR)
+
+	def dispose(self):
+		unregister_generator(GENERATOR)
+
+
+class SearchNames(DirectoryPaneCommand):
+	category = 'Search'
+	aliases = ('Find files (fd)', 'Find files by name (fd)')
+
+	def __call__(self):
+		self.pane._widget.open_search_strip('names', self.pane)
+
+
+class FlatView(DirectoryPaneCommand):
+	category = 'Search'
+	aliases = ('Flat view', 'Show the files of all subfolders')
+
+	def __call__(self):
+		try:
+			root = root_of(self.pane.get_path())
+		except (ValueError, FileNotFoundError) as error:
+			show_alert(str(error))
+			return
+		open_view(self.pane, Step('names', '', 'folder', FLAT_OPTIONS), Input(root))

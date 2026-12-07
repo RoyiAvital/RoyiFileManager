@@ -45,27 +45,22 @@ there is no automatic undo. See [templates and limits](tools.md#batch-file-renam
 
 ## Find Large, Old Files
 
-1. Open the folder to search and press ++shift+f7++ for **Find files with fd**.
-2. Set **Name Pattern** to `*.log` in Glob mode, **Min** size to `100` Mega Bytes
-   and **End** date to `2026-09-30`. Enable **Recursive**, then Search.
-3. Sort results by Size or narrow the Modified column. On a path cell, press
-   ++ctrl+enter++ to open its folder and highlight that one file.
+1. Open the folder to search and press ++shift+f7++.
+2. Type `.log$ size:>100m mod:..2026-09-30` and press ++enter++.
+3. Sort the result by Size. ++enter++ opens a file; ++backspace++ returns to the folder.
 
 This finds logs of at least 100 MB modified on or before the chosen date.
-It does not mark all search results in the pane. See [Find with fd](search.md#find-with-fd).
+++f5++ copies the files of the result. See the [Search Strip](search.md#search-strip).
 
 ## Find And Edit Matching Content
 
-1. Open the project folder and press ++alt+f7++. Set File Name Pattern to
-   `*.ini` in Glob mode and Content Pattern to `fonts` in Literal mode.
-2. Enable **Recursive** and **Extended**, then Search. Narrow results using
-   Size, Date Modified or the text filter.
-3. Press ++ctrl+enter++ on a File Path cell. In the pane, use ++ctrl+q++ to
-   inspect the file. Close QuickView with ++ctrl+q++, then press ++f4++ to edit.
+1. Open the project folder and press ++shift+f7++. Type `ext:ini` and press ++enter++.
+2. Press ++alt+f7++: it searches the files shown. Type `fonts` and press ++enter++.
+3. Move to a line and press ++ctrl+q++: QuickView shows the file at that line.
+   Press ++f4++ to edit the file.
 
 Set up the [editor](configuration.md#text-editor-and-viewer) once before using F4.
-Search results show matching lines; navigating opens the file's folder, not an
-editor at that line. See [Search Files](search.md#search-files).
+The editor opens the file, not the line. See the [Search Strip](search.md#search-strip).
 
 ## Verify A Delivery
 
