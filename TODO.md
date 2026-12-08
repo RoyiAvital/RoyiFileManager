@@ -101,6 +101,15 @@
   measured end-to-end gain without responsiveness regressions: an A/B on `view.fd.*`, one million rows, broad
   patterns, `rg` Files and two panes at once.
   - Royi (2026-12-07): "in the long run we'll move all low level operations to Rust while the top level UI and API will be in Python."
+- [ ] CHANGE: Generated views: follow a Delete natively (Rust, `_items`), an opportunity from the implementation
+  review of [FSPaneArch006](Done/FSPaneArch006.md#rust-follow-up-removal-matching-and-table-compaction). One
+  removal operation on the immutable item table: match the removed paths on whole path parts, compact every column
+  together and filter the existing Name order, off the Qt thread with the GIL released. Python keeps the journal's
+  order, move verification, the checks before commands and Qt selection. With the Python span copy, a Delete of
+  1,000 files from 200,000 rows paints in 166–199 ms; the review's bounds leave about 96 ms of matching and copying.
+  Adopt it for under 100 ms with no marks and a pause of at most 17 ms with 1,000 marks, measured against the
+  Python version on contiguous and scattered removals, nested paths, lines of one file and case-only ambiguity.
+  - Royi (2026-12-08): "In future we'll move many operations to Rust and leave only the upper surface in Python."
 
 
 ## Performance

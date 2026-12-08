@@ -1,13 +1,22 @@
-# Find Files 003: `Everything` Style Query Syntax
+# Find Files 003: Find Files (Everything)
 
-Status: On hold; to be revised as a new UI and UX for Everything (operator,
-2026-12-05), see [Operator Direction](#operator-direction-2026-12-05). The design
-below is the earlier one, kept for the revision. Superseded status: Design;
-grammar decided (Everything syntax on new `Ctrl+Alt+F` commands,
-fuzzy retained on `Ctrl+F`). Open items 1-4 under Decision remain. Split from
+Status: Planned (2026-12-08): Task & Guidelines of the revision. The Initial
+Design follows [FSPaneArch006](../Done/FSPaneArch006.md), completed 2026-12-08. The third slice of P6 of
+[FSPaneArch007](FSPaneArch007.md), the grand plan. Superseded statuses: On hold,
+to be revised as a new UI and UX for Everything (operator, 2026-12-05); Design,
+grammar decided (Everything syntax on new `Ctrl+Alt+F` commands, fuzzy retained
+on `Ctrl+F`). The earlier design is kept below as
+[Earlier Design](#earlier-design-superseded). Split from
 `ExtendedQuicksearchUI.md`; the fzf operators for the existing fuzzy dialog are
 [Find Files 001](../Done/FindFiles001.md). Metadata-view integration builds on the
 implemented [Find Files 002](../Done/FindFiles002.md), not a new results widget.
+
+**Find files (Everything)** becomes a third mode of the
+[Search Strip](../docs/search.md#search-strip), beside Find files (`fd`) and
+Search files (`rg`), with the same experience: results stream into the pane as a
+search result you open, copy and search again. Everything stays the engine: the
+query is Everything's own syntax, and the options sheet is an assistant that
+writes it.
 
 ## Operator Direction (2026-12-05)
 
@@ -32,6 +41,135 @@ implemented [Find Files 002](../Done/FindFiles002.md), not a new results widget.
 - **Not the Filter Bar's grammar**: the pane's column terms and its extended
   mode are [Filter Files 003](FilterFiles003.md), as decided in FSPaneArch007.
 - **Schedule**: on hold until the operator resumes it.
+
+## Task & Guidelines
+
+- **Goal**: resumed by the operator, 2026-12-08: "Let's keep `FindFiles003.md` as
+  the Everything plan. It should have the same experience as `Find files (fd)`.
+  With this large sub menu which assists to utilize Everything's syntax. Of course
+  no need to create the engine ourself. Just utilize it coherently."
+  - **Operator decisions (2026-12-08)**:
+    - A third mode of the Search Strip; its results are a view, as those of `fd`
+      and `rg`.
+    - Everything is the engine. The query is Everything's syntax, sent as typed;
+      no parser or matcher of that syntax is written here.
+    - The options sheet (`Ctrl+Space`) is the assistant: a large sheet that offers
+      Everything's functions and writes them into the query, as the sheet of
+      [FSPaneArch005](../Done/FSPaneArch005.md) writes tokens.
+    - The sheet's layout is **B, two columns, help below**, of
+      [FindFiles003.html](FindFiles003.html) (operator, 2026-12-08): every field
+      is in view without scrolling, each row holds its field and the function it
+      writes, and the footer holds the focused field's help and forms.
+    - Command names: _Find_ matches names, _Search_ looks inside files. The
+      plug-in searches names and paths, so the mode is **Find files (Everything)**.
+    - `Ctrl+E` opens the strip mode, whose canonical name is
+      **Find files (Everything)**; every alias of the command, such as
+      "Search file by Everything", goes with it. The old dialog runs only from
+      Command Center, as **Find files (Everything) (UI Demo)**, without a key. It
+      keeps its limit of 1 to 1,000 rows, in one request: its QuickSearch window
+      is not as robust as the pane.
+    - A **root virtual folder**: the rows come from any indexed folder or drive.
+      Its root is **My Computer**, the location above the drives, as `/` is on
+      Linux (operator, 2026-12-08); the application already shows it as
+      `drives://`. **Name** (the file name) and **Folder** (its absolute
+      folder) are separate columns, beside Size and Modified. Created and
+      Attributes are optional columns, filled from Everything's reply.
+    - Up to **10,000 rows**, in 10 pages of 1,000 through the request's offset.
+      Beyond them the result says `limited`, with Everything's total.
+    - **Only the first step of a pipeline**: Everything has no list of items to
+      search. Its results are the input of later steps, such as Search files
+      (`rg`).
+  - **Smooth and fast** (operator, 2026-12-07) holds as for `fd`: results stream
+    without stalls and Stop is immediate.
+- **Scope**:
+  - **Included**:
+    - The mode: `Everything ▾` beside Names and Contents, with its own recent
+      queries and state, saved in `SearchStrip.yaml`.
+    - The query: the strip draws Everything's functions (`ext:`, `size:`, `dm:`,
+      `path:` and the like) as chips. The strip's pattern-mode and case buttons,
+      and new toggles for whole word and match path, set Everything's search
+      flags (regex, match case, whole word, match path), not the query text.
+    - The options sheet: Everything's functions in groups (match, name, kind,
+      sizes and dates, location, attributes, duplicates) in two columns, each row
+      with its field and the function it writes; the focused field's help, forms
+      and units show in the footer, as layout B of
+      [FindFiles003.html](FindFiles003.html). Its style is that of layout C of
+      [FSPaneArch005_002.html](../Done/FSPaneArch005_002.html). The Initial
+      Design lists the functions from the Everything 1.4 syntax.
+    - A generator of views: Everything's results stream into the pane. Search
+      files (`rg`) runs on their shown or selected items, as on a result of `fd`.
+    - Where it searches: the indexed folders, or the pane's folder within them;
+      never a list of items. On a search result, it starts a new chain instead of
+      adding a step. A location outside the index (removable drives, network
+      shares, archives, folders not added) says so and offers to add the folder
+      or to use Find files (`fd`).
+    - Everything starts as today: lazily, on the first query, as the private
+      named instance of the plug-in.
+    - [search.md](../docs/search.md): a **Find Files (Everything)** section
+      structured as Find Files (fd): parts, syntax, the assistant, worked
+      examples and screenshots. CHANGELOG.
+  - **Excluded**:
+    - A parser or matcher of Everything's syntax in the application.
+    - Content search: the plug-in uses Everything 1.4.1, whose `content:` is not
+      indexed. Everything 1.5 support is its own task.
+    - Changes to the Everything database, its folders and the folder manager.
+  - **Compatibility**:
+    - The Everything plug-in's settings and its private instance are unchanged.
+    - No Registry writes, no service, no background job before the first query.
+- **From the earlier design** (operator, 2026-12-08):
+  - The metadata view (a second line of date and size in the dialog, and a
+    creation date for `dc:`) becomes columns: Size and Modified by default,
+    Created and Attributes optional.
+  - The mode hint (a row explaining the syntax on an empty query, since a
+    QuickSearch window cannot hold controls) is dropped: the strip's placeholder,
+    completion, `F1` and the options sheet replace it.
+  - The natural-language front end becomes
+    [Find Files 004](FindFiles004.md), when the application embeds a small
+    language model. Its analysis stays below, in
+    [Long-Term Path](#long-term-path-natural-language-front-end-royi), as that
+    task's starting point.
+- **For the Initial Design**:
+  1. **My Computer as a view's root**: below it, a row's label is its absolute
+     path, and its target is that path: `os.path.join` keeps an absolute second
+     part (`views._target_url` falls back to it for a label with a drive or a
+     UNC prefix). [FSPaneArch006](../Done/FSPaneArch006.md) keeps labels
+     relative: a row whose file leaves the view's folder leaves the result, and
+     its following (`convert`, `follow`) places records relative to the root; a
+     My Computer view needs its own rule there. Search files (`rg`) on such
+     items runs with absolute paths instead of paths relative to a folder;
+     restoring after a restart and the status bar's free space treat My
+     Computer as having no folder.
+  2. **The assistant's functions**, from the Everything 1.4 syntax, in groups,
+     in layout B of [FindFiles003.html](FindFiles003.html), chosen by the
+     operator.
+  3. **Paging**: the plug-in accepts 1 to 1,000 rows per request and a reply
+     holds at most 8 MiB. The 10 pages publish as they arrive, and Stop ends the
+     query between pages.
+- **Acceptance Criteria**:
+  - `Ctrl+E` and every alias of Find files (Everything) open the strip mode;
+    only **Find files (Everything) (UI Demo)** in Command Center opens the dialog.
+  - Find files (Everything) results open, view, copy and search again as those
+    of Find files (`fd`), and Search files (`rg`) runs on them as a later step.
+  - On a search result, Find files (Everything) starts a new chain; it is never
+    a later step.
+  - Up to 10,000 rows; more say `limited` with Everything's total. The UI Demo
+    keeps 1 to 1,000.
+  - Every row of the assistant writes syntax that Everything accepts; the
+    buttons change Everything's search flags only.
+  - The first rows paint within 100 ms of Everything's reply, the pane's
+    heartbeat stays ≤ 17 ms while rows stream, and Stop ends the query within
+    100 ms.
+  - No Everything process starts until the mode's first query.
+
+## Design Review
+
+Not started: the Initial Design follows [FSPaneArch006](../Done/FSPaneArch006.md), now completed.
+
+## Earlier Design (Superseded)
+
+The sections below, up to the reviewers' records, are the design of 2026-09 to
+2026-12-06: a Python engine for Everything's syntax in the fuzzy dialog. They
+are kept as the record the revision drew on.
 
 ## Task
 

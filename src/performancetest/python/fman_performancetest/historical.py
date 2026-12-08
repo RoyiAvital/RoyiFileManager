@@ -22,7 +22,7 @@ VERSIONS = ('0.9.0', '0.9.1', '0.9.2', '0.9.3', '0.10.0', '0.10.1', '0.10.2', 'U
 METADATA_PATHS = ('src/AppMeta.json', 'src/build/settings/AppMeta.json', 'src/build/settings/base.json')
 SOURCE_PATHS = ('src/main', *METADATA_PATHS, 'environment.yml', 'conda-lock.yml')
 # Released versions predate the CSV Table View and generated views.
-UNRELEASED = ('csv', 'view')
+UNRELEASED = ('csv', 'view', 'view-follow')
 
 
 def revision(label):

@@ -1,6 +1,12 @@
 """Generated views (Done/GeneratedViews001.md): Enter in the Search Strip lists every file of
 a fixture with `fd`, streamed into the pane. Records the first rows, Page Down while rows
-stream, completion with its longest heartbeat gap, and Stop."""
+stream, completion with its longest heartbeat gap, and Stop.
+
+With `follow` (Done/FSPaneArch006.md), after the complete listing: the target check of
+FOLLOW_ROWS rows, then, for each of FOLLOW_MARKS, a Delete of those rows' files as the view
+follows it: their FOLLOW_ROWS removal records, published in one operation with live refresh
+off, to the paint of the view without them. The files stay: the rows are restored between
+the cases."""
 
 import ctypes
 import gc
@@ -16,9 +22,13 @@ from fman_performancetest.filter_find import distribution, memory
 
 # Page Down presses, after the first populated paint, while rows stream in (seconds).
 KEY_OFFSETS = (.07, .175, .28)
+FOLLOW_ROWS = 1000
+# The marks while the view follows: none, the removed rows, FOLLOW_ROWS surviving rows spread
+# through the result, every row.
+FOLLOW_MARKS = ('none', 'removed', 'surviving', 'all')
 
 
-def child(directory, viewport, expected, timeout=60):
+def child(directory, viewport, expected, timeout=60, follow=False):
 	with TemporaryDirectory(prefix='view-performance-', ignore_cleanup_errors=True) as temporary:
 		settings = Path(temporary) / 'UserSettings'
 		os.environ['ROYIFILEMANAGER_USER_SETTINGS'] = str(settings)
@@ -73,6 +83,11 @@ def child(directory, viewport, expected, timeout=60):
 					active['gaps'].append((now - active['last']) * 1000)
 					active['end'], active['cpu_end'] = now, process_time()
 					active['complete'].set()
+			followed = active.get('follow')
+			if followed is not None and not followed['done'].is_set() and len(shown) == followed['rows']:
+				followed['gaps'].append((now - followed['last']) * 1000)
+				followed['end'] = now
+				followed['done'].set()
 		original_paint = FileListView.paintEvent
 		def paint(view, event):
 			result = original_paint(view, event)
@@ -94,10 +109,14 @@ def child(directory, viewport, expected, timeout=60):
 			return result
 		FileListView.move_cursor_page_down = page_down
 		def tick():
+			now = perf_counter()
 			if active.get('view') is not None and not active['complete'].is_set():
-				now = perf_counter()
 				active['gaps'].append((now - active['last']) * 1000)
 				active['last'] = now
+			followed = active.get('follow')
+			if followed is not None and not followed['done'].is_set():
+				followed['gaps'].append((now - followed['last']) * 1000)
+				followed['last'] = now
 		heartbeat = QTimer()
 		heartbeat.setTimerType(Qt.PreciseTimer)
 		heartbeat.setInterval(1)
@@ -119,6 +138,69 @@ def child(directory, viewport, expected, timeout=60):
 			gui(install)
 			if not done.wait(timeout):
 				raise TimeoutError(label)
+		def follow_cases(widget, rows):
+			"""The target check of FOLLOW_ROWS rows, then a Delete of their files per marks case."""
+			from fman.impl.journal import REMOVED
+			from fman.impl.model.file_watcher import deferred_refresh
+			number, journal = active['number'], context.mother_fs.journal
+			def chosen():
+				listing = widget._model.sourceModel()._displayed
+				root = views.REGISTRY.get(number).input.root
+				return listing, [listing.location + '/' + listing.name_at(index) for index in range(FOLLOW_ROWS)], \
+					[as_url(os.path.join(root, listing.display_name_at(index))) for index in range(FOLLOW_ROWS)]
+			def surviving():
+				listing = widget._model.sourceModel()._displayed
+				step = (len(listing) - FOLLOW_ROWS) // FOLLOW_ROWS
+				return [listing.location + '/' + listing.name_at(FOLLOW_ROWS + index * step) for index in range(FOLLOW_ROWS)]
+			def settled(count):
+				state, source = views.REGISTRY.get(number), widget._model.sourceModel()
+				return state.run is None and state.status == views.COMPLETE and not state.stale and \
+					source._displayed is state.listing and len(state.listing) == count
+			listing, chosen_rows, targets = gui(chosen)
+			original = views.REGISTRY.get(number).listing
+			# Windows keeps the 1 ms timer only for a visible window: keep it in front of others.
+			gui(lambda: (window.setWindowFlag(Qt.WindowStaysOnTopHint, True), window.show(), window.raise_()))
+			started = perf_counter()
+			present, problems = views.check_targets(chosen_rows, listing)
+			samples = [dict(action_id='view.follow.check', wall_ms=(perf_counter() - started) * 1000, targets=len(present))]
+			if problems or len(present) != FOLLOW_ROWS:
+				raise RuntimeError('The target check failed: %r' % (problems[:3],))
+			for case in FOLLOW_MARKS:
+				if case != FOLLOW_MARKS[0]:
+					# The files stay: put the rows back, past the records already followed. A new
+					# fd run would do as well, but after one Windows can stop honouring the 1 ms timer.
+					state = views.REGISTRY.get(number)
+					with views.REGISTRY._lock:
+						state.listing, state.through = original, journal.sequence()
+					views.REGISTRY._notify(number)
+					wait_until(lambda: settled(rows), 'Rows restored before ' + case)
+				marks = {'none': widget.clear_selection, 'all': widget.select_all,
+					'removed': lambda: widget.select(chosen_rows, ignore_errors=True),
+					'surviving': lambda: widget.select(surviving(), ignore_errors=True)}[case]
+				gui(marks)
+				sleep(.5)
+				gc.collect()
+				followed = dict(rows=rows - FOLLOW_ROWS, done=Event(), gaps=[])
+				with deferred_refresh():
+					for url in targets:
+						journal.publish(REMOVED, url)
+					followed['start'] = followed['last'] = perf_counter()
+					active['follow'] = followed
+				if not followed['done'].wait(timeout):
+					raise TimeoutError('The view did not follow (%s)' % case)
+				wait_until(lambda: settled(rows - FOLLOW_ROWS), 'The followed view (%s)' % case)
+				kept = gui(lambda: len(widget._file_view.get_selected_files()))
+				if kept != {'all': rows - FOLLOW_ROWS, 'surviving': FOLLOW_ROWS}.get(case, 0):
+					raise RuntimeError('Marks after following (%s): %d' % (case, kept))
+				active.pop('follow')
+				samples.append(dict(action_id='view.follow.' + case, input_to_paint_ms=(followed['end'] - followed['start']) * 1000,
+					row_count=rows - FOLLOW_ROWS, heartbeat_gap_ms=distribution(followed['gaps']),
+					heartbeat_gaps_over_17_ms=sum(gap > 17 for gap in followed['gaps'])))
+				# A median far above 1 ms means Windows ignored the 1 ms timer (an occluded window):
+				# the gaps then show the timer, not stalls.
+				if samples[-1]['heartbeat_gap_ms']['median'] > 2:
+					raise RuntimeError('The 1 ms heartbeat degraded (%s): keep the window visible' % case)
+			return samples
 		def exercise():
 			code = 1
 			try:
@@ -215,14 +297,17 @@ def child(directory, viewport, expected, timeout=60):
 						raise RuntimeError('The result lacks metadata')
 					return len(listing)
 				rows = gui(validate)
-				report['samples'] = [dict(action_id='view.stop', wall_ms=stop_ms, fd_running=fd_running),
-					dict(action_id='view.first-output', wall_ms=(first_output - start) * 1000),
-					dict(action_id='view.first-rows', input_to_paint_ms=(active['first'] - start) * 1000,
-						paint_ms=(active['first'] - first_output) * 1000)]
-				report['samples'].extend(dict(action_id='view.page-down', input_to_paint_ms=value) for value in active['keys'])
-				report['samples'].append(dict(action_id='view.complete', input_to_paint_ms=(active['end'] - start) * 1000,
-					cpu_ms=(active['cpu_end'] - cpu) * 1000, row_count=rows, heartbeat_gap_ms=distribution(active['gaps']),
-					heartbeat_gaps_over_17_ms=sum(gap > 17 for gap in active['gaps']), **memory()))
+				if follow:
+					report['samples'] = follow_cases(widget, rows)
+				else:
+					report['samples'] = [dict(action_id='view.stop', wall_ms=stop_ms, fd_running=fd_running),
+						dict(action_id='view.first-output', wall_ms=(first_output - start) * 1000),
+						dict(action_id='view.first-rows', input_to_paint_ms=(active['first'] - start) * 1000,
+							paint_ms=(active['first'] - first_output) * 1000)]
+					report['samples'].extend(dict(action_id='view.page-down', input_to_paint_ms=value) for value in active['keys'])
+					report['samples'].append(dict(action_id='view.complete', input_to_paint_ms=(active['end'] - start) * 1000,
+						cpu_ms=(active['cpu_end'] - cpu) * 1000, row_count=rows, heartbeat_gap_ms=distribution(active['gaps']),
+						heartbeat_gaps_over_17_ms=sum(gap > 17 for gap in active['gaps']), **memory()))
 				if report['errors']:
 					raise RuntimeError('Application exceptions')
 				print('SUITE_RESULT ' + json.dumps(report), flush=True)

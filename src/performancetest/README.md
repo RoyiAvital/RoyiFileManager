@@ -66,8 +66,9 @@ is the mean of five full selection-interaction case medians for its folder size.
 or failed selection cases suppress that aggregate. Details
 retain every case so the aggregate cannot conceal individual regressions.
 
-Full reports have thirty rows, including the additional medium pane, Filter
-Bar, Fuzzy Find, QuickView Images, QuickView Text, Selections / Medium and five Copy rows.
+Full reports have thirty-one rows, including the additional medium pane, Filter
+Bar, Fuzzy Find, QuickView Images, QuickView Text, Selections / Medium, five Copy rows and
+Search Results / Follow a Delete.
 Readback spans fifteen case medians. Refresh remains
 one aggregate, now across 24 case medians; Navigation averages 42. Both require
 all expected medium cases as well as small/large cases before showing an average.
@@ -87,7 +88,7 @@ stable names, not list positions. A query/action is identified by the pair
 semantics or measurement boundaries. Change fixture IDs when changing contents.
 
 `tests` defines the regular suite; `full_tests` contains the six optional medium
-definitions and the five Copy cases. Records store the effective mode's definitions. Regular runs
+definitions, the five Copy cases and `view.fd.follow`. Records store the effective mode's definitions. Regular runs
 do not create, verify or scan medium or Copy fixtures. Explicit diagnostic `--test` patterns
 can match either list, independently of `--full`.
 
@@ -235,6 +236,21 @@ warms the process. Then Enter on the empty Names line lists every file:
 
 Row count, status and metadata are checked after timing. Historical retests skip
 this workload; released versions have no generated views.
+
+`view.fd.follow` (`flat-large-v1`, in `full_tests`) measures how a search
+result follows a Delete ([FSPaneArch006](../../Done/FSPaneArch006.md)). After the same
+search, untimed:
+
+- `view.follow.check.wall_ms`: the target check of 1,000 rows (one uncached read each), the
+  work a command from a search result adds to the same files from their folder.
+- `view.follow.none`, `view.follow.removed`, `view.follow.surviving` (headline) and
+  `view.follow.all`: with no row, the 1,000 removed rows, 1,000 surviving rows spread through
+  the result or every row marked, the 1,000 removal records of a Delete, published in one
+  operation with live refresh off, to the paint of the view without those rows:
+  `input_to_paint_ms` and `heartbeat_gap_ms`. The files stay; the rows are restored between
+  the cases. The remaining marks are checked after timing. A case whose median heartbeat
+  gap exceeds 2 ms fails: Windows stopped honouring the 1 ms timer, so the gaps would show
+  the timer, not stalls. The window stays in front during the cases.
 
 ### Shared Settings
 

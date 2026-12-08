@@ -31,8 +31,8 @@ file survives.
 
 For Move, earlier files are also removed from their original folders.
 
-Copy (++f5++) from a [search result](search.md#search-strip) refuses such a
-batch before anything is written and lists the names. Files from several folders
+Copy (++f5++) and Move (++f6++) from a [search result](search.md#changing-files-in-a-result)
+refuse such a batch before anything is written and list the names. Files from several folders
 always land directly in the destination, whatever their order; a file inside a
 chosen folder is copied or moved once, with its folder.
 

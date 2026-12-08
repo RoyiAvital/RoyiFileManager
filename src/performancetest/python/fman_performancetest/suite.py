@@ -180,9 +180,10 @@ def child(test, catalog, directory, algorithm, profile_directory, selection_case
 	if workload == 'csv':
 		from fman_performancetest.quickview_csv import child as csv_table
 		return csv_table(directory, protocol['viewport'], catalog['fixtures'][test['fixture']])
-	if workload == 'view':
+	if workload in ('view', 'view-follow'):
 		from fman_performancetest.generated_views import child as generated_view
-		return generated_view(directory, protocol['viewport'], catalog['fixtures'][test['fixture']]['files'])
+		arguments = directory, protocol['viewport'], catalog['fixtures'][test['fixture']]['files']
+		return generated_view(*arguments, follow=True) if workload == 'view-follow' else generated_view(*arguments)
 	from fman_performancetest.quickview import child as quickview
 	return quickview(directory, protocol['viewport'], protocol['navigation_repetitions'])
 

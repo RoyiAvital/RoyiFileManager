@@ -1,7 +1,7 @@
 from fman.impl import views
-from fman.impl.journal import Journal
+from fman.impl.journal import MOVED, REMOVED, Journal
 from fman.impl.views import COMPLETE, ERROR, EXPIRED, LIMITED, LINES, STOPPED, Input, Registry, Step, ViewFileSystem
-from fman.listing import reconcile
+from fman.listing import Listing, reconcile
 from fman.url import as_url
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -333,3 +333,296 @@ class ViewsTest(TestCase):
 		self.finish(run)
 		self.assertEqual('%s \u203a fd *.cpp \u00b7 1 items' % self.root, views.describe('view://%d' % number))
 		self.assertEqual(as_url(str(self.root)), views.root_folder('view://%d' % number))
+
+	def url(self, relative):
+		return as_url(str(self.root / relative))
+
+	def wait_labels(self, number, labels):
+		from time import monotonic, sleep
+		deadline = monotonic() + 5
+		while monotonic() < deadline:
+			listing = self.registry.listing(number)
+			if listing is not None and listing.display_names == labels:
+				return
+			sleep(.01)
+		self.fail('Labels %r, not %r' % (self.registry.listing(number).display_names, labels))
+
+	def test_targets_resolve_in_the_shown_listing_and_are_read_now(self):
+		number, run = self.view(Generator(('b.txt', 'src/a.cpp', 'src')))
+		self.finish(run)
+		shown, row = self.registry.listing(number), lambda key: 'view://%d/%s' % (number, key)
+		# The registry's latest listing maps the key elsewhere than the pane still shows.
+		(self.root / 'c.txt').write_bytes(b'')
+		self.registry.get(number).listing = views.follow(shown, str(self.root), views._Edits([(MOVED, 'b.txt', 'c.txt')]))[0]
+		self.assertEqual(([(self.url('b.txt'), views.Kind(False, False))], []), views.check_targets([row('b.txt')], shown))
+		self.assertEqual([self.url('c.txt')], views.targets([row('b.txt')]))
+		# Read now: a file replaced by a folder, and one gone, are left out with their reason.
+		(self.root / 'b.txt').unlink()
+		(self.root / 'b.txt').mkdir()
+		(self.root / 'src' / 'a.cpp').unlink()
+		present, problems = views.check_targets([row('b.txt'), row('src|a.cpp'), row('src'), row('b.txt')], shown)
+		self.assertEqual([(self.url('src'), views.Kind(True, False))], present)
+		self.assertEqual([(self.url('b.txt'), 'is now a folder'), (self.url('src/a.cpp'), 'is no longer there')], problems)
+
+	def test_a_running_view_that_cannot_follow_surely_keeps_its_rows_and_stops(self):
+		journal = Journal(window=4)
+		self.fs._attach(journal)
+		hold = Event()
+		number, run = self.view(Generator(('b.txt', 'src/a.cpp'), ('src',), hold))
+		self.wait_rows(number, 2)
+		journal.publish(REMOVED, self.url('b.txt'))
+		self.wait_labels(number, ('src\\a.cpp',))
+		# Records the run never read leave the journal's window: it cannot follow surely.
+		for index in range(5):
+			journal.publish(views.CHANGED, as_url('C:\\elsewhere%d' % index))
+		with patch.object(views, 'PUBLISH_INTERVAL', .05):
+			hold.set()
+			self.finish(run)
+		view = self.registry.get(number)
+		self.assertTrue(view.stale)
+		# Never the raw rows: b.txt was deleted and stays out.
+		self.assertEqual(('src\\a.cpp',), view.listing.display_names)
+		self.assertTrue(views.status_text(view).endswith(views.STALE))
+
+	def test_separate_changes_follow_at_once_and_an_idle_view_starts_no_follower(self):
+		from time import monotonic
+		number, run = self.view(Generator(('b.txt', 'src/a.cpp')))
+		self.finish(run)
+		self.registry.watch(number)
+		self.assertIsNone(self.registry._follower)
+		with patch.object(views, 'PUBLISH_INTERVAL', 30):
+			self.journal.publish(REMOVED, self.url('b.txt'))
+			self.wait_labels(number, ('src\\a.cpp',))
+			started = monotonic()
+			self.journal.publish(REMOVED, self.url('src/a.cpp'))
+			self.wait_labels(number, ())
+		self.assertLess(monotonic() - started, 5)
+
+	def test_a_drag_resolves_in_the_shown_rows_until_it_ends(self):
+		number, run = self.view(Generator(('b.txt',)))
+		self.finish(run)
+		shown = self.registry.listing(number)
+		(self.root / 'c.txt').write_bytes(b'')
+		self.registry.get(number).listing = views.follow(shown, str(self.root), views._Edits([(MOVED, 'b.txt', 'c.txt')]))[0]
+		urls = views.drag_targets(['view://%d/b.txt' % number], shown)
+		self.assertEqual([self.url('b.txt')], urls)
+		self.assertTrue(views.dragged(urls))
+		views.forget_drag()
+		self.assertFalse(views.dragged(urls))
+
+	def test_a_target_url_is_the_root_joined_to_its_label(self):
+		for root, label in (('C:\\', 'a.txt'), ('C:\\r', 'sub\\a b.txt'), ('\\\\server\\share', 'x\\y.txt'),
+				('C:\\r', '.git\\config'), ('C:\\r', 'sub\\.\\a.txt'), ('C:\\r', 'a.txt.'), ('C:\\r', 'D:\\x\\y.txt'),
+				('C:\\r', '\\\\server\\share\\y.txt')):
+			with self.subTest(root=root, label=label):
+				self.assertEqual(as_url(os.path.join(root, label)), views._target_url(views._root_prefix(root), root, label))
+
+	def test_a_shown_view_follows_changes_and_subscribes_only_while_shown_or_running(self):
+		hold = Event()
+		number, run = self.view(Generator(('b.txt',), ('src/a.cpp',), hold))
+		self.assertIs(self.journal, self.registry._subscribed)
+		hold.set()
+		self.finish(run)
+		self.assertIsNone(self.registry._subscribed)
+		# A change while no pane shows it is caught up when one does.
+		self.journal.publish(MOVED, self.url('src/a.cpp'), self.url('a.cpp'))
+		(self.root / 'src' / 'a.cpp').rename(self.root / 'a.cpp')
+		self.registry.watch(number)
+		self.assertIs(self.journal, self.registry._subscribed)
+		self.wait_labels(number, ('b.txt', 'a.cpp'))
+		self.assertEqual(('b.txt', 'src|a.cpp'), self.registry.listing(number).names)
+		self.journal.publish(REMOVED, self.url('b.txt'))
+		self.wait_labels(number, ('a.cpp',))
+		self.registry.unwatch(number)
+		self.assertIsNone(self.registry._subscribed)
+
+	def test_a_batch_read_before_a_delete_and_published_after_it_stays_out(self):
+		hold = Event()
+		number, run = self.view(Generator(('src/a.cpp',), ('b.txt',), hold))
+		self.wait_rows(number, 1)
+		self.journal.publish(REMOVED, self.url('b.txt'))
+		hold.set()
+		self.finish(run)
+		self.assertEqual(('src\\a.cpp',), self.registry.listing(number).display_names)
+		# A new run follows from its own start.
+		self.finish(self.registry.rerun(number))
+		self.assertEqual(('src\\a.cpp', 'b.txt'), self.registry.listing(number).display_names)
+
+	def test_a_change_reported_while_a_publication_is_built_is_followed(self):
+		follow_run, reported = self.registry._follow_run, []
+		def late(run, listing):
+			result = follow_run(run, listing)
+			if not reported:
+				reported.append(self.journal.publish(REMOVED, self.url('b.txt')))
+			return result
+		number = self.registry.create(Step('names', '*.cpp'), Input(str(self.root)), as_url(str(self.root)))
+		views.register_generator(Generator(('b.txt', 'src/a.cpp')))
+		self.registry.watch(number)
+		with patch.object(self.registry, '_follow_run', late):
+			self.finish(self.registry.start(number))
+		self.wait_labels(number, ('src\\a.cpp',))
+
+	def test_with_live_refresh_off_a_view_follows_at_the_end_of_the_operation(self):
+		from fman.impl.model.file_watcher import deferred_refresh
+		number, run = self.view(Generator(('b.txt', 'src/a.cpp')))
+		self.finish(run)
+		self.registry.watch(number)
+		with patch.object(self.registry, '_wake') as wake:
+			with deferred_refresh():
+				self.journal.publish(REMOVED, self.url('b.txt'))
+				self.journal.publish(REMOVED, self.url('src/a.cpp'))
+				wake.assert_not_called()
+			wake.assert_called_once_with({number})
+
+	def test_a_change_it_cannot_follow_surely_makes_the_view_stale(self):
+		from time import monotonic, sleep
+		number, run = self.view(Generator(('b.txt', 'src/a.cpp')))
+		self.finish(run)
+		self.registry.watch(number)
+		self.journal.publish(REMOVED, self.url('B.TXT'))
+		deadline = monotonic() + 5
+		while not self.registry.get(number).stale and monotonic() < deadline:
+			sleep(.01)
+		self.assertTrue(views.status_text(self.registry.get(number)).endswith(views.STALE))
+		self.assertEqual(('b.txt', 'src\\a.cpp'), self.registry.listing(number).display_names)
+
+
+class OneFolderPlugInsTest(TestCase):
+	"""Commands written for one folder refuse a search result's rows at their own boundary,
+	taking only file:// URLs (Done/FSPaneArch006.md, FSPaneArch007 F01). Compare resolves
+	rows to their files and only reads them, so it works in a result."""
+
+	def test_each_refuses_a_search_result(self):
+		from checksum_files.commands import _local
+		from core.commands.explorer_properties import ShowExplorerProperties
+		from fman_unittest.batch_file_renamer_fixture import engine_module
+		from fman_unittest.test_file_attributes_editor import plugin_module
+		from robocopy_plugin.engine import from_url
+		from unittest.mock import Mock
+		row, location = 'view://1/src|a.cpp', 'view://1'
+		with engine_module() as renamer, self.assertRaises(ValueError):
+			renamer.capture([row])
+		with plugin_module() as (attributes, engine), self.assertRaises(ValueError):
+			attributes._local_paths([row])
+		for refuse in (_local, from_url):
+			with self.subTest(refuse.__module__), self.assertRaises(ValueError):
+				refuse(location)
+		with patch('core.commands.explorer_properties.show_alert') as alert:
+			ShowExplorerProperties(Mock(get_path=Mock(return_value=location)))()
+		alert.assert_called_once()
+
+
+class FollowTest(TestCase):
+	"""The rules of following (Done/FSPaneArch006.md), on labels relative to the root."""
+	root = 'C:\\r'
+
+	def url(self, label):
+		return as_url(os.path.join(self.root, label))
+
+	def listing(self, *labels, lines=None, sizes=None, is_dir=None):
+		keys = tuple(views.row_key(label) if lines is None else views.row_key(label, line)
+			for label, line in zip(labels, lines or labels))
+		flat = lines is None and all('\\' not in label for label in labels)
+		return Listing.create('view://1', keys, is_dir=is_dir, sizes=sizes, created_ns=(1,) * len(keys),
+			identities=b''.join(views._identity(key) for key in keys), labels=None if flat else labels,
+			extra=(('line', tuple(lines)),) if lines is not None else ())
+
+	def follow(self, listing, *changes, lines=False, read=None, exists=lambda path: True):
+		"""The listing after `changes` (journal records), or None when it is stale."""
+		journal = Journal()
+		for change in changes:
+			journal.publish(*change)
+		ops, stale = views.convert(journal.records(0)[1], self.root, exists)
+		if not stale:
+			result, stale = views.follow(listing, self.root, views._Edits(ops), lines, read=read)
+		return None if stale else result
+
+	def test_removed_rows_leave_with_those_in_a_removed_folder(self):
+		listing = self.listing('a.txt', 'src\\b.cpp', 'src\\c.cpp', 'd.txt')
+		result = self.follow(listing, (REMOVED, self.url('a.txt')), (REMOVED, self.url('src')))
+		self.assertEqual(('d.txt',), result.display_names)
+
+	def test_a_move_in_the_root_retargets_its_rows_and_out_of_it_removes_them(self):
+		listing = self.listing('a.txt', 'src\\b.cpp', 'c.txt')
+		result = self.follow(listing, (MOVED, self.url('a.txt'), self.url('sub\\a2.txt')),
+			(MOVED, self.url('src'), self.url('lib')), (MOVED, self.url('c.txt'), as_url('C:\\elsewhere\\c.txt')))
+		self.assertEqual(('sub\\a2.txt', 'lib\\b.cpp'), result.display_names)
+		# The rows keep their keys and identities: marks and the cursor stay.
+		self.assertEqual(('a.txt', 'src|b.cpp'), result.names)
+		self.assertEqual({0: 0, 1: 1}, reconcile(listing, result))
+
+	def test_a_moved_row_replaces_the_row_at_its_destination(self):
+		result = self.follow(self.listing('a.txt', 'b.txt'), (MOVED, self.url('a.txt'), self.url('b.txt')))
+		self.assertEqual((('a.txt',), ('b.txt',)), (result.names, result.display_names))
+		# A row at the destination alone was overwritten by a file no row showed: read again.
+		read = lambda paths, follow: [(False, 7, 9, 0)]
+		result = self.follow(self.listing('b.txt', sizes=(1,)), (MOVED, self.url('a.txt'), self.url('b.txt')), read=read)
+		self.assertEqual((('b.txt',), (7,)), (result.names, result.sizes))
+		listing = self.listing('b.txt', lines=(3,))
+		self.assertIsNone(self.follow(listing, (MOVED, self.url('a.txt'), self.url('b.txt')), lines=True))
+		# So is one overwritten from outside the root.
+		result = self.follow(self.listing('b.txt', sizes=(1,)), (MOVED, as_url('C:\\elsewhere\\x.txt'), self.url('b.txt')),
+			read=read)
+		self.assertEqual((7,), result.sizes)
+
+	def test_a_change_before_a_move_is_its_own_not_the_destination_rows(self):
+		# a.txt moved to b.txt, then a new a.txt changed: b.txt's lines are not stale.
+		listing = self.listing('a.txt', 'a.txt', lines=(1, 2))
+		result = self.follow(listing, (MOVED, self.url('a.txt'), self.url('b.txt')), (views.CHANGED, self.url('a.txt')),
+			lines=True)
+		self.assertEqual(('b.txt', 'b.txt'), result.display_names)
+
+	def test_a_row_that_cannot_be_read_now_makes_the_view_stale_not_gone(self):
+		read = lambda paths, follow: [views._UNREADABLE]
+		self.assertIsNone(self.follow(self.listing('a.txt', 'b.txt'), (views.CHANGED, self.url('b.txt')), read=read))
+
+	def test_a_chain_of_moves_is_verified_once_per_final_path(self):
+		checked = []
+		def exists(path):
+			checked.append(path)
+			return True
+		journal = Journal()
+		for index in range(300):
+			journal.publish(MOVED, self.url('f%d.txt' % index), self.url('f%d.txt' % (index + 1)))
+		ops, stale = views.convert(journal.records(0)[1], self.root, exists)
+		self.assertFalse(stale)
+		self.assertEqual([os.path.join(self.root, 'f300.txt')], checked)
+
+	def test_a_case_only_rename_keeps_its_row(self):
+		result = self.follow(self.listing('a.txt'), (MOVED, self.url('a.txt'), self.url('A.txt')))
+		self.assertEqual((('a.txt',), ('A.txt',)), (result.names, result.display_names))
+
+	def test_a_path_named_only_ignoring_case_makes_the_view_stale(self):
+		self.assertIsNone(self.follow(self.listing('a.txt', 'b.txt'), (REMOVED, self.url('A.TXT'))))
+		self.assertIsNone(self.follow(self.listing('a.txt'), (REMOVED, as_url('C:\\R\\a.txt'))))
+
+	def test_lines_of_one_file_follow_it_and_a_changed_file_makes_them_stale(self):
+		listing = self.listing('a.txt', 'a.txt', 'b.txt', lines=(1, 5, 2))
+		result = self.follow(listing, (MOVED, self.url('a.txt'), self.url('c.txt')), lines=True)
+		self.assertEqual(('c.txt', 'c.txt', 'b.txt'), result.display_names)
+		self.assertEqual((1, 5, 2), result.column('line'))
+		self.assertIsNone(self.follow(listing, (views.CHANGED, self.url('b.txt')), lines=True))
+
+	def test_a_changed_row_is_read_again_and_leaves_when_gone_or_of_another_kind(self):
+		listing = self.listing('a.txt', 'b.txt', 'c.txt', 'sub\\d.txt', sizes=(1, 1, 1, 1))
+		metadata = {'a.txt': (False, 9, 7, 0), 'b.txt': None, 'c.txt': (True, None, 7, 16)}
+		read = lambda paths, follow: [metadata[os.path.basename(path)] for path in paths]
+		result = self.follow(listing, *((views.CHANGED, self.url(name)) for name in metadata), read=read)
+		self.assertEqual((('a.txt', 'sub\\d.txt'), (9, 1)), (result.display_names, result.sizes))
+		# A changed folder reads its rows again only up to RESTAT_ROWS.
+		with patch.object(views, 'RESTAT_ROWS', 2):
+			self.assertIsNone(self.follow(listing, (views.CHANGED, self.url('')), read=read))
+
+	def test_the_root_removed_empties_the_view_and_moved_makes_it_stale(self):
+		listing = self.listing('a.txt', 'b.txt')
+		self.assertEqual(0, len(self.follow(listing, (REMOVED, as_url(self.root)))))
+		self.assertEqual(0, len(self.follow(listing, (REMOVED, as_url('C:\\')))))
+		self.assertIsNone(self.follow(listing, (MOVED, as_url(self.root), as_url('C:\\s'))))
+
+	def test_moves_reported_out_of_order_make_the_view_stale(self):
+		# Done a -> b -> c; reported b -> c first. Only c exists.
+		exists = lambda path: path.endswith('c.txt')
+		listing = self.listing('a.txt')
+		moves = (MOVED, self.url('a.txt'), self.url('b.txt')), (MOVED, self.url('b.txt'), self.url('c.txt'))
+		self.assertEqual(('c.txt',), self.follow(listing, *moves, exists=exists).display_names)
+		self.assertIsNone(self.follow(listing, *reversed(moves), exists=exists))

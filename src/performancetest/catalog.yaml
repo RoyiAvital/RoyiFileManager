@@ -1,7 +1,7 @@
 # Human-maintained definitions. The runner never rewrites this file.
 schema_version: 1
 suite_id: royifilemanager.desktop
-suite_revision: 18
+suite_revision: 19
 protocol:
   repetitions: 3
   cache: warm
@@ -88,6 +88,10 @@ full_tests:
   - {id: fuzzy.medium, revision: 2, workload: fuzzy, fixture: flat-medium-v1}
   - {id: quickview.medium, revision: 3, workload: quickview, fixture: flat-medium-v2}
   - {id: selection.medium, revision: 5, workload: selection, fixture: flat-medium-v1, selection_count: 1000}
+  # A search result follows a Delete (Done/FSPaneArch006.md): the target check of 1,000 rows, then their
+  # 1,000 removal records in one operation, with no, the removed, 1,000 surviving or every row marked;
+  # the files stay. Revision 2: the surviving case, rows restored between cases.
+  - {id: view.fd.follow, revision: 2, workload: view-follow, fixture: flat-large-v1}
   - {id: copy.flat, revision: 2, workload: copy, fixture: copy-flat-v1}
   - {id: copy.tree, revision: 2, workload: copy, fixture: copy-tree-v1}
   # Live versus deferred pane refresh (CodeReview007); fillers are untimed zero-byte destination files.

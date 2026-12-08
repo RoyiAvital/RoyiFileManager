@@ -12,6 +12,13 @@ import os
 import os.path
 import stat
 
+class WithoutDescendantsTest(TestCase):
+	def test_only_a_file_inside_a_chosen_folder_goes_with_it(self):
+		from core.fileoperations import without_descendants
+		# NTFS keeps the Kelvin sign (U+212A) and 'K' apart; str.lower() folds both to 'k'.
+		files = ['file:///C:/r/\u212a', 'file:///C:/r/\u212a/in.txt', 'file:///C:/r/K/only.txt']
+		self.assertEqual(['file:///C:/r/\u212a', 'file:///C:/r/K/only.txt'], without_descendants(files))
+
 class PreparationSafetyTest(TestCase):
 	def test_destination_creation_failure_stops_copy_and_move(self):
 		from pathlib import Path

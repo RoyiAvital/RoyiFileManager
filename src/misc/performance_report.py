@@ -139,6 +139,8 @@ def headline(identity, metrics):
 		metric, label = 'copy.transfer.refresh_complete_ms', 'Copy until the destination pane shows every file'
 	elif identity.startswith('csv.'):
 		metric, label = 'csv.full.input_to_paint_ms', 'Full table import paint'
+	elif identity == 'view.fd.follow':
+		metric, label = 'view.follow.surviving.heartbeat_gap_ms.max', 'Longest UI stall while a result follows a Delete, 1,000 rows marked'
 	elif identity.startswith('view.'):
 		metric, label = 'view.complete.heartbeat_gap_ms.max', 'Longest UI stall while results stream'
 	elif identity.startswith('quickview.text.'):

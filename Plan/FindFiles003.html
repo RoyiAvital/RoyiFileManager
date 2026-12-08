@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Find Files (Everything): Options Sheet Layouts</title>
+<style>
+	:root {
+		--bg: #272822; --fg: #f8f8f2; --dim: #75715e; --head: #8f908a; --panel: #34352f; --panel-border: #55564f;
+		--rule: #45463f; --blue: #2a7fd4; --orange: #f68f33; --pink: #f92672; --yellow: #e6db74; --cyan: #66d9ef;
+		--token: #7d8f93; --chip: #3e3d32; --sel: #49483e;
+	}
+	body { background: #1d1e1a; color: var(--fg); font: 13px "Segoe UI", sans-serif; margin: 24px; }
+	h1 { font-size: 20px; margin: 0 0 6px; }
+	h2 { font-size: 15px; margin: 0 0 4px; color: var(--orange); }
+	p, li { color: var(--head); line-height: 1.45; max-width: 1240px; }
+	code { font: 12px Consolas, monospace; color: var(--cyan); }
+	.layouts { display: flex; flex-wrap: wrap; gap: 32px; margin-top: 18px; }
+	.layout { width: 600px; }
+	.caption { color: var(--head); margin: 0 0 8px; min-height: 72px; }
+
+	/* The pane, 600 px wide. */
+	.pane { position: relative; width: 600px; height: 640px; background: var(--bg); border: 1px solid #000;
+		box-shadow: 0 6px 24px rgba(0,0,0,.5); overflow: hidden; }
+	.strip { background: #303030; border-bottom: 1px solid #49483e; padding: 4px 5px 3px; }
+	.line1, .line2 { display: flex; align-items: center; gap: 6px; }
+	.line2 { margin-top: 3px; color: #a6a79f; font-size: 12px; }
+	.mode { color: #a6a79f; }
+	.query { flex: 1; background: var(--bg); border: 1px solid #55564f; padding: 2px 5px; font: 12px Consolas, monospace; }
+	.chip { background: var(--chip); border-radius: 2px; padding: 0 2px; }
+	.chip b { color: var(--cyan); font-weight: normal; } .chip i { color: var(--yellow); font-style: normal; }
+	.op { color: var(--pink); }
+	.tb { padding: 0 5px; border: 1px solid transparent; border-radius: 2px; }
+	.tb.on { background: #49483e; color: var(--fg); }
+	.status { margin-left: auto; color: var(--head); }
+	.rows { padding-top: 2px; color: #5d5e57; font-size: 12px; }
+	.rows .hdr { display: grid; grid-template-columns: 150px 1fr 70px; padding: 3px 8px; color: var(--head); }
+	.rows .r { display: grid; grid-template-columns: 150px 1fr 70px; padding: 3px 8px; }
+
+	/* The sheet. */
+	.sheet { position: absolute; left: 8px; right: 8px; top: 56px; background: var(--panel);
+		border: 1px solid var(--panel-border); border-radius: 4px; box-shadow: 0 10px 28px rgba(0,0,0,.55); padding: 7px 10px 9px; }
+	.title { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3px; }
+	.title b { font-weight: 600; }
+	.title span { color: var(--head); font-size: 11px; }
+	table { width: 100%; border-collapse: collapse; }
+	td { padding: 1px 3px; height: 23px; vertical-align: middle; white-space: nowrap; }
+	td.lbl { color: var(--head); width: 1%; }
+	td.fld { width: 1%; }
+	td.tok { font: 11.5px Consolas, monospace; color: var(--token); width: 1%; }
+	td.tok.set { color: var(--cyan); }
+	td.help { color: var(--head); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
+	td.key { text-align: right; width: 1%; }
+	tr.group td { height: 18px; padding-top: 5px; color: var(--orange); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; }
+	kbd { font: 10.5px Consolas, monospace; color: var(--fg); background: #3a3b35; border: 1px solid #55564f;
+		border-radius: 3px; padding: 0 3px; }
+	.field { display: inline-block; box-sizing: border-box; width: 112px; height: 20px; line-height: 18px; padding: 0 5px;
+		background: var(--bg); border: 1px solid #55564f; font: 12px Consolas, monospace; color: var(--fg); vertical-align: middle;
+		overflow: hidden; white-space: nowrap; }
+	.field.narrow { width: 88px; }
+	.field.combo { font-family: "Segoe UI", sans-serif; }
+	.field.combo::after { content: "\25be"; float: right; color: var(--head); }
+	.field.empty { color: #5d5e57; }
+	.field.focus { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+	.check { display: inline-flex; box-sizing: border-box; width: 14px; height: 14px; border: 1px solid #6c6d63;
+		border-radius: 2px; vertical-align: middle; align-items: center; justify-content: center; font-size: 10px; color: #fff; }
+	.check.on { background: var(--blue); border-color: var(--blue); }
+
+	/* Scrolling body (layout A). */
+	.scroll { position: relative; height: 352px; overflow: hidden; padding-right: 10px; }
+	.scroll::after { content: ""; position: absolute; right: 0; top: 70px; width: 5px; height: 150px; background: #5d5e57; border-radius: 3px; }
+
+	/* Two columns (layout B). */
+	.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+
+	/* Categories (layout C). */
+	.split { display: grid; grid-template-columns: 112px 1fr; gap: 0 10px; }
+	.cats { border-right: 1px solid var(--rule); padding-right: 6px; }
+	.cats div { display: flex; justify-content: space-between; padding: 3px 6px; color: var(--head); border-radius: 2px; }
+	.cats div.on { background: var(--sel); color: var(--fg); }
+	.cats div kbd { font-size: 9.5px; }
+
+	/* Finder (layout D). */
+	.finder { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 6px; }
+	.finder .box { display: flex; align-items: center; gap: 8px; color: var(--head); font-size: 11.5px; }
+	.finder .box .field { width: 200px; }
+	.hits { margin-top: 4px; }
+	.hits div { display: grid; grid-template-columns: 120px 150px 1fr; gap: 8px; padding: 2px 6px; font-size: 11.5px; color: var(--head); border-radius: 2px; }
+	.hits div.on { background: var(--sel); color: var(--fg); }
+	.hits code { color: var(--yellow); }
+
+	/* The focused field's syntax, below the rows. */
+	.footer { margin-top: 5px; border-top: 1px solid var(--rule); padding-top: 5px; }
+	.footer .name { color: var(--orange); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; }
+	.footer .name code { color: var(--token); letter-spacing: 0; text-transform: none; margin-left: 6px; }
+	.syntax { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 1px 10px; margin: 3px 0 2px; font-size: 11.5px; }
+	.syntax code { color: var(--yellow); }
+	.syntax span { color: var(--head); }
+	.units { color: var(--head); font-size: 11.5px; }
+	.units b { color: var(--fg); font-weight: normal; font-family: Consolas, monospace; }
+</style>
+</head>
+<body>
+
+<h1>Find Files (Everything): Options Sheet Layouts</h1>
+<p>The Search Strip in its third mode, <b>Find files (Everything)</b> (<kbd>Ctrl+E</kbd>). The query is Everything's own
+syntax, sent as typed. The options sheet (<kbd>Ctrl+Space</kbd>) is the assistant: each field writes its function into the
+query, and the focused field's forms show below the rows, as in the approved layout C of
+<a href="../Done/FSPaneArch005_002.html" style="color:var(--cyan)">FSPaneArch005_002.html</a>.
+Everything 1.4 has about 60 functions and modifiers; each layout offers the same 23 fields, covering the 29 used most,
+plus the operators as help, and differs only in how it fits them into a 600 px pane. The buttons on the strip's second line set Everything's search flags
+(match case, whole word, match path, regex), not the text.</p>
+<p><b>Chosen: layout B</b> (operator, 2026-12-08).</p>
+
+<div class="layouts">
+
+<!-- A: one list with group headers -->
+<div class="layout">
+	<h2>A. One List With Group Headers</h2>
+	<div class="caption">Every function in one list, grouped, as layout C. The sheet keeps the pane's height and scrolls;
+	<kbd>Tab</kbd> walks the fields in order and the list follows the focus. Simple and complete, but the lower groups
+	are out of sight until you reach them.</div>
+	<div class="pane">
+		<div class="strip">
+			<div class="line1"><span class="mode">Everything &#9662;</span>
+				<span class="query">report <span class="chip"><b>ext</b>:<i>pdf;docx</i></span> <span class="chip"><b>dm</b>:<i>lastweek</i></span> <span class="chip"><b>size</b>:<i>&gt;1mb</i></span> <span class="op">!</span>draft</span><span>&#8943;</span></div>
+			<div class="line2"><span class="tb">Aa</span><span class="tb">ww</span><span class="tb">path</span><span class="tb">.*</span><span class="tb">in My Computer &#9662;</span><span class="status">214 items &middot; 0.03 s</span></div>
+		</div>
+		<div class="rows"><div class="hdr"><span>Name</span><span>Folder</span><span>Size</span></div>
+			<div class="r"><span>report-q3.pdf</span><span>D:\Work\Finance</span><span>2.4 MB</span></div></div>
+		<div class="sheet">
+			<div class="title"><b>All options &middot; Everything</b><span>Tab moves &middot; Esc closes &middot; a field writes its function</span></div>
+			<div class="scroll"><table style="position:relative; top:-121px">
+				<tr class="group"><td colspan="5">Match</td></tr>
+				<tr><td class="lbl">Match case</td><td class="fld"><span class="check"></span></td><td class="tok">case:</td><td class="help">A and a differ</td><td class="key"><kbd>Alt+C</kbd></td></tr>
+				<tr><td class="lbl">Whole words</td><td class="fld"><span class="check"></span></td><td class="tok">ww:</td><td class="help">The text is whole words of the name</td><td class="key"><kbd>Alt+W</kbd></td></tr>
+				<tr><td class="lbl">Match path</td><td class="fld"><span class="check"></span></td><td class="tok">path:</td><td class="help">The text may be in the folders too</td><td class="key"><kbd>Alt+P</kbd></td></tr>
+				<tr><td class="lbl">Regex</td><td class="fld"><span class="check"></span></td><td class="tok">regex:</td><td class="help">The text is a regular expression</td><td class="key"><kbd>Alt+R</kbd></td></tr>
+				<tr class="group"><td colspan="5">Name</td></tr>
+				<tr><td class="lbl">Extensions</td><td class="fld"><span class="field">pdf;docx</span></td><td class="tok set">ext:pdf;docx</td><td class="help">Without dots, <code>;</code> between</td><td class="key"></td></tr>
+				<tr><td class="lbl">Starts with</td><td class="fld"><span class="field empty"></span></td><td class="tok">startwith:</td><td class="help">The name starts with this text</td><td class="key"></td></tr>
+				<tr><td class="lbl">Ends with</td><td class="fld"><span class="field empty"></span></td><td class="tok">endwith:</td><td class="help">The name ends with it, extension included</td><td class="key"></td></tr>
+				<tr><td class="lbl">Length</td><td class="fld"><span class="field empty"></span></td><td class="tok">len:</td><td class="help">Characters in the name: <code>&gt;40</code>, <code>5..10</code></td><td class="key"></td></tr>
+				<tr><td class="lbl">Exclude</td><td class="fld"><span class="field">draft</span></td><td class="tok set">!draft</td><td class="help">Leave out names with this text</td><td class="key"></td></tr>
+				<tr class="group"><td colspan="5">Kind</td></tr>
+				<tr><td class="lbl">Files or folders</td><td class="fld"><span class="field combo">Both</span></td><td class="tok">file: folder:</td><td class="help">Only files, or only folders</td><td class="key"></td></tr>
+				<tr><td class="lbl">Type</td><td class="fld"><span class="field combo">Any</span></td><td class="tok">doc: pic:</td><td class="help">Documents, pictures, audio, video, archives, programs</td><td class="key"></td></tr>
+				<tr><td class="lbl">Empty folders</td><td class="fld"><span class="check"></span></td><td class="tok">empty:</td><td class="help">Folders with nothing inside</td><td class="key"></td></tr>
+				<tr class="group"><td colspan="5">Size and Dates</td></tr>
+				<tr><td class="lbl">Size</td><td class="fld"><span class="field">&gt;1mb</span></td><td class="tok set">size:&gt;1mb</td><td class="help">At least, at most, between, or <code>tiny</code> to <code>gigantic</code></td><td class="key"></td></tr>
+				<tr><td class="lbl">Modified</td><td class="fld"><span class="field focus">lastweek</span></td><td class="tok set">dm:lastweek</td><td class="help">A day, a span, or between dates</td><td class="key"></td></tr>
+				<tr><td class="lbl">Created</td><td class="fld"><span class="field empty"></span></td><td class="tok">dc:</td><td class="help">When the file was created</td><td class="key"></td></tr>
+				<tr><td class="lbl">Accessed</td><td class="fld"><span class="field empty"></span></td><td class="tok">da:</td><td class="help">When it was last read</td><td class="key"></td></tr>
+				<tr class="group"><td colspan="5">Location</td></tr>
+				<tr><td class="lbl">In folder</td><td class="fld"><span class="field empty"></span></td><td class="tok">parent:</td><td class="help">Directly in this folder, not below</td><td class="key"></td></tr>
+			</table></div>
+			<div class="footer">
+				<div class="name">Modified <code>dm:value</code></div>
+				<div class="syntax">
+					<code>today</code><span>since midnight</span><code>yesterday</code><span>the day before</span>
+					<code>lastweek</code><span>the previous week</span><code>last2weeks</code><span>the last 14 days</span>
+					<code>2026-12</code><span>that month</span><code>2026-01-01..2026-06-30</code><span>both days included</span>
+				</div>
+				<div class="units">Spans: <b>thisweek</b> &middot; <b>thismonth</b> &middot; <b>lastmonth</b> &middot; <b>thisyear</b> &middot; <b>last&lt;n&gt;days</b> &middot; <b>&lt;2026</b> &middot; <b>&gt;2025-06</b></div>
+			</div>
+		</div>
+	</div>
+</div>
+
+<!-- B: two columns -->
+<div class="layout">
+	<h2>B. Two Columns, Help Below (Chosen)</h2>
+	<div class="caption">The groups in two columns, so every function fits without scrolling. Rows drop their help line
+	to make room: the field and its function only. The focused field's help and forms show in the footer, which now
+	carries more of the teaching.</div>
+	<div class="pane">
+		<div class="strip">
+			<div class="line1"><span class="mode">Everything &#9662;</span>
+				<span class="query">report <span class="chip"><b>ext</b>:<i>pdf;docx</i></span> <span class="chip"><b>dm</b>:<i>lastweek</i></span> <span class="chip"><b>size</b>:<i>&gt;1mb</i></span> <span class="op">!</span>draft</span><span>&#8943;</span></div>
+			<div class="line2"><span class="tb">Aa</span><span class="tb">ww</span><span class="tb">path</span><span class="tb">.*</span><span class="tb">in My Computer &#9662;</span><span class="status">214 items &middot; 0.03 s</span></div>
+		</div>
+		<div class="sheet">
+			<div class="title"><b>All options &middot; Everything</b><span>Tab moves &middot; Esc closes</span></div>
+			<div class="cols">
+				<table>
+					<tr class="group"><td colspan="3">Match</td></tr>
+					<tr><td class="lbl">Match case</td><td class="fld"><span class="check"></span></td><td class="tok">case:</td></tr>
+					<tr><td class="lbl">Whole words</td><td class="fld"><span class="check"></span></td><td class="tok">ww:</td></tr>
+					<tr><td class="lbl">Match path</td><td class="fld"><span class="check"></span></td><td class="tok">path:</td></tr>
+					<tr><td class="lbl">Regex</td><td class="fld"><span class="check"></span></td><td class="tok">regex:</td></tr>
+					<tr class="group"><td colspan="3">Name</td></tr>
+					<tr><td class="lbl">Extensions</td><td class="fld"><span class="field narrow">pdf;docx</span></td><td class="tok set">ext:</td></tr>
+					<tr><td class="lbl">Starts with</td><td class="fld"><span class="field narrow empty"></span></td><td class="tok">startwith:</td></tr>
+					<tr><td class="lbl">Ends with</td><td class="fld"><span class="field narrow empty"></span></td><td class="tok">endwith:</td></tr>
+					<tr><td class="lbl">Length</td><td class="fld"><span class="field narrow empty"></span></td><td class="tok">len:</td></tr>
+					<tr><td class="lbl">Exclude</td><td class="fld"><span class="field narrow">draft</span></td><td class="tok set">!</td></tr>
+					<tr class="group"><td colspan="3">Kind</td></tr>
+					<tr><td class="lbl">Files, folders</td><td class="fld"><span class="field narrow combo">Both</span></td><td class="tok">file:</td></tr>
+					<tr><td class="lbl">Type</td><td class="fld"><span class="field narrow combo">Any</span></td><td class="tok">doc:</td></tr>
+					<tr><td class="lbl">Empty folders</td><td class="fld"><span class="check"></span></td><td class="tok">empty:</td></tr>
+				</table>
+				<table>
+					<tr class="group"><td colspan="3">Size and Dates</td></tr>
+					<tr><td class="lbl">Size</td><td class="fld"><span class="field narrow">&gt;1mb</span></td><td class="tok set">size:</td></tr>
+					<tr><td class="lbl">Modified</td><td class="fld"><span class="field narrow focus">lastweek</span></td><td class="tok set">dm:</td></tr>
+					<tr><td class="lbl">Created</td><td class="fld"><span class="field narrow empty"></span></td><td class="tok">dc:</td></tr>
+					<tr><td class="lbl">Accessed</td><td class="fld"><span class="field narrow empty"></span></td><td class="tok">da:</td></tr>
+					<tr class="group"><td colspan="3">Location</td></tr>
+					<tr><td class="lbl">In folder</td><td class="fld"><span class="field narrow empty"></span></td><td class="tok">parent:</td></tr>
+					<tr><td class="lbl">Items inside</td><td class="fld"><span class="field narrow empty"></span></td><td class="tok">childcount:</td></tr>
+					<tr class="group"><td colspan="3">Attributes</td></tr>
+					<tr><td class="lbl">Attributes</td><td class="fld"><span class="field narrow empty"></span></td><td class="tok">attrib:</td></tr>
+					<tr class="group"><td colspan="3">Duplicates</td></tr>
+					<tr><td class="lbl">Same name</td><td class="fld"><span class="check"></span></td><td class="tok">dupe:</td></tr>
+					<tr><td class="lbl">Same size</td><td class="fld"><span class="check"></span></td><td class="tok">sizedupe:</td></tr>
+					<tr><td class="lbl">Same date</td><td class="fld"><span class="check"></span></td><td class="tok">dmdupe:</td></tr>
+				</table>
+			</div>
+			<div class="footer">
+				<div class="name">Modified <code>dm:value</code> &nbsp;&mdash;&nbsp; <span style="color:var(--head);text-transform:none;letter-spacing:0">a day, a span, or between dates</span></div>
+				<div class="syntax">
+					<code>today</code><span>since midnight</span><code>lastweek</code><span>the previous week</span>
+					<code>last2weeks</code><span>the last 14 days</span><code>2026-12</code><span>that month</span>
+					<code>&lt;2026</code><span>before 2026</span><code>2026-01-01..2026-06-30</code><span>both days included</span>
+				</div>
+			</div>
+		</div>
+	</div>
+</div>
+
+<!-- C: categories -->
+<div class="layout">
+	<h2>C. Categories on the Left</h2>
+	<div class="caption">Nine categories in a column, each opening its functions with full help, as layout C.
+	<kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd> or <kbd>Ctrl+Up</kbd>/<kbd>Down</kbd> pick a category; <kbd>Tab</kbd>
+	moves through its fields. A category with a set function shows a dot. Room for more functions later, one category
+	at a time.</div>
+	<div class="pane">
+		<div class="strip">
+			<div class="line1"><span class="mode">Everything &#9662;</span>
+				<span class="query">report <span class="chip"><b>ext</b>:<i>pdf;docx</i></span> <span class="chip"><b>dm</b>:<i>lastweek</i></span> <span class="chip"><b>size</b>:<i>&gt;1mb</i></span> <span class="op">!</span>draft</span><span>&#8943;</span></div>
+			<div class="line2"><span class="tb">Aa</span><span class="tb">ww</span><span class="tb">path</span><span class="tb">.*</span><span class="tb">in My Computer &#9662;</span><span class="status">214 items &middot; 0.03 s</span></div>
+		</div>
+		<div class="sheet">
+			<div class="title"><b>All options &middot; Everything</b><span>Ctrl+1&ndash;9 categories &middot; Tab moves &middot; Esc closes</span></div>
+			<div class="split">
+				<div class="cats">
+					<div>Match <kbd>1</kbd></div>
+					<div>Name &bull; <kbd>2</kbd></div>
+					<div>Kind <kbd>3</kbd></div>
+					<div>Size &bull; <kbd>4</kbd></div>
+					<div class="on">Dates &bull; <kbd>5</kbd></div>
+					<div>Location <kbd>6</kbd></div>
+					<div>Attributes <kbd>7</kbd></div>
+					<div>Duplicates <kbd>8</kbd></div>
+					<div>Operators <kbd>9</kbd></div>
+				</div>
+				<div>
+					<table>
+						<tr><td class="lbl">Modified</td><td class="fld"><span class="field focus">lastweek</span></td><td class="tok set">dm:lastweek</td><td class="help">A day, a span, or between dates</td></tr>
+						<tr><td class="lbl">Created</td><td class="fld"><span class="field empty"></span></td><td class="tok">dc:</td><td class="help">When the file was created</td></tr>
+						<tr><td class="lbl">Accessed</td><td class="fld"><span class="field empty"></span></td><td class="tok">da:</td><td class="help">When it was last read</td></tr>
+						<tr><td class="lbl">Recent change</td><td class="fld"><span class="field empty"></span></td><td class="tok">rc:</td><td class="help">Changed since Everything started</td></tr>
+					</table>
+					<div class="footer">
+						<div class="name">Modified <code>dm:value</code></div>
+						<div class="syntax">
+							<code>today</code><span>since midnight</span><code>yesterday</code><span>the day before</span>
+							<code>lastweek</code><span>the previous week</span><code>last2weeks</code><span>the last 14 days</span>
+							<code>thismonth</code><span>this calendar month</span><code>2026-12</code><span>that month</span>
+							<code>&lt;2026</code><span>before 2026</span><code>2026-01-01..2026-06-30</code><span>both days included</span>
+						</div>
+						<div class="units">Units: <b>days</b> &middot; <b>weeks</b> &middot; <b>months</b> &middot; <b>years</b> &middot; <b>hours</b> &middot; <b>minutes</b>, as in <b>last3months</b></div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+</div>
+
+<!-- D: essentials and a finder -->
+<div class="layout">
+	<h2>D. Essentials and a Function Finder</h2>
+	<div class="caption">The eight functions used most stay in view, as layout C. Below them, <b>Find a function</b>
+	searches every function by name or meaning, as Command Center searches commands: type <code>dup</code>, pick with
+	<kbd>Up</kbd>/<kbd>Down</kbd>, <kbd>Enter</kbd> writes it into the query. Short to read, and nothing is out of
+	reach; the rarer functions have no field, only their syntax.</div>
+	<div class="pane">
+		<div class="strip">
+			<div class="line1"><span class="mode">Everything &#9662;</span>
+				<span class="query">report <span class="chip"><b>ext</b>:<i>pdf;docx</i></span> <span class="chip"><b>dm</b>:<i>lastweek</i></span> <span class="chip"><b>size</b>:<i>&gt;1mb</i></span> <span class="op">!</span>draft</span><span>&#8943;</span></div>
+			<div class="line2"><span class="tb">Aa</span><span class="tb">ww</span><span class="tb">path</span><span class="tb">.*</span><span class="tb">in My Computer &#9662;</span><span class="status">214 items &middot; 0.03 s</span></div>
+		</div>
+		<div class="sheet">
+			<div class="title"><b>All options &middot; Everything</b><span>Tab moves &middot; Ctrl+F finds a function &middot; Esc closes</span></div>
+			<table>
+				<tr><td class="lbl">Extensions</td><td class="fld"><span class="field">pdf;docx</span></td><td class="tok set">ext:pdf;docx</td><td class="help">Without dots, <code>;</code> between</td></tr>
+				<tr><td class="lbl">Exclude</td><td class="fld"><span class="field">draft</span></td><td class="tok set">!draft</td><td class="help">Leave out names with this text</td></tr>
+				<tr><td class="lbl">Files or folders</td><td class="fld"><span class="field combo">Both</span></td><td class="tok">file: folder:</td><td class="help">Only files, or only folders</td></tr>
+				<tr><td class="lbl">Type</td><td class="fld"><span class="field combo">Any</span></td><td class="tok">doc: pic:</td><td class="help">Documents, pictures, audio, video&hellip;</td></tr>
+				<tr><td class="lbl">Size</td><td class="fld"><span class="field">&gt;1mb</span></td><td class="tok set">size:&gt;1mb</td><td class="help">At least, at most, between, or a class</td></tr>
+				<tr><td class="lbl">Modified</td><td class="fld"><span class="field">lastweek</span></td><td class="tok set">dm:lastweek</td><td class="help">A day, a span, or between dates</td></tr>
+				<tr><td class="lbl">In folder</td><td class="fld"><span class="field empty"></span></td><td class="tok">parent:</td><td class="help">Directly in this folder, not below</td></tr>
+				<tr><td class="lbl">Attributes</td><td class="fld"><span class="field empty"></span></td><td class="tok">attrib:</td><td class="help"><code>H</code> hidden &middot; <code>S</code> system &middot; <code>R</code> read-only</td></tr>
+			</table>
+			<div class="finder">
+				<div class="box">Find a function <span class="field focus">dup</span> <span>3 of 61</span></div>
+				<div class="hits">
+					<div class="on"><span>Same name</span><code>dupe:</code><span>Files whose name appears more than once</span></div>
+					<div><span>Same size</span><code>sizedupe:</code><span>Files sharing their size with another</span></div>
+					<div><span>Same date</span><code>dmdupe:</code><span>Files sharing their modified time</span></div>
+				</div>
+			</div>
+			<div class="footer">
+				<div class="name">Same name <code>dupe:</code></div>
+				<div class="units">Finds files whose name appears more than once in the result. Combine with others:
+					<b>dupe: ext:jpg</b> lists duplicated JPEG names; sort by Name to see them side by side.</div>
+			</div>
+		</div>
+	</div>
+</div>
+
+</div>
+
+<h2 style="margin-top:28px">The Functions Offered</h2>
+<p>All four layouts offer the same 23 fields; A, B and C show all of them, D shows eight and finds the rest.</p>
+<ul>
+	<li><b>Match</b> (also the strip's buttons): <code>case:</code> <code>ww:</code> <code>path:</code> <code>regex:</code></li>
+	<li><b>Name</b>: <code>ext:</code> <code>startwith:</code> <code>endwith:</code> <code>len:</code> and <code>!</code> (exclude)</li>
+	<li><b>Kind</b>: <code>file:</code> <code>folder:</code> <code>empty:</code> and the filters <code>audio:</code> <code>zip:</code> <code>doc:</code> <code>exe:</code> <code>pic:</code> <code>video:</code></li>
+	<li><b>Size and Dates</b>: <code>size:</code> (with <code>tiny</code> to <code>gigantic</code>), <code>dm:</code> <code>dc:</code> <code>da:</code> <code>rc:</code></li>
+	<li><b>Location</b>: <code>parent:</code> <code>childcount:</code></li>
+	<li><b>Attributes</b>: <code>attrib:</code></li>
+	<li><b>Duplicates</b>: <code>dupe:</code> <code>sizedupe:</code> <code>dmdupe:</code></li>
+	<li><b>Operators</b> (help only): space for AND, <code>|</code> for OR, <code>!</code> for NOT, <code>&lt; &gt;</code> to group, <code>"&hellip;"</code> for a phrase, <code>*</code> and <code>?</code> wildcards</li>
+</ul>
+<p>Not offered: <code>content:</code> (not indexed in Everything 1.4), and functions that need Everything's own history or
+settings (<code>runcount:</code>, <code>daterun:</code>, <code>fsi:</code>). The Initial Design checks each function against
+Everything 1.4.1 before it is offered.</p>
+
+</body>
+</html>

@@ -10,7 +10,7 @@ the first slice of P6 was planned on its own as
 [FSPaneArch005: Generated Views](../Done/FSPaneArch005.md).
 Renamed a fourth time, from FSPaneArch006, later on 2026-12-07 (operator
 request), when that slice was split: FSPaneArch005 presents results and copies
-them, and [FSPaneArch006: Actions in Generated Views](FSPaneArch006.md) adds
+them, and [FSPaneArch006: Actions in Generated Views](../Done/FSPaneArch006.md) adds
 Move, Rename and Delete.
 The public `fman` plug-in API may be replaced (user decision, 2026-10-26).
 Pipelines and a Rust engine were added in the second pass the same day; the
@@ -27,8 +27,9 @@ In order of implementation:
 4. [FSPaneArch004: Change Journal](../Done/FSPaneArch004.md): done, released in 0.24.0; replaces P2's item store and change sets, makes the journal the one path for change notifications and designs virtual folders' updates for P6.
 5. [Filter Files 002: Native Filter Bar](../Done/FilterFiles002.md): done, released in 0.25.0; the first step of P5. The same Filter Bar, matched natively on the display names in the table.
 6. [FSPaneArch005: Generated Views](../Done/FSPaneArch005.md): the first slice of P6. The Search Strip searches names (`fd`) and contents (`rg`) from the location bar and shows the results as views in the pane; contents search runs on a view's shown or selected items. Opening, viewing and Copy work on the results. Designed 2026-12-07 ([mockup](../Done/FSPaneArch005.html)), reviewed; scope narrowed the same day to presenting results.
-7. [FSPaneArch006: Actions in Generated Views](FSPaneArch006.md): the second slice of P6. Move, Rename and Delete from a view, and views following those changes.
-8. The rest of P6, then P7 and P8 (operator, 2026-12-05). [Filter Files 003](FilterFiles003.md), the rest of P5's filtering, comes later.
+7. [FSPaneArch006: Actions in Generated Views](../Done/FSPaneArch006.md): done (2026-12-08); the second slice of P6. Move, Rename and Delete from a view, a Copy-only drag, and views following those changes through the journal.
+8. [Find Files 003: Find Files (Everything)](FindFiles003.md): the third slice of P6 (operator, 2026-12-08). Everything as a third mode of the Search Strip: its own syntax, an options sheet that writes it, and its results as views.
+9. The rest of P6, then P7 and P8 (operator, 2026-12-05). [Filter Files 003](FilterFiles003.md), the rest of P5's filtering, comes later.
 
 Operator decisions, 2026-12-05:
 
@@ -176,7 +177,7 @@ Operator decisions, 2026-12-07 (accepted as proposed):
   and drops its file-ID check.
 - The slice splits: [FSPaneArch005](../Done/FSPaneArch005.md) presents results, with
   opening, viewing, editing and Copy; Copy gets only the same-name check.
-  [FSPaneArch006](FSPaneArch006.md) adds Move, Rename and Delete.
+  [FSPaneArch006](../Done/FSPaneArch006.md) adds Move, Rename and Delete.
 
 ## Summary by Operator (Royi)
 

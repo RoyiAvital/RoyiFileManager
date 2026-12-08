@@ -2204,15 +2204,83 @@ class FromHumanReadableTest(TestCase):
 class ViewTargetsTest(TestCase):
 	def test_a_file_inside_a_chosen_folder_is_no_name_clash(self):
 		from core.commands import _view_targets
+		from fman.impl.views import Kind
 		root = 'file:///C:/r/'
-		chosen = [root + 'sub', root + 'sub/a.txt', root + 'other/a.txt']
-		with patch('core.commands.views.targets', return_value=chosen), patch('core.commands.show_alert') as alert:
+		chosen = [(root + 'sub', Kind(True, False)), (root + 'sub/a.txt', Kind(False, False)),
+			(root + 'other/a.txt', Kind(False, False))]
+		with patch('core.commands.views.check_targets', return_value=(chosen, [])), \
+				patch('core.commands.show_alert') as alert:
 			# sub/a.txt is copied with sub: only sub and other/a.txt land in the destination.
-			self.assertEqual([root + 'sub', root + 'other/a.txt'], _view_targets(['view://1/x']))
+			files, kinds, note = _view_targets(['view://1/x'])
+			self.assertEqual([root + 'sub', root + 'other/a.txt'], files)
+			self.assertEqual('', note)
 			alert.assert_not_called()
-		with patch('core.commands.views.targets', return_value=chosen[1:]), patch('core.commands.show_alert') as alert:
-			self.assertIsNone(_view_targets(['view://1/x']))
+		with patch('core.commands.views.check_targets', return_value=(chosen[1:], [])), \
+				patch('core.commands.show_alert') as alert:
+			self.assertIsNone(_view_targets(['view://1/x'], verb='move'))
 		self.assertIn('same name', alert.call_args[0][0])
+		self.assertIn('Nothing was moved', alert.call_args[0][0])
+		# Delete takes same names: they stay in their folders.
+		with patch('core.commands.views.check_targets', return_value=(chosen[1:], [])):
+			self.assertEqual(2, len(_view_targets(['view://1/x'], verb='delete', distinct_names=False)[0]))
+
+	def test_targets_that_changed_since_the_search_are_skipped_and_named(self):
+		from core.commands import _view_targets
+		from fman.impl.views import Kind
+		present, problems = [('file:///C:/r/a.txt', Kind(False, False))], [('file:///C:/r/b.txt', 'is no longer there')]
+		with patch('core.commands.views.check_targets', return_value=(present, problems)):
+			files, kinds, note = _view_targets(['view://1/x'], verb='move')
+		self.assertEqual(['file:///C:/r/a.txt'], files)
+		self.assertIn('b.txt is no longer there', note)
+		with patch('core.commands.views.check_targets', return_value=([], problems)), \
+				patch('core.commands.show_alert') as alert:
+			self.assertIsNone(_view_targets(['view://1/x'], verb='delete'))
+		self.assertIn('Nothing was deleted', alert.call_args[0][0])
+
+	def test_a_delete_counts_files_and_folders_not_rows(self):
+		from core.commands import _describe_targets
+		from fman.impl.views import Kind
+		files = ['file:///C:/r/a', 'file:///C:/r/b', 'file:///C:/r/c']
+		file, folder = Kind(False, False), Kind(True, False)
+		self.assertEqual('2 files and 1 folder with its contents',
+			_describe_targets(files, {files[0]: file, files[1]: folder, files[2]: file}))
+		self.assertEqual('b and its contents', _describe_targets(files[1:2], {files[1]: folder}))
+		self.assertEqual('a', _describe_targets(files[:1], {files[0]: file}))
+
+	def test_a_confirmed_file_that_became_a_folder_is_neither_deleted_nor_moved(self):
+		from contextlib import nullcontext
+		from core.commands import _Delete
+		from core.fileoperations import MoveFiles
+		from core.fs.local import LocalFileSystem
+		from fman.fs import prepare_delete, prepare_trash
+		from fman.impl import views
+		from fman.impl.plugins.mother_fs import MotherFileSystem
+		from pathlib import Path
+		from tempfile import TemporaryDirectory
+		filesystem = MotherFileSystem()
+		filesystem.add_child('file://', LocalFileSystem())
+		def replaced(root):
+			# Confirmed as a file; replaced by a folder while the confirmation waited.
+			(root / 'a').mkdir()
+			(root / 'a' / 'unselected.txt').write_bytes(b'keep')
+			return as_url(str(root / 'a')), {as_url(str(root / 'a')): views.Kind(False, False)}
+		cases = (('delete', None), ('delete', 'checked before it changed'), ('trash', None), ('move', None))
+		for operation, late in cases:
+			with self.subTest(operation=operation, late=late), TemporaryDirectory() as directory, \
+					patch('fman.fs._get_mother_fs', return_value=filesystem):
+				root = Path(directory)
+				url, kinds = replaced(root)
+				if operation == 'move':
+					(root / 'out').mkdir()
+					task = MoveFiles((url,), as_url(str(root / 'out')), fs=filesystem, kinds=kinds)
+				else:
+					task = _Delete([url], prepare_delete if operation == 'delete' else prepare_trash, kinds=kinds)
+				# `late`: the folder appears after the check, so only the one-task rule stops it.
+				changed = patch.object(views, 'changed', return_value=None) if late else nullcontext()
+				with changed, patch.object(task, 'show_alert') as alert:
+					task()
+				self.assertTrue((root / 'a' / 'unselected.txt').exists())
+				self.assertIn('is now a folder', alert.call_args.args[0])
 
 class HistoryTest(TestCase):
 	def test_empty_back(self):

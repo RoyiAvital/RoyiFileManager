@@ -16,8 +16,14 @@ class DragAndDrop(QAbstractTableModel):
 		raise NotImplementedError('Must be implemented by subclasses')
 	def supportedDropActions(self):
 		return MoveAction | CopyAction | IgnoreAction
+	def supportedDragActions(self):
+		# Out of a search result, Copy only (Done/FSPaneArch006.md): Explorer would move the
+		# files itself, past the result's checks; F6 moves them.
+		if self.get_location().startswith('view://'):
+			return CopyAction
+		return self.supportedDropActions()
 	def canDropMimeData(self, data, action, row, column, parent):
-		if not action & self.supportedDropActions():
+		if not action & self.supportedDropActions() or self.get_location().startswith('view://'):
 			return False
 		urls, from_shell = dropped_urls(data)
 		if not urls:
@@ -33,7 +39,12 @@ class DragAndDrop(QAbstractTableModel):
 		return ['text/uri-list', SHELL_IDLIST_MIME]
 	def mimeData(self, indexes):
 		result = QMimeData()
-		result.setUrls([as_qurl(self.url(index)) for index in indexes])
+		urls = [self.url(index) for index in indexes]
+		if self.get_location().startswith('view://'):
+			# Each file once, as file URLs, resolved in the rows shown: no row key leaves the process.
+			from fman.impl.views import drag_targets
+			urls = drag_targets(urls, getattr(self, '_displayed', None))
+		result.setUrls([as_qurl(url) for url in urls])
 		# The Qt documentation (http://doc.qt.io/qt-5/dnd.html) states that the
 		# QMimeData should not be deleted, because the target of the drag and
 		# drop operation takes ownership of it. We must therefore tell SIP not

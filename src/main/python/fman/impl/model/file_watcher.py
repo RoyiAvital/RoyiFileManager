@@ -29,16 +29,28 @@ def deferred_refresh(defer=True):
 	if not defer or getattr(_state, 'models', None) is not None:
 		yield
 		return
-	_state.models = WeakSet()
+	_state.models, _state.calls = WeakSet(), {}
 	try:
 		yield
 	finally:
 		models, _state.models = list(_state.models), None
+		calls, _state.calls = _state.calls, None
 		for model in models:
 			try:
 				model.reload()
 			except RuntimeError:
 				pass # Qt object already deleted
+		for call, items in calls.items():
+			call(items)
+
+def defer_call(call, items):
+	"""Inside this thread's deferred_refresh scope, call `call` once with every item deferred
+	to it when the scope exits, and return True; outside one, False."""
+	calls = getattr(_state, 'calls', None)
+	if calls is None:
+		return False
+	calls.setdefault(call, set()).update(items)
+	return True
 
 def _defer(model):
 	models = getattr(_state, 'models', None)

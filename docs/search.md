@@ -386,6 +386,9 @@ The path bar shows how the result was made and its count, with `running`,
 | ++f3++ / ++f4++        | View / edit the file                                             |
 | ++ctrl+q++             | QuickView: a matching line shows the file at that line           |
 | ++f5++                 | Copy the files, each once, directly into the destination         |
+| ++f6++                 | Move the files, each once, directly into the destination         |
+| ++shift+f6++           | Rename the file of the row: its name, not its folder             |
+| ++f8++ / ++delete++    | Move the files to the Recycle Bin; ++shift+delete++ deletes them |
 | ++ctrl+c++ / ++f11++   | Copy the files to the clipboard / their paths                    |
 | ++backspace++          | Back to where the search ran, with its filter and cursor         |
 | ++ctrl+r++             | Run the chain again: each step on its input                      |
@@ -402,7 +405,48 @@ With extended status (++ctrl+s++), the status bar marks the pane as
 **Search result: fd \*.md** and totals the shown rows from what the search read:
 files and their size, or lines and the files they are in, each file once.
 
-Search results are read-only for now. Move, rename and delete files in their
-folder. ++f5++ refuses two files with the same name, ignoring case, before
-anything is written. Results live until you quit; after a restart, the pane
-opens the folder the search started from.
+Results live until you quit; after a restart, the pane opens the folder the
+search started from.
+
+### Changing Files in a Result
+
+Copy, Move, Rename and Delete act on the files the rows show, as in a folder:
+
+- **Each file once.** The matching lines of one file are one file; a file inside
+  a chosen folder goes with its folder. Delete names a folder as **src and its
+  contents**.
+- **Checked twice.** Before the confirmation, each file is read again: one that
+  is gone, or is now a folder instead of a file (or the reverse), is skipped, and
+  the confirmation names it. Just before acting it is read once more, as the
+  confirmation may have waited: a file that changed meanwhile is skipped and
+  listed at the end. A file confirmed as a file is never deleted as a folder:
+  what its path now holds stays.
+- **Same names refuse.** Copy and Move refuse two files with the same name,
+  ignoring case, before anything is written, and list them: both would land in
+  one folder. Delete takes them; they stay in their own folders.
+- **Drag copies.** Dragging rows to the other pane or to Explorer copies the
+  files, each once; move them with ++f6++. A result takes no drop.
+
+The result follows these changes without searching again: deleted files leave,
+a renamed file keeps its row (and its mark) with the new name, and a file moved
+within the folder the search ran in shows its new path. A file moved out of that
+folder leaves the result. Each change shows at once; during one long operation,
+the result updates about once a second.
+
+| Change                                 | The result                                   |
+| -------------------------------------- | -------------------------------------------- |
+| `src\a.txt` deleted                    | Its row leaves                               |
+| `src\a.txt` renamed to `b.txt`         | The row shows `src\b.txt`, still marked      |
+| `src\a.txt` moved into `lib`           | The row shows `lib\a.txt`                    |
+| `src\a.txt` moved to another disk      | Its row leaves                               |
+| `src\b.txt` replaced by a moved file   | Its size and date are read again             |
+| A file it cannot read now              | **Changed since the search: Ctrl+R updates** |
+| A change it cannot follow surely       | **Changed since the search: Ctrl+R updates** |
+
+A result of lines also shows **Changed since the search** when one of its files
+changes: its lines may no longer match. A search still running when that happens
+stops and keeps the rows it showed.
+
+Changes made by other programs are not followed: ++ctrl+r++ updates the result.
+Commands that need a folder of their own (New folder, Paste, Pack and the like)
+explain that they work in a folder.

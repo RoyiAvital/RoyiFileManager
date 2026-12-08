@@ -12,21 +12,26 @@ display name (label) is the relative path, so the Filter Bar matches it, and a
 row's target is the view's root joined to it: a view's root never changes.
 """
 
+from bisect import bisect_left, bisect_right
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
-from threading import Event, Lock, Thread, Timer, local
+from threading import Condition, Event, Lock, Thread, Timer, local
 from time import monotonic, perf_counter, sleep
 
+import logging
 import os
 import stat
 import struct
 import subprocess
 
 from fman.fs import Column, FileSystem
+from fman.impl.journal import ADDED, CHANGED, MOVED, REMOVED, WINDOW
+from fman.impl.model.file_watcher import defer_call
 from fman.impl.model.listing import TableField
 from fman.impl.native import _items
 from fman.listing import Listing
 from fman.url import as_human_readable, as_url, splitscheme
+from typing import NamedTuple
 
 SCHEME = 'view://'
 MAX_ROWS = 1_000_000
@@ -59,7 +64,15 @@ LINK_TAGS = (0xA0000003, 0xA000000C)
 YIELD_AFTER = .0013
 PIECE = 1024
 ERROR_HEAD_BYTES = 1024
-READ_ONLY = 'Search results are read-only for now. Copy (F5) works; move, rename or delete the files in their folder.'
+READ_ONLY = 'This command works in a folder, not in a search result. In a search result, Copy, Move, Rename and ' \
+	'Delete work on its files.'
+# Following changes (Done/FSPaneArch006.md): a view follows the application's own changes
+# through the journal; a change it cannot follow surely makes it stale.
+STALE = 'Changed since the search: Ctrl+R updates'
+# A changed folder reads its rows again only up to this many; more make the view stale.
+RESTAT_ROWS = 256
+# The follower's thread ends after this long without work.
+FOLLOWER_IDLE = 5.0
 
 RUNNING, COMPLETE, STOPPED, LIMITED, ERROR, EXPIRED = 'running', 'complete', 'stopped', 'limited', 'error', 'expired'
 NAMES, LINES, FILES = 'names', 'lines', 'files'
@@ -175,6 +188,9 @@ class View:
 	watched: int = 0
 	discarded: bool = False
 	created: float = field(default_factory=monotonic)
+	# The journal's sequence the listing reflects, and whether a change it could not follow made it stale.
+	through: int = 0
+	stale: bool = False
 
 	@property
 	def location(self):
@@ -236,22 +252,40 @@ def _stat_executor():
 
 def _metadata(paths, follow):
 	"""(is_dir, size, mtime_ns, attributes) per path, or None; a broken link reads as itself."""
+	return [None if value is _UNREADABLE else value for value in _reread(paths, follow)]
+
+
+# A path that exists but cannot be read now (access denied, a busy volume): not gone.
+_UNREADABLE = object()
+
+
+def _reread(paths, follow):
+	"""As _metadata, but _UNREADABLE for a path that cannot be read, None only for a gone one."""
 	result = []
 	for path in paths:
 		try:
-			try:
-				info = os.stat(path, follow_symlinks=follow)
-			except FileNotFoundError:
-				if not follow:
-					raise
-				info = os.stat(path, follow_symlinks=False)
-		except OSError:
+			info, directory = _stat(path, follow)
+		except (FileNotFoundError, NotADirectoryError):
 			result.append(None)
 			continue
-		attributes = getattr(info, 'st_file_attributes', 0)
-		directory = stat.S_ISDIR(info.st_mode) or bool(attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
-		result.append((directory, None if directory else info.st_size, info.st_mtime_ns, attributes))
+		except OSError:
+			result.append(_UNREADABLE)
+			continue
+		result.append((directory, None if directory else info.st_size, info.st_mtime_ns,
+			getattr(info, 'st_file_attributes', 0)))
 	return result
+
+
+def _stat(path, follow):
+	"""(os.stat result, is_dir) of `path`, links followed when `follow`; a broken link reads
+	as itself. Raises OSError."""
+	try:
+		info = os.stat(path, follow_symlinks=follow)
+	except FileNotFoundError:
+		if not follow:
+			raise
+		info = os.stat(path, follow_symlinks=False)
+	return info, stat.S_ISDIR(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_DIRECTORY)
 
 
 def _scan(folder, follow, check):
@@ -623,6 +657,12 @@ class Run:
 		self.finished = Event()
 		# Rows the run has (the view publishes them at most once a second), for its status.
 		self.accepted = 0
+		# Following (Done/FSPaneArch006.md): the journal's sequence its rows are read after,
+		# then the sequence its ops reach; set by the journal's subscriber when a change
+		# may concern the view, so the next tick publishes. Only the run's publisher, one
+		# thread at a time, reads and changes these.
+		self.through = registry._sequence()
+		self.ops, self.edits, self.stale, self.dirty = [], None, False, False
 
 	def start(self):
 		Thread(target=self._execute, name='view-%d' % self.number, daemon=True).start()
@@ -682,7 +722,8 @@ class Run:
 				sink.feed()
 				count = self.accepted = sink.count()
 				now = monotonic()
-				if count <= published or self.stopped:
+				# New rows, or a change to follow once the view shows rows.
+				if (count <= published and not (self.dirty and last is not None)) or self.stopped:
 					continue
 				if last is None:
 					due, limit = now - started >= FIRST_PUBLISH, FIRST_ROWS
@@ -734,6 +775,293 @@ class Run:
 		return status
 
 
+# Following changes (Done/FSPaneArch006.md). A record becomes an op on labels relative to
+# the root: (REMOVED, label, None), (MOVED, label, destination label, or None when it
+# left the root), (CHANGED, label, None), '' for the root; (REMOVED, None, None) when the
+# root or a folder above it was removed.
+
+class _Unsure(Exception):
+	"""A record names a row's path only ignoring case: the view cannot follow it surely."""
+
+
+_ABOVE, _FOLDED = object(), object()
+
+
+def _root_prefix(root):
+	url = as_url(root)
+	return url if url.endswith('/') else url + '/'
+
+
+def _place(url, prefix):
+	"""Where a record's URL is to a root (`prefix`, its URL and '/'): its label below the
+	root, '' for the root, _ABOVE for a folder above it, _FOLDED when it is one of them
+	only ignoring case, else None. A scheme's root (a provider leaving) is never above."""
+	if url.startswith(prefix):
+		return url[len(prefix):].replace('/', '\\')
+	if url + '/' == prefix:
+		return ''
+	if not splitscheme(url)[1]:
+		return None
+	if prefix.startswith(url.rstrip('/') + '/'):
+		return _ABOVE
+	lowered, key = url.lower(), prefix.lower()
+	if lowered.startswith(key) or lowered + '/' == key or key.startswith(lowered.rstrip('/') + '/'):
+		return _FOLDED
+	return None
+
+
+def convert(records, root, exists=os.path.lexists):
+	"""The journal's `records` as ops on a view of `root`: (ops, stale). A move from outside
+	the root onto a path in it is a change there (the file at it was replaced). Stale when
+	a record moves the root, or names a path in it only ignoring case, or when a move's
+	destination, carried through the later moves, does not exist: the reports arrived
+	out of order."""
+	prefix, ops = _root_prefix(root), []
+	for record in records:
+		if record.kind == ADDED or record.url.startswith(SCHEME):
+			continue
+		source = _place(record.url, prefix)
+		if source is _FOLDED:
+			return ops, True
+		if record.kind == MOVED:
+			destination = _place(record.destination, prefix)
+			if source is None:
+				# An arrival; onto the root or above it, the root is another folder now.
+				if destination == '' or destination is _ABOVE or destination is _FOLDED:
+					return ops, True
+				if destination is not None:
+					ops.append((CHANGED, destination, None))
+				continue
+			if source == '' or source is _ABOVE or destination == '' or destination is _ABOVE or \
+					destination is _FOLDED:
+				return ops, True
+			ops.append((MOVED, source, destination))
+		elif source is None or (source is _ABOVE and record.kind == CHANGED):
+			continue
+		elif record.kind == REMOVED:
+			ops.append((REMOVED, None, None) if source == '' or source is _ABOVE else (REMOVED, source, None))
+		elif record.kind == CHANGED:
+			ops.append((CHANGED, source, None))
+	edits, steps, existing = _Edits(ops), {}, {}
+	for index, (kind, source, destination) in enumerate(ops):
+		if kind == MOVED and destination is not None:
+			try:
+				final = edits.final(destination, index, steps)
+			except _Unsure:
+				return ops, True
+			if final is not None:
+				if final not in existing:
+					existing[final] = exists(os.path.join(root, final))
+				if not existing[final]:
+					return ops, True
+	return ops, False
+
+
+class _Edits:
+	"""Ops indexed by the labels they name, to walk a row's label through them in order."""
+
+	def __init__(self, ops):
+		self.ops = ops
+		self.removes_all = any(source is None for kind, source, destination in ops)
+		# {label: the ascending indices of the ops naming it}.
+		self.sources, self.destinations, self.changes, self.spellings = {}, {}, {}, {}
+		for index, (kind, source, destination) in enumerate(ops):
+			if source is None:
+				continue
+			(self.changes if kind == CHANGED else self.sources).setdefault(source, []).append(index)
+			if destination is not None:
+				self.destinations.setdefault(destination, []).append(index)
+			for label in (source, destination):
+				if label:
+					self.spellings.setdefault(label.lower(), set()).add(label)
+		# Rows in no op's path, ignoring case, need no walk; a changed root concerns the rows in it.
+		self._everyone = '' in self.changes
+
+	def concerns(self, label):
+		if self._everyone:
+			return True
+		lowered, spellings, start = label.lower(), self.spellings, 0
+		while True:
+			end = lowered.find('\\', start)
+			if end < 0:
+				return lowered in spellings
+			if lowered[:end] in spellings:
+				return True
+			start = end + 1
+
+	def _next(self, label, after):
+		"""The first move or removal after `after` naming `label` or a folder above it, or
+		None. Raises _Unsure when an op names its path only ignoring case."""
+		nearest, prefix = None, ''
+		for part in label.split('\\'):
+			prefix = prefix + '\\' + part if prefix else part
+			spelled = self.spellings.get(prefix.lower())
+			if spelled is not None and prefix not in spelled:
+				raise _Unsure(prefix)
+			for table in (self.sources, self.destinations):
+				indices = table.get(prefix)
+				if indices:
+					position = bisect_right(indices, after)
+					if position < len(indices) and (nearest is None or indices[position] < nearest):
+						nearest = indices[position]
+		return nearest
+
+	def _changed(self, label, after, before):
+		"""Whether a change between the ops `after` and `before` concerns the row at `label`:
+		its own, or its folder's (whose entries changed)."""
+		for name in (label, label.rpartition('\\')[0]):
+			indices = self.changes.get(name)
+			if indices:
+				position = bisect_right(indices, after)
+				if position < len(indices) and indices[position] < before:
+					return True
+		return False
+
+	def walk(self, label, after=-1):
+		"""The row at `label` through the ops after `after`: (its label, None when it left;
+		the moves whose destination it was at; the moves that moved it; whether a change
+		concerns it). Raises _Unsure when an op names its path only ignoring case."""
+		displaced, moved, changed = [], [], False
+		while True:
+			nearest = self._next(label, after)
+			if self.changes and not changed:
+				changed = self._changed(label, after, len(self.ops) if nearest is None else nearest)
+			if nearest is None:
+				return label, displaced, moved, changed
+			kind, source, destination = self.ops[nearest]
+			if label == source or label.startswith(source + '\\'):
+				if kind == REMOVED or destination is None:
+					return None, displaced, moved, changed
+				label = destination + label[len(source):]
+				moved.append(nearest)
+			else:
+				displaced.append(nearest)
+			after = nearest
+
+	def final(self, label, after, steps):
+		"""Where a row at `label` ends after the ops after `after` (None when it leaves).
+		`steps` keeps the answer of each step walked, so a chain of moves is walked once
+		for all its moves."""
+		walked = []
+		while True:
+			step = label, after
+			if step in steps:
+				result = steps[step]
+				break
+			walked.append(step)
+			nearest = self._next(label, after)
+			if nearest is None:
+				result = label
+				break
+			kind, source, destination = self.ops[nearest]
+			if label == source or label.startswith(source + '\\'):
+				if kind == REMOVED or destination is None:
+					result = None
+					break
+				label = destination + label[len(source):]
+			after = nearest
+		for step in walked:
+			steps[step] = result
+		return result
+
+
+def follow(listing, root, edits, lines=False, links=False, read=None, check=None):
+	"""A view's `listing` after `edits` (an _Edits): (listing, stale); the same listing when
+	nothing changed for it. Rows of removed targets, or moved out of the root, leave; moved
+	ones keep their key, so marks and the cursor stay, with a new label; a move's
+	destination row that another row now takes leaves (it was replaced). A changed row,
+	or one overwritten by a file no row showed, is read again (`read`, as _reread); a gone
+	one, or one now of another kind, leaves. Stale, with `listing` unchanged, when an op
+	names a row's path only ignoring case, a result of lines has a changed file, more than
+	RESTAT_ROWS rows need reading again, or one cannot be read now."""
+	if edits.removes_all:
+		return Listing.create(listing.location, (), scope=listing.scope,
+			extra=tuple((key, ()) for key in listing._keys)), False
+	labels, pace, memo, concerned = listing.display_names, Pace(), {}, {}
+	try:
+		for offset in range(0, len(labels), PIECE):
+			for row in range(offset, min(len(labels), offset + PIECE)):
+				label = labels[row]
+				if edits.concerns(label):
+					# Lines of one file share their walk.
+					fate = memo.get(label)
+					if fate is None:
+						fate = memo[label] = edits.walk(label)
+					concerned[row] = fate
+			if check is not None:
+				check()
+			pace()
+	except _Unsure:
+		return listing, True
+	retargeting = set()
+	for fate in memo.values():
+		retargeting.update(fate[2])
+	left, changed = set(), {}
+	for row, (label, displaced, moved, touched) in concerned.items():
+		if label is None or not retargeting.isdisjoint(displaced):
+			left.add(row)
+		elif touched or displaced:
+			changed.setdefault(label, []).append(row)
+	if changed and (lines or len(changed) > RESTAT_ROWS):
+		return listing, True
+	if not left and not retargeting and not changed:
+		return listing, False
+	metadata = dict(zip(changed, (read or _reread)([os.path.join(root, label) for label in changed], links)))
+	# A row whose file is gone, or now of another kind, leaves: it is another item now.
+	values = {}
+	for label, rows in changed.items():
+		value = metadata[label]
+		if value is _UNREADABLE:
+			return listing, True
+		for row in rows:
+			if value is None or value[0] != listing.is_dir_at(row):
+				left.add(row)
+			else:
+				values[row] = value
+	return _rebuilt(listing, concerned, left, values, bool(retargeting), pace), False
+
+
+# Rows copied between two hand-overs of the GIL while a listing is rebuilt.
+COPY_ROWS = 16384
+
+
+def _rebuilt(listing, concerned, left, values, retargeted, pace):
+	"""`listing` without the rows in `left`, with the new labels of `concerned` rows and the
+	metadata in `values`. The surviving rows are copied as spans, a piece at a time,
+	handing the GIL over as the Sink does; a flat result needs no labels."""
+	removed, spans, start, count = sorted(left), [], 0, len(listing)
+	for row in removed:
+		if row > start:
+			spans.extend((offset, min(row, offset + COPY_ROWS)) for offset in range(start, row, COPY_ROWS))
+		start = row + 1
+	spans.extend((offset, min(count, offset + COPY_ROWS)) for offset in range(start, count, COPY_ROWS))
+	def pick(column):
+		result = []
+		for begin, end in spans:
+			result += column[begin:end]
+			pace()
+		return result
+	def position(row):
+		return row - bisect_left(removed, row)
+	labels = None
+	if listing.labels is not None or retargeted:
+		labels = pick(listing.display_names)
+		for row, fate in concerned.items():
+			if row not in left:
+				labels[position(row)] = fate[0]
+		labels = tuple(labels)
+	columns = [pick(listing.is_dir), pick(listing.sizes), pick(listing.mtimes_ns), pick(listing.attributes)]
+	for row, value in values.items():
+		for column, item in zip(columns, value):
+			column[position(row)] = item
+	identities = listing.identities
+	packed = b''.join([identities[16 * begin:16 * end] for begin, end in spans])
+	return Listing.create(listing.location, pick(listing.names), is_dir=tuple(columns[0]), sizes=tuple(columns[1]),
+		mtimes_ns=tuple(columns[2]), attributes=tuple(columns[3]), created_ns=tuple(pick(listing.created_ns)),
+		identities=packed, scope=listing.scope, labels=labels,
+		extra=tuple((key, tuple(pick(column))) for key, column in listing.extra))
+
+
 class Registry:
 	"""The session's views, guarded by one lock; publications notify the panes
 	through the journal (a record for the view's location)."""
@@ -744,9 +1072,24 @@ class Registry:
 		self._next = 1
 		self._fs = None
 		self._scan_folder = scan_folder
+		# Following (Done/FSPaneArch006.md): (number, root key, run) of the views a change
+		# can concern, those shown or running; the journal subscribed while there are any.
+		self._roots = ()
+		self._subscribed = None
+		# Finished views a change may concern, and the follower's thread that applies them.
+		self._follow = Condition()
+		self._dirty = set()
+		self._follower = None
 
 	def attach(self, file_system):
 		self._fs = file_system
+
+	def _journal(self):
+		return getattr(self._fs, '_journal', None)
+
+	def _sequence(self):
+		journal = self._journal()
+		return journal.sequence() if journal is not None else 0
 
 	def create(self, step, input_, parent, origin=('', None)):
 		with self._lock:
@@ -789,9 +1132,10 @@ class Registry:
 				raise ValueError('No %s search is installed.' % step.kind)
 			run = view.run = Run(self, number, lambda run: run.generate(generator,
 				Request(input_.root, dict(step.options), input_.item_list(run.check))))
-			view.status, view.notes = RUNNING, ()
+			view.status, view.notes, view.stale = RUNNING, (), False
 		if previous is not None:
 			previous.stop()
+		self._update_subscription()
 		self._notify(number)
 		run.start()
 		return run
@@ -802,9 +1146,10 @@ class Registry:
 			view = self._views[number]
 			previous = view.run
 			run = view.run = Run(self, number, lambda run: self._rerun_chain(run, number))
-			view.status, view.notes = RUNNING, ()
+			view.status, view.notes, view.stale = RUNNING, (), False
 		if previous is not None:
 			previous.stop()
+		self._update_subscription()
 		self._notify(number)
 		run.start()
 		return run
@@ -836,9 +1181,10 @@ class Registry:
 			inner = Run(self, parent, lambda inner: self._rerun_chain(inner, parent))
 			with self._lock:
 				previous, parent_view.run = parent_view.run, inner
-				parent_view.status, parent_view.notes = RUNNING, ()
+				parent_view.status, parent_view.notes, parent_view.stale = RUNNING, (), False
 			if previous is not None:
 				previous.stop()
+			self._update_subscription()
 			self._notify(parent)
 			inner.start()
 			while not inner.finished.wait(.05):
@@ -888,6 +1234,7 @@ class Registry:
 				del self._views[number]
 		if run is not None:
 			run.stop()
+		self._update_subscription()
 
 	def set_sort(self, number, sort):
 		with self._lock:
@@ -896,26 +1243,185 @@ class Registry:
 				view.sort = sort
 
 	def _publish(self, run, listing):
-		"""Store a run's listing unless a newer run or Stop retired it; False then."""
+		"""Store a run's listing, after the changes since the run started, unless a newer
+		run or Stop retired it; False then. A run whose changes cannot be followed surely
+		stops, and its view keeps the rows it last published (_follow_run)."""
+		listing, through = self._follow_run(run, listing)
 		with self._lock:
 			view = self._views.get(run.number)
 			if view is None or view.run is not run or run.stopped:
 				return False
-			view.listing = listing
+			if listing is None:
+				view.stale = True
+			else:
+				view.listing, view.through = listing, through
 		self._notify(run.number)
+		if listing is None:
+			run.stop()
+			return False
 		return True
 
 	def _finish(self, run, listing, status, notes):
+		if listing is not None:
+			listing, through = self._follow_run(run, listing)
 		with self._lock:
 			view = self._views.get(run.number)
 			if view is None or view.run is not run:
 				return
-			if listing is not None:
-				view.listing = listing
+			if run.stale:
+				view.stale = True
+			elif listing is not None:
+				view.listing, view.through = listing, through
 			view.status, view.notes = status, notes
 			view.run = None
+			behind = self._behind(view)
+		self._update_subscription()
 		self._notify(run.number)
 		self._evict()
+		# Changes after the run's last read are the follower's.
+		if behind:
+			self._wake((run.number,))
+
+	def _behind(self, view):
+		"""Under the lock: whether a shown, finished view has changes of files left to follow
+		(not only the views' own publications), or lost some to the journal's window."""
+		journal = self._journal()
+		if journal is None or not view.watched or view.run is not None or view.stale or view.listing is None:
+			return False
+		through, records = journal.records(view.through)
+		return records is None or any(not record.url.startswith(SCHEME) for record in records)
+
+	def _follow_run(self, run, listing):
+		"""A run's snapshot after the changes since the run started: (listing, the journal's
+		sequence it reflects). The run's ops apply to each raw snapshot afresh, so each
+		applies once to it. Once a change cannot be followed surely (or the run's ops
+		outgrow the journal's window), the listing is None: the view keeps its last
+		publication, never the raw rows, which would bring back what a change removed."""
+		run.dirty = False
+		if run.stale:
+			return None, run.through
+		with self._lock:
+			view = self._views.get(run.number)
+		journal = self._journal()
+		if view is None:
+			return listing, run.through
+		root, lines, links = view.input.root, view.step.rows == LINES, bool(dict(view.step.options).get('links'))
+		if journal is not None:
+			through, records = journal.records(run.through)
+			ops, stale = convert(records, root) if records is not None else ((), True)
+			if stale or len(run.ops) + len(ops) > WINDOW:
+				run.stale = True
+				return None, run.through
+			if ops:
+				run.ops += ops
+				run.edits = _Edits(run.ops)
+			run.through = through
+		if run.edits is not None:
+			listing, stale = follow(listing, root, run.edits, lines, links)
+			if stale:
+				run.stale = True
+				return None, run.through
+		return listing, run.through
+
+	def _update_subscription(self):
+		"""Subscribe to the journal while a view is shown or running, with their roots."""
+		journal = self._journal()
+		with self._lock:
+			self._roots = roots = tuple((view.number, _root_prefix(view.input.root).lower(), view.run)
+				for view in self._views.values() if view.watched or view.run is not None)
+			if roots and self._subscribed is None and journal is not None:
+				journal.subscribe(self._on_record)
+				self._subscribed = journal
+			elif not roots and self._subscribed is not None:
+				self._subscribed.unsubscribe(self._on_record)
+				self._subscribed = None
+
+	def _on_record(self, record):
+		"""On the reporting thread, so it only posts: mark the views `record` may concern,
+		in their root, the root or a folder above it. With live refresh off, the follower
+		waits for the end of the operation, as pane reloads do."""
+		if record.url.startswith(SCHEME):
+			return
+		finished = []
+		for number, key, run in self._roots:
+			for url, side_key, parent_key, name in record._sides:
+				if side_key.startswith(key) or key.startswith(side_key.rstrip('/') + '/'):
+					break
+			else:
+				continue
+			if run is not None:
+				run.dirty = True
+			else:
+				finished.append(number)
+		if finished and not defer_call(self._wake, finished):
+			self._wake(finished)
+
+	def _wake(self, numbers):
+		with self._follow:
+			self._dirty.update(numbers)
+			if self._follower is None:
+				self._follower = Thread(target=self._follow_loop, name='view-follower', daemon=True)
+				self._follower.start()
+			else:
+				self._follow.notify()
+
+	def _follow_loop(self):
+		"""The follower: applies changes to finished views. The first changes after a pause
+		publish at once; while they keep coming during a publication (one operation's
+		reports, live refresh on), at most once per PUBLISH_INTERVAL. Ends after
+		FOLLOWER_IDLE without work."""
+		published, burst = 0.0, False
+		while True:
+			with self._follow:
+				if not self._follow.wait_for(lambda: self._dirty, FOLLOWER_IDLE):
+					self._follower = None
+					return
+			if burst:
+				delay = published + PUBLISH_INTERVAL - monotonic()
+				if delay > 0:
+					sleep(delay)
+			with self._follow:
+				numbers, self._dirty = self._dirty, set()
+			for number in sorted(numbers):
+				try:
+					if self._follow_view(number):
+						published = monotonic()
+				except Exception:
+					logging.getLogger(__name__).exception('Following changes in view %d failed', number)
+			with self._follow:
+				burst = bool(self._dirty)
+
+	def _follow_view(self, number):
+		"""Apply the changes since a shown, finished view's listing to it; True when it
+		published. Stored only if the listing is still the one read: a run or another
+		publication in between, and it starts again from the stored one."""
+		while True:
+			with self._lock:
+				view = self._views.get(number)
+				if view is None or not view.watched or view.run is not None or view.listing is None or view.stale:
+					return False
+				base, since = view.listing, view.through
+			journal = self._journal()
+			if journal is None:
+				return False
+			through, records = journal.records(since)
+			listing, stale = base, records is None
+			if not stale:
+				ops, stale = convert(records, view.input.root)
+				if ops and not stale:
+					listing, stale = follow(base, view.input.root, _Edits(ops), view.step.rows == LINES,
+						bool(dict(view.step.options).get('links')))
+			with self._lock:
+				if view.listing is not base or view.through != since or view.run is not None or \
+						self._views.get(number) is not view:
+					continue
+				view.through, view.stale = through, stale
+				if not stale:
+					view.listing = listing
+			if listing is base and not stale:
+				return False
+			self._notify(number)
+			return True
 
 	def _notify(self, number):
 		file_system = self._fs
@@ -927,6 +1433,11 @@ class Registry:
 			view = self._views.get(number)
 			if view is not None:
 				view.watched += 1
+			behind = view is not None and self._behind(view)
+		self._update_subscription()
+		# A view shown again catches up with the changes since it was last shown.
+		if behind:
+			self._wake((number,))
 
 	def unwatch(self, number):
 		with self._lock:
@@ -936,8 +1447,10 @@ class Registry:
 			view.watched = max(0, view.watched - 1)
 			if view.discarded and not view.watched:
 				del self._views[number]
-				return
-			leaving = not view.watched and view.run is not None
+				leaving = False
+			else:
+				leaving = not view.watched and view.run is not None
+		self._update_subscription()
 		if leaving:
 			timer = Timer(LEAVE_GRACE, self._left, (number,))
 			timer.daemon = True
@@ -1046,32 +1559,120 @@ def target(url):
 	return _target(view, listing, index)
 
 
-def _target(view, listing, index):
-	return as_url(os.path.join(view.input.root, listing.display_name_at(index)))
+def _target(view, listing, index, prefix=None):
+	label = listing.display_name_at(index)
+	return _target_url(prefix or _root_prefix(view.input.root), view.input.root, label)
+
+
+def _target_url(prefix, root, label):
+	"""The URL of `label` below `root`, whose URL and '/' is `prefix`: as_url(root\\label),
+	without its path parsing for a plain relative label (no drive, no '.' or empty part)."""
+	if label[1:2] == ':' or '\\\\' in label or label.startswith(('\\', '.\\')) or label.endswith('\\') or \
+			'\\.\\' in label or label == '.' or label.endswith('\\.'):
+		return as_url(os.path.join(root, label))
+	return prefix + label.replace('\\', '/')
+
+
+class Kind(NamedTuple):
+	"""What a chosen row listed for its target: a folder or not, and whether its search
+	followed links; a command reads the target again with that rule."""
+	is_dir: bool
+	links: bool
+
+
+GONE = 'is no longer there'
+
+
+def changed(url, kind):
+	"""Why the target `url` is no longer what its row listed (`kind`), read now, uncached;
+	None when it still is. A replacement of the same kind still is: no file IDs (single
+	user, Done/FSPaneArch006.md)."""
+	try:
+		is_dir = _stat(as_human_readable(url), kind.links)[1]
+	except (FileNotFoundError, NotADirectoryError):
+		return GONE
+	except OSError as error:
+		return 'cannot be read (%s)' % (error.strerror or type(error).__name__)
+	if is_dir != kind.is_dir:
+		return 'is now a folder' if is_dir else 'is now a file'
+	return None
 
 
 def targets(urls):
 	"""The target file URLs of `urls`, each once, in order; rows that no longer exist are
 	left out. Each view's listing is read once, so its rows come from one publication."""
-	result, seen, listings = [], set(), {}
+	return [url for url, kind in _chosen_targets(urls)]
+
+
+def _chosen_targets(urls, listing=None):
+	"""(target URL, Kind) of `urls`, each target once, in order: rows resolve in `listing`,
+	the one the pane shows, when it is their view's, else in their view's latest; targets
+	of the current drag out of a view keep what it listed; other URLs pass as they are
+	(Kind None). Rows no longer there are left out."""
+	result, seen, resolved = [], set(), {}
 	for url in urls:
 		if is_view(url):
 			number, key = split(url)
-			if number not in listings:
+			if number not in resolved:
 				try:
 					view = REGISTRY.get(number)
 				except FileNotFoundError:
 					view = None
-				listings[number] = view, view.listing if view is not None else None
-			view, listing = listings[number]
-			index = listing.index_of(key) if key and listing is not None else -1
+				shown = listing if listing is not None and listing.location == SCHEME + str(number) else \
+					view.listing if view is not None else None
+				links = view is not None and bool(dict(view.step.options).get('links'))
+				resolved[number] = view, shown, links, _root_prefix(view.input.root) if view is not None else ''
+			view, shown, links, prefix = resolved[number]
+			index = shown.index_of(key) if key and shown is not None and view is not None else -1
 			if index < 0:
 				continue
-			url = _target(view, listing, index)
-		if url not in seen:
-			seen.add(url)
-			result.append(url)
+			entry = _target(view, shown, index, prefix), Kind(shown.is_dir_at(index), links)
+		else:
+			entry = url, _dragged.get(url)
+		if entry[0] not in seen:
+			seen.add(entry[0])
+			result.append(entry)
 	return result
+
+
+def check_targets(urls, listing=None):
+	"""The targets of chosen rows, for a command that changes files (Done/FSPaneArch006.md):
+	(present, problems). Each target once, resolved in `listing` (the one the pane
+	shows), and read now, uncached, with its view's link rule: `present` holds (url,
+	Kind) of those still at their path and of the listed kind; `problems` holds (url,
+	reason) of the others. A URL that is no row passes unread, with Kind None."""
+	present, problems = [], []
+	for url, kind in _chosen_targets(urls, listing):
+		reason = None if kind is None else changed(url, kind)
+		if reason is None:
+			present.append((url, kind))
+		else:
+			problems.append((url, reason))
+	return present, problems
+
+
+# The targets of the drag out of a view under way, {url: Kind}: a drop of exactly them is
+# checked as a command from the view (Done/FSPaneArch006.md). Qt thread; the drag's end
+# clears it (forget_drag), and a drop runs its command before that.
+_dragged = {}
+
+
+def drag_targets(urls, listing=None):
+	"""The targets of rows dragged out of a view, each once, resolved in `listing` (the one
+	the pane shows) and remembered for the drop."""
+	entries = _chosen_targets(urls, listing)
+	_dragged.clear()
+	_dragged.update(entries)
+	return [url for url, kind in entries]
+
+
+def forget_drag():
+	_dragged.clear()
+
+
+def dragged(urls):
+	"""Whether `urls` are the targets of the drag out of a view under way."""
+	return bool(urls) and set(urls) == _dragged.keys()
 
 
 def line_of(url):
@@ -1175,10 +1776,13 @@ def status_text(view):
 	if view.status == RUNNING:
 		parts.append('running')
 	elif view.status == STOPPED:
-		parts.append('stopped, Ctrl+R reruns')
+		# A search stopped because a change could not be followed says so (STALE, below).
+		parts.append('stopped' if view.stale else 'stopped, Ctrl+R reruns')
 	elif view.status in (LIMITED, ERROR):
 		parts.append(view.status)
 	parts.extend(view.notes)
+	if view.stale:
+		parts.append(STALE)
 	return ' \u00b7 '.join(parts)
 
 

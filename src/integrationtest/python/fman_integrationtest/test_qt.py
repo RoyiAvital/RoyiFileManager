@@ -372,6 +372,7 @@ class WindowsCleanupIT(QtIT):
 						(same, Qt.AltModifier, Qt.MoveAction), (other, Qt.AltModifier, Qt.CopyAction)):
 					with self.subTest(sources=[url.toString() for url in sources], modifiers=modifiers):
 						event = Mock()
+						event.possibleActions.return_value = Qt.CopyAction | Qt.MoveAction
 						event.keyboardModifiers.return_value = modifiers
 						event.mimeData.return_value.urls.return_value = sources
 						with patch.object(view, 'model', return_value=model), \
@@ -381,6 +382,7 @@ class WindowsCleanupIT(QtIT):
 						self.assertEqual({action}, {args[0] for args, _ in event.setDropAction.call_args_list})
 						self.assertEqual(action == Qt.MoveAction, event.ignore.called)
 						hover = Mock()
+						hover.possibleActions.return_value = Qt.CopyAction | Qt.MoveAction
 						hover.keyboardModifiers.return_value = modifiers
 						hover.mimeData.return_value.urls.return_value = sources
 						with patch.object(view, 'model', return_value=model), \
@@ -11915,14 +11917,17 @@ class SearchStripIT(QtIT):
 			self.filesystem.register_column(column.get_qualified_name(), column)
 		styles = Path(__file__).parents[3] / 'main/resources/base/styles.qss'
 		def prepare():
-			from core.commands import Copy, GoUp, MoveToTrash, Reload, SearchResultListener, SearchResultReadOnly
+			from core.commands import Copy, CreateDirectory, DeletePermanently, GoUp, Move, MoveToTrash, Reload, \
+				Rename, SearchResultListener, SearchResultReadOnly
 			self.main = MainWindow(QApplication.instance(), Mock(), Mock(), self.filesystem, 'null://')
 			self.main.set_controller(Mock(handle_shortcut=Mock(return_value=False),
 				handle_nonexistent_shortcut=Mock(return_value=False)))
 			self.main.setStyleSheet(styles.read_text())
 			registry = PaneCommandRegistry(self.errors, Mock())
 			for name, command in (('open_directory', OpenDirectory), ('go_up', GoUp), ('reload', Reload),
-					('copy', Copy), ('move_to_trash', MoveToTrash), ('search_result_read_only', SearchResultReadOnly)):
+					('copy', Copy), ('move', Move), ('move_to_trash', MoveToTrash), ('delete_permanently', DeletePermanently),
+					('rename', Rename), ('create_directory', CreateDirectory),
+					('search_result_read_only', SearchResultReadOnly)):
 				registry.register_command(name, command)
 			window = Window(self.main, Mock())
 			self.panes = [DirectoryPane(window, self.main.add_pane(), registry) for index in range(2)]
@@ -12280,14 +12285,123 @@ class SearchStripIT(QtIT):
 		summary = calculate_status_snapshot(self.run_in_app(self.widget.get_status_snapshot), None, 5000, lambda: False)
 		self.assertEqual((2, 2), (summary.line_count, summary.file_count))
 
-	def test_commands_that_change_files_refuse_in_a_view(self):
+	def rows(self, *labels, widget=None):
+		"""The URLs of the shown rows with these labels."""
+		widget = widget or self.widget
+		def read():
+			source = widget._model.sourceModel()
+			listing, location = source._displayed, widget.get_location()
+			return [location + '/' + listing.name_at(entry) for entry in source._visible
+				if listing.display_name_at(entry) in labels]
+		return self.run_in_app(read)
+
+	def test_a_command_that_needs_a_folder_explains_itself_in_a_view(self):
 		from fman.impl.views import READ_ONLY
 		from unittest.mock import patch
 		self.keep('names', 'cpp', 3)
 		with patch('core.commands.show_alert') as alert:
-			self.pane.run_command('move_to_trash')
+			self.pane.run_command('create_directory')
 		alert.assert_called_once_with(READ_ONLY)
-		self.assertTrue((self.root / 'a.cpp').exists())
+
+	def test_delete_from_a_view_removes_its_rows_without_a_new_search(self):
+		from fman import YES
+		from unittest.mock import patch
+		self.keep('names', 'cpp', 3)
+		self.pane.select(self.rows('a.cpp', 'sub\\d.cpp'))
+		with patch('core.commands.show_alert', return_value=YES) as alert, \
+				patch('core.commands.submit_task', side_effect=lambda task: task()), \
+				patch.object(self.registry, 'start') as start, patch.object(self.registry, 'rerun') as rerun:
+			self.pane.run_command('delete_permanently')
+			self.wait_until(lambda: self.labels() == ['b.cpp'], 'The view did not follow the delete')
+		self.assertIn('delete 2 files?', alert.call_args[0][0])
+		self.assertFalse((self.root / 'a.cpp').exists() or (self.root / 'sub' / 'd.cpp').exists())
+		start.assert_not_called()
+		rerun.assert_not_called()
+
+	def test_move_from_a_view_retargets_rows_in_its_root_and_drops_those_leaving_it(self):
+		from unittest.mock import patch
+		import shutil
+		lib, outside = self.root / 'lib', self.root.parent / (self.root.name + '-out')
+		lib.mkdir()
+		outside.mkdir()
+		self.addCleanup(lambda: shutil.rmtree(outside, ignore_errors=True))
+		self.keep('names', 'cpp', 3)
+		moved = self.rows('a.cpp', 'sub\\d.cpp')
+		self.pane.select(moved)
+		run_now = patch('core.commands.submit_task', side_effect=lambda task: task())
+		with patch('fman.show_prompt', return_value=(str(lib), True)), run_now:
+			self.pane.run_command('move')
+		self.assertTrue((lib / 'a.cpp').exists() and (lib / 'd.cpp').exists())
+		self.wait_until(lambda: self.labels() == ['b.cpp', 'lib\\a.cpp', 'lib\\d.cpp'], 'Moved rows were not retargeted')
+		# The rows keep their keys, so their marks.
+		self.assertEqual(sorted(moved), sorted(self.run_in_app(self.widget.get_selected_files)))
+		self.run_in_app(self.widget.clear_selection)
+		self.run_in_app(self.widget.place_cursor_at, self.rows('b.cpp')[0])
+		with patch('fman.show_prompt', return_value=(str(outside), True)), run_now:
+			self.pane.run_command('move')
+		self.assertTrue((outside / 'b.cpp').exists())
+		self.wait_until(lambda: self.labels() == ['lib\\a.cpp', 'lib\\d.cpp'], 'A row moved out of the root stayed')
+
+	def test_rename_in_a_view_edits_the_file_name_and_renames_every_line_of_it(self):
+		from PyQt5.QtCore import Qt as QtCore
+		from core.commands import RenameListener
+		from unittest.mock import patch
+		(self.root / 'a.cpp').write_text('TODO 1\nTODO 2\n')
+		self.keep('contents', 'TODO', 4)
+		nested = self.rows('sub\\d.cpp')[0]
+		self.run_in_app(self.widget.place_cursor_at, nested)
+		with patch.object(self.pane, 'edit_name') as edit:
+			self.pane.run_command('rename')
+		# The editor shows the file name, its stem selected.
+		edit.assert_called_once_with(nested, selection_end=1)
+		self.assertEqual('d.cpp', self.run_in_app(lambda: self.widget._file_view.currentIndex().data(QtCore.EditRole)))
+		lines = self.rows('a.cpp')
+		self.run_in_app(self.widget.place_cursor_at, lines[0])
+		with patch.object(self.pane, 'edit_name'):
+			self.pane.run_command('rename')
+		with patch('core.commands.submit_task', side_effect=lambda task: task()):
+			RenameListener(self.pane).on_name_edited(lines[0], 'z.cpp')
+		self.assertTrue((self.root / 'z.cpp').exists())
+		self.wait_until(lambda: self.labels() == ['c.txt', 'sub\\d.cpp', 'z.cpp', 'z.cpp'], 'The lines were not renamed')
+		self.assertEqual(lines[0], self.run_in_app(self.widget.get_file_under_cursor))
+
+	def test_a_drag_out_of_a_view_carries_each_file_once_and_copies_only(self):
+		from PyQt5.QtCore import QModelIndex, QPointF, Qt as QtCore
+		from PyQt5.QtGui import QDropEvent
+		from fman.impl.util.qt import CopyAction, from_qurl
+		from fman.url import as_url
+		from unittest.mock import patch
+		(self.root / 'a.cpp').write_text('TODO 1\nTODO 2\n')
+		(self.root / 'sub' / 'a.cpp').write_text('TODO 3\n')
+		self.keep('contents', 'TODO', 5)
+		def drag():
+			model = self.widget._model
+			data = model.mimeData([model.index(row, 0) for row in range(model.rowCount())])
+			other = self.panes[1]._widget._file_view
+			drop = QDropEvent(QPointF(1, 1), CopyAction, data, QtCore.LeftButton, QtCore.NoModifier)
+			return [from_qurl(url) for url in data.urls()], int(model.supportedDragActions()), \
+				model.canDropMimeData(data, CopyAction, -1, -1, QModelIndex()), int(other._drop_action(drop))
+		urls, actions, droppable, action = self.run_in_app(drag)
+		self.assertEqual(sorted(as_url(str(self.root / name)) for name in ('a.cpp', 'c.txt', 'sub/a.cpp', 'sub/d.cpp')),
+			sorted(urls))
+		self.assertEqual((int(CopyAction), False, int(CopyAction)), (actions, droppable, action))
+		# Dropped on the other pane, the files are checked as a copy from the view: same names refuse.
+		destination = self.root.parent / (self.root.name + '-drop')
+		destination.mkdir()
+		self.addCleanup(lambda: __import__('shutil').rmtree(destination, ignore_errors=True))
+		with patch('core.commands.show_alert') as alert, patch('fman.show_prompt') as prompt:
+			self.panes[1].run_command('copy', {'files': urls, 'dest_dir': as_url(str(destination))})
+		prompt.assert_not_called()
+		self.assertIn('same name', alert.call_args[0][0])
+		self.assertEqual([], list(destination.iterdir()))
+		# The drag's end forgets it: a later drop of the same files is an ordinary one.
+		from fman.impl import views
+		def end_drag():
+			view = self.widget._file_view
+			view._dragged_index = None
+			view.startDrag(CopyAction)
+			return views.dragged(urls)
+		self.assertFalse(self.run_in_app(end_drag))
 
 	def test_copy_from_lines_copies_each_file_once_and_refuses_same_names(self):
 		from unittest.mock import patch

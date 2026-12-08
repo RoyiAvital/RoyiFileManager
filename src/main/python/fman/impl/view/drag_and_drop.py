@@ -40,6 +40,13 @@ class DragAndDrop(QTableView):
 		else:
 			super().mouseMoveEvent(event)
 	def startDrag(self, supportedActions):
+		try:
+			self._start_drag(supportedActions)
+		finally:
+			# The drag has ended: a drop ran its command synchronously inside it.
+			from fman.impl.views import forget_drag
+			forget_drag()
+	def _start_drag(self, supportedActions):
 		if not self._dragged_index or not self._dragged_index.isValid():
 			return
 		if self._dragged_index in self.selectedIndexes():
@@ -90,9 +97,10 @@ class DragAndDrop(QTableView):
 			event.setDropAction(action)
 	def _drop_action(self, event):
 		"""Like Explorer: Ctrl copies, Shift moves, otherwise copy across volumes and move within one.
-		Items from Explorer's archive view are always copied: the archive is never changed."""
+		Items from Explorer's archive view are always copied: the archive is never changed; so are
+		items whose drag allows no move (out of a search result)."""
 		urls, from_shell = dropped_urls(event.mimeData())
-		if from_shell:
+		if from_shell or not event.possibleActions() & MoveAction:
 			return CopyAction
 		modifiers = event.keyboardModifiers()
 		if modifiers & ControlModifier:

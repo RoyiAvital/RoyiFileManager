@@ -162,6 +162,13 @@ class DirectoryPane:
 
 	def get_selected_files(self):
 		return self._widget.get_selected_files()
+	def _get_rows(self):
+		"""(the marked rows, the cursor's row, the listing they come from), read together on
+		the Qt thread: a search result's rows resolve against what the pane shows
+		(Done/FSPaneArch006.md)."""
+		selected, cursor, listing = self._widget.get_chosen_rows()
+		override = getattr(self._command_context, 'cursor', ())
+		return selected, override[0] if override else cursor, listing
 	def get_file_under_cursor(self):
 		override = getattr(self._command_context, 'cursor', ())
 		if override:

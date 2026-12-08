@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-08
+
+This release remove the "read only" property of a _virtual folder_.
+It brings "destructive" operations to the _virtual folder_ view: Delete, Move, Rename, etc...  
+The next step will bring the virtual folder experience to _Find files (Everything)_.
+
+### Added
+
+- Move (F6), Rename (Shift+F6) and Delete (F8, Delete, Shift+Delete) in a search result act on the files, each once.
+  Each file is read again before the confirmation, which names those that are gone or changed between file and folder,
+  and once more just before acting, as the confirmation may have waited: a file confirmed as a file is never deleted
+  as a folder. Move refuses two files with the same name before anything moves; Rename edits the file name only.
+- Dragging rows out of a search result copies the files, each once, to the other pane or to Explorer.
+- A search result follows the application's changes without searching again: deleted files leave, a renamed file keeps
+  its row and mark, a file moved within the searched folder shows its new path and a file replaced by a moved one is
+  read again. A change it cannot follow surely, or a file it cannot read, marks it **Changed since the search: Ctrl+R
+  updates**; a search still running then stops and keeps the rows it showed.
+
+### Fixed
+
+- Copy and Move no longer leave out a file whose folder matches a chosen folder only ignoring case in a way Windows
+  does not: the Kelvin sign (U+212A) and the letter `K` name two folders.
+
+### Performance
+
+The performance suite's `view.fd.follow` (`flat-large-v1`): a search result of 200,000 files follows a Delete of 1,000
+of them, with no row marked, the 1,000 removed rows, 1,000 other rows spread through the result or every row marked;
+three fresh processes. The surviving rows are copied in spans, which cut the paint by about a third.
+
+| Measure                                   | Target  | No marks   | 1,000 removed rows | 1,000 other rows | Every row  |
+| ----------------------------------------- | ------- | ---------- | ------------------ | ---------------- | ---------- |
+| Longest UI pause while the result follows | ≤ 17 ms | 7.3–8.6 ms | 6.9–8.6 ms         | 11.7–15.7 ms     | 61–67 ms   |
+| Removal records to the paint without them | —       | 173–181 ms | 166–180 ms         | 181–199 ms       | 233–259 ms |
+
+With every row marked, restoring Qt's selection of 199,000 rows makes the pause; that case is recorded, outside the
+target.
+
+The commands themselves, on 1,000 new files of one folder, from a search result against the same files from their
+folder (median of 12 alternating pairs): Move **−12.5 %**, as only files are chosen and no path walk is needed;
+permanent Delete **+10.7 %** (about 7 ms), its two fresh reads of each file, before the confirmation and before acting.
+The check before the confirmation takes 4.6 ms for 1,000 files, down from 24 ms.
+
+### Documentation
+
+- [Search and Find](docs/search.md#changing-files-in-a-result): changing files in a search result and how it follows.
+
 ## [0.26.0] - 2026-12-08
 
 This release makes the _Table Object_ based pipeline vision come true.  

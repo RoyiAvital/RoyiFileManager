@@ -153,6 +153,10 @@ class DirectoryPaneWidget(QWidget):
 	def get_listing(self):
 		return getattr(self._model.sourceModel(), '_displayed', None)
 	@run_in_main_thread
+	def get_chosen_rows(self):
+		"""(marked row URLs, the cursor's URL, the listing shown), from one read."""
+		return self._file_view.get_selected_files(), self._file_view.get_file_under_cursor(), self.get_listing()
+	@run_in_main_thread
 	def get_location_info(self):
 		from fman.impl.location_info import location_info
 		return location_info(self._model.get_location(), self.get_listing())

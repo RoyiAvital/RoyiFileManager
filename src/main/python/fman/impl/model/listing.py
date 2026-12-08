@@ -611,6 +611,9 @@ class ListingModel(DragAndDrop):
 				if len(self._text_cache) > 512:
 					self._text_cache.popitem(last=False)
 			text = self._text_cache[key]
+			# Rename edits a search result's file name, not its path (Done/FSPaneArch006.md).
+			if role == Qt.EditRole and index.column() == 0 and self._location.startswith('view://'):
+				return text.rpartition('\\')[2]
 			# Matching lines of one file show its path once (Done/FSPaneArch005.md): paint only.
 			if role == Qt.DisplayRole and index.column() == 0 and self._groups_lines and index.row() and \
 					self._displayed.display_name_at(self._visible[index.row() - 1]) == \
@@ -638,14 +641,14 @@ class ListingModel(DragAndDrop):
 			return self._columns[section].display_name
 		return None
 	def flags(self, index):
-		# A generated view's rows are search results: no drop, drag or inline rename (Done/FSPaneArch005.md).
+		# A generated view's rows are renamed and dragged as their files, and take no drop (Done/FSPaneArch006.md).
 		generated = self._location.startswith('view://')
 		if not index.isValid():
 			return Qt.NoItemFlags if generated else Qt.ItemIsDropEnabled
 		result = Qt.ItemIsSelectable | Qt.ItemIsEnabled
-		if index.column() == 0 and not generated:
+		if index.column() == 0:
 			result |= Qt.ItemIsEditable | Qt.ItemIsDragEnabled
-			if self._displayed.is_dir_at(self._visible[index.row()]):
+			if not generated and self._displayed.is_dir_at(self._visible[index.row()]):
 				result |= Qt.ItemIsDropEnabled
 		return result
 	def setData(self, index, value, role=Qt.EditRole):

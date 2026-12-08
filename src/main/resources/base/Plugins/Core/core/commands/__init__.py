@@ -35,6 +35,7 @@ import os
 import os.path
 import re
 import sys
+import weakref
 
 from .goto import *
 
@@ -104,17 +105,33 @@ class MoveToTrash(DirectoryPaneCommand):
 	aliases = ('Delete', 'Move to trash', 'Move to recycle bin')
 
 	def __call__(self, urls=None):
-		if urls is None:
-			urls = self.get_chosen_files()
-		if not urls:
-			show_alert('No file is selected!')
+		chosen = _chosen_for_delete(self, urls)
+		if chosen is None:
 			return
-		description = _describe(urls, 'these %d files')
-		msg = "Do you really want to move %s to the Recycle Bin?" % description
+		urls, description, note, kinds = chosen
+		msg = "Do you really want to move %s to the Recycle Bin?%s" % (description or _describe(urls, 'these %d files'), note)
 		if show_alert(msg, YES | NO, YES) & YES:
-			submit_task(_Delete(urls, prepare_trash, _TRASH_UNSUPPORTED))
+			submit_task(_Delete(urls, prepare_trash, _TRASH_UNSUPPORTED, kinds))
 	def is_visible(self):
 		return bool(self.pane.get_file_under_cursor())
+
+def _chosen_for_delete(command, urls):
+	"""(files, their description or None, a note, their kinds or None) for Delete; in a
+	search result, each file once and checked as for Move (Done/FSPaneArch006.md). None
+	after an alert."""
+	listing = None
+	if urls is None:
+		urls, listing = _chosen(command)
+	if not urls:
+		show_alert('No file is selected!')
+		return None
+	if not any(views.is_view(url) for url in urls):
+		return urls, None, '', None
+	chosen = _view_targets(urls, listing, 'delete', distinct_names=False)
+	if chosen is None:
+		return None
+	files, kinds, note = chosen
+	return files, _describe_targets(files, kinds), note, kinds
 
 _TRASH_UNSUPPORTED = (
 	'The Recycle Bin is not available in %s. Nothing was deleted. '
@@ -124,26 +141,28 @@ _TRASH_UNSUPPORTED = (
 class DeletePermanently(DirectoryPaneCommand):
 	category = 'File'
 	def __call__(self, urls=None):
-		if urls is None:
-			urls = self.get_chosen_files()
-		if not urls:
-			show_alert('No file is selected!')
+		chosen = _chosen_for_delete(self, urls)
+		if chosen is None:
 			return
-		description = _describe(urls, 'these %d items')
+		urls, description, note, kinds = chosen
 		message = \
 			"Do you really want to PERMANENTLY delete %s? This action cannot " \
-			"be undone!" % description
+			"be undone!%s" % (description or _describe(urls, 'these %d items'), note)
 		if show_alert(message, YES | NO, YES) & YES:
-			submit_task(_Delete(urls, prepare_delete))
+			submit_task(_Delete(urls, prepare_delete, kinds=kinds))
 
 class _Delete(Task):
-	def __init__(self, urls, prepare_fn, unsupported='Deleting files in %s is not supported.'):
+	def __init__(self, urls, prepare_fn, unsupported='Deleting files in %s is not supported.', kinds=None):
 		super().__init__('Deleting ' + _describe(urls))
 		self._urls = urls
 		self._num_urls_prepared = 0
 		self._prepare_fn = prepare_fn
 		self._unsupported = unsupported
 		self._tasks = []
+		# Search-result targets {url: views.Kind}, confirmed by the user (Done/FSPaneArch006.md),
+		# and those skipped because they changed since: (url, reason).
+		self._kinds = kinds or {}
+		self._skipped = []
 	def __call__(self):
 		try:
 			self._gather_tasks()
@@ -182,12 +201,22 @@ class _Delete(Task):
 						break
 					if choice & YES_TO_ALL:
 						ignore_errors = True
+		if self._skipped:
+			self.show_alert(_skipped_note(self._skipped, 'Skipped, changed since you confirmed:').strip())
 	def _gather_tasks(self):
 		for url in self._urls:
 			self._prepare(url, self._prepare_fn)
 			self._num_urls_prepared += 1
 		self.set_size(sum(t.get_size() for t in self._tasks))
 	def _prepare(self, url, prepare_fn):
+		kind = self._kinds.get(url)
+		if kind is not None:
+			# Read again now: the confirmation may have waited long.
+			reason = views.changed(url, kind)
+			if reason is not None:
+				if reason != views.GONE:
+					self._skipped.append((url, reason))
+				return
 		url_tasks = []
 		for task in prepare_fn(url):
 			self.check_canceled()
@@ -195,6 +224,11 @@ class _Delete(Task):
 			if task.get_size():
 				num = len(self._tasks) + len(url_tasks)
 				self.set_text('Preparing to delete {:,} files.'.format(num))
+		if kind is not None and not kind.is_dir and len(url_tasks) > 1:
+			# A file prepares one task; more means it became a folder since the check above.
+			# Never delete what a confirmed file's path now holds.
+			self._skipped.append((url, 'is now a folder'))
+			return
 		self._tasks.extend(url_tasks)
 
 def _describe(files, template='%d files'):
@@ -638,39 +672,43 @@ def _find_extension_start(file_name, start=0):
 class _TreeCommand(DirectoryPaneCommand):
 	category = 'File'
 	_defer_preparation = False
-	# Whether the command takes search results (rows of a view://): only Copy, for now.
+	# Whether the command takes search results (rows of a view://): Copy and Move.
 	_takes_views = False
 	def __call__(self, files=None, dest_dir=None):
+		listing = None
 		if files is None:
-			files = self.get_chosen_files()
+			files, listing = _chosen(self)
 			src_dir = self.pane.get_path()
 		else:
 			# This for instance happens in Drag and Drop operations.
 			src_dir = None
-		if views.is_view(src_dir or '') or any(views.is_view(url) for url in files):
+		note, kinds = '', None
+		if views.is_view(src_dir or '') or any(views.is_view(url) for url in files) or views.dragged(files):
 			if not self._takes_views:
 				show_alert(views.READ_ONLY)
 				return
-			files = _view_targets(files)
-			if files is None:
+			chosen = _view_targets(files, listing, self._verb())
+			if chosen is None:
 				return
+			files, kinds, note = chosen
 			src_dir = None
 		if dest_dir is None:
 			dest_dir = _get_opposite_pane(self.pane).get_path()
 		if views.is_view(dest_dir):
 			show_alert('A search result is not a folder. Choose a folder to %s the files to.' % self._verb())
 			return
-		proceed = self._confirm_tree_operation(files, dest_dir, src_dir)
+		proceed = self._confirm_tree_operation(files, dest_dir, src_dir, note=note)
 		if proceed:
 			dest_dir, dest_name = proceed
 			if not self._defer_preparation:
 				makedirs(dest_dir, exist_ok=True)
-			self._call(files, dest_dir, dest_name)
-	def _call(self, files, dest_dir, dest_name=None):
+			self._call(files, dest_dir, dest_name, kinds)
+	def _call(self, files, dest_dir, dest_name=None, kinds=None):
+		"""`kinds`: the search-result targets' views.Kind, checked again when the task prepares."""
 		raise NotImplementedError()
 	@classmethod
 	def _confirm_tree_operation(
-		cls, files, dest_dir, src_dir, ui=fman, fs=fman.fs
+		cls, files, dest_dir, src_dir, ui=fman, fs=fman.fs, note=''
 	):
 		if not files:
 			ui.show_alert('No file is selected!')
@@ -726,6 +764,8 @@ class _TreeCommand(DirectoryPaneCommand):
 			files_descr = '%d files' % len(files)
 			suggested_dst = as_human_readable(dest_dir)
 		message = '%s %s to' % (cls._verb().capitalize(), files_descr)
+		if note:
+			message = note.strip() + '\n\n' + message
 		dest, ok = ui.show_prompt(
 			message, suggested_dst, selection_start, selection_end
 		)
@@ -802,25 +842,73 @@ def _get_opposite_pane(pane):
 	panes = pane.window.get_panes()
 	return panes[(panes.index(pane) + 1) % len(panes)]
 
-def _view_targets(urls):
-	"""The files of search-result rows, each once (several lines of one file are one
-	file), without those inside a chosen folder (copied with it); None after an alert
-	when there are none or two share a name, ignoring case: both would land in one folder."""
-	files = without_descendants(views.targets(urls))
+def _chosen(command):
+	"""The chosen files of `command`'s pane and, in a search result, the listing it shows:
+	its rows resolve against what the pane shows (Done/FSPaneArch006.md)."""
+	if views.is_view(command.pane.get_path()):
+		selected, cursor, listing = command.pane._get_rows()
+		return selected or ([cursor] if cursor else []), listing
+	return command.get_chosen_files(), None
+
+_PAST = {'copy': 'copied', 'move': 'moved', 'delete': 'deleted'}
+
+def _view_targets(urls, listing=None, verb='copy', distinct_names=True):
+	"""The files of search-result rows for `verb` (Done/FSPaneArch006.md): each once
+	(several lines of one file are one file), without those inside a chosen folder (they go
+	with it), read now: those gone or of another kind are left out. (files, {file:
+	views.Kind}, a note naming the left-out ones), or None after an alert when none is
+	left, or when two share a name, ignoring case, with `distinct_names`: both would land
+	in one folder."""
+	present, problems = views.check_targets(urls, listing)
+	kinds, past = dict(present), _PAST.get(verb, 'changed')
+	files = _without_descendants(kinds)
+	note = _skipped_note(problems)
 	if not files:
-		show_alert('The chosen files are no longer in the search result.')
+		show_alert(('Nothing was %s.' % past + note) if problems else
+			'The chosen files are no longer in the search result.')
 		return None
-	names = {}
-	for url in files:
-		names.setdefault(url_basename(url).casefold(), []).append(url)
-	clashes = [group for group in names.values() if len(group) > 1]
-	if clashes:
-		lines = [as_human_readable(url) for group in clashes[:5] for url in group]
-		more = len(clashes) - 5
-		show_alert('These files have the same name and would overwrite each other. Nothing was copied.\n\n' +
-			'\n'.join(lines) + ('\n... and %d more names' % more if more > 0 else ''))
-		return None
-	return files
+	if distinct_names:
+		names = {}
+		for url in files:
+			names.setdefault(url_basename(url).casefold(), []).append(url)
+		clashes = [group for group in names.values() if len(group) > 1]
+		if clashes:
+			lines = [as_human_readable(url) for group in clashes[:5] for url in group]
+			more = len(clashes) - 5
+			show_alert('These files have the same name and would overwrite each other. Nothing was %s.\n\n' % past
+				+ '\n'.join(lines) + ('\n... and %d more names' % more if more > 0 else ''))
+			return None
+	return files, kinds, note
+
+def _without_descendants(kinds):
+	"""The files of `kinds` ({url: views.Kind or None}) without those inside a chosen
+	folder; when all are files, none can be inside another (no path walk)."""
+	if all(kind is not None and not kind.is_dir for kind in kinds.values()):
+		return list(kinds)
+	return without_descendants(list(kinds))
+
+def _skipped_note(problems, heading='Skipped, changed since the search:'):
+	"""A note on chosen files that changed since the search (or the confirmation): they are skipped."""
+	if not problems:
+		return ''
+	lines = ['%s %s' % (as_human_readable(url), reason) for url, reason in problems[:5]]
+	more = len(problems) - 5
+	return '\n\n' + heading + '\n' + '\n'.join(lines) + \
+		('\n... and %d more' % more if more > 0 else '')
+
+def _describe_targets(files, kinds):
+	"""`files` from a search result for a confirmation: a name, or how many files and
+	folders; a folder goes with its contents."""
+	is_folder = lambda url: kinds.get(url) is not None and kinds[url].is_dir
+	if len(files) == 1:
+		return basename(files[0]) + (' and its contents' if is_folder(files[0]) else '')
+	folders = sum(1 for url in files if is_folder(url))
+	parts = []
+	if len(files) > folders:
+		parts.append('%d files' % (len(files) - folders) if len(files) - folders > 1 else '1 file')
+	if folders:
+		parts.append('%d folders with their contents' % folders if folders > 1 else '1 folder with its contents')
+	return ' and '.join(parts)
 
 def _from_human_readable(path_or_url, dest_dir, src_dir):
 	try:
@@ -847,8 +935,8 @@ def _split(url):
 class Copy(_TreeCommand):
 	_defer_preparation = True
 	_takes_views = True
-	def _call(self, files, dest_dir, dest_name=None):
-		submit_task(CopyFiles(files, dest_dir, dest_name))
+	def _call(self, files, dest_dir, dest_name=None, kinds=None):
+		submit_task(CopyFiles(files, dest_dir, dest_name, kinds=kinds))
 
 class DuplicateFile(Copy):
 	aliases = ('Duplicate item', 'Copy file here', 'Duplicate file')
@@ -889,8 +977,9 @@ class DuplicateFile(Copy):
 
 class Move(_TreeCommand):
 	_defer_preparation = True
-	def _call(self, files, dest_dir, dest_name=None):
-		submit_task(MoveFiles(files, dest_dir, dest_name))
+	_takes_views = True
+	def _call(self, files, dest_dir, dest_name=None, kinds=None):
+		submit_task(MoveFiles(files, dest_dir, dest_name, kinds=kinds))
 
 class DragAndDropListener(DirectoryPaneListener):
 	def on_files_dropped(self, file_urls, dest_dir, is_copy_not_move):
@@ -933,7 +1022,7 @@ class Symlink(_TreeCommand):
 			return
 		super().__call__()
 
-	def _call(self, files, dest_dir, dest_name=None):
+	def _call(self, files, dest_dir, dest_name=None, kinds=None):
 		ignore_exists = False
 		for i, f_url in enumerate(files):
 			dest_url = join(dest_dir, dest_name or basename(f_url))
@@ -971,29 +1060,66 @@ class Symlink(_TreeCommand):
 class Rename(DirectoryPaneCommand):
 	category = 'File'
 	def __call__(self):
-		file_under_cursor = self.pane.get_file_under_cursor()
+		listing = None
+		if views.is_view(self.pane.get_path()):
+			_selected, file_under_cursor, listing = self.pane._get_rows()
+		else:
+			file_under_cursor = self.pane.get_file_under_cursor()
 		if file_under_cursor:
-			try:
-				file_is_dir = is_dir(file_under_cursor)
-			except OSError as e:
-				show_alert(
-					'Could not read from %s (%s)' %
-					(as_human_readable(file_under_cursor), e)
-				)
-				return
-			if file_is_dir:
-				selection_end = None
+			if listing is not None:
+				# A search result's row renames its file, captured now (Done/FSPaneArch006.md).
+				target = _view_rename_target(file_under_cursor, listing)
+				if target is None:
+					return
+				global _view_rename
+				_view_rename = file_under_cursor, weakref.ref(listing)
+				name, file_is_dir = basename(target[0]), target[1].is_dir
 			else:
-				file_name = basename(file_under_cursor)
-				selection_end = _find_extension_start(file_name)
+				try:
+					file_is_dir = is_dir(file_under_cursor)
+				except OSError as e:
+					show_alert(
+						'Could not read from %s (%s)' %
+						(as_human_readable(file_under_cursor), e)
+					)
+					return
+				name = basename(file_under_cursor)
+			selection_end = None if file_is_dir else _find_extension_start(name)
 			self.pane.edit_name(file_under_cursor, selection_end=selection_end)
 		else:
 			show_alert('No file is selected!')
 	def is_visible(self):
 		return bool(self.pane.get_file_under_cursor())
 
+# The row Rename last opened in a search result, with the listing shown then (weakly, so a
+# cancelled edit holds no rows): the edit renames the file the row showed then.
+_view_rename = None
+
+def _view_rename_target(row_url, listing):
+	"""(file URL, views.Kind) of a search result's row in `listing`, read now; None after an alert."""
+	present, problems = views.check_targets([row_url], listing)
+	if problems:
+		url, reason = problems[0]
+		show_alert('Nothing was renamed: %s %s.' % (as_human_readable(url), reason))
+		return None
+	if not present:
+		show_alert('The file is no longer in the search result.')
+		return None
+	return present[0]
+
 class RenameListener(DirectoryPaneListener):
 	def on_name_edited(self, file_url, new_name):
+		cursor_url = None
+		if views.is_view(file_url):
+			global _view_rename
+			pending, _view_rename = _view_rename, None
+			listing = pending[1]() if pending is not None and pending[0] == file_url else None
+			if listing is None:
+				listing = self.pane.get_listing()
+			target = _view_rename_target(file_url, listing) if new_name else None
+			if target is None:
+				return
+			cursor_url, file_url = file_url, target[0]
 		old_name = basename(file_url)
 		if not new_name or new_name == old_name:
 			return
@@ -1012,13 +1138,15 @@ class RenameListener(DirectoryPaneListener):
 			if not samefile(new_url, file_url):
 				show_alert(new_name + ' already exists!')
 				return
-		submit_task(_Rename(self.pane, file_url, new_url))
+		submit_task(_Rename(self.pane, file_url, new_url, cursor_url))
 
 class _Rename(Task):
-	def __init__(self, pane, src_url, dst_url):
+	def __init__(self, pane, src_url, dst_url, cursor_url=None):
 		self._pane = pane
 		self._src_url = src_url
 		self._dst_url = dst_url
+		# In a search result the row keeps its URL: the cursor stays on it.
+		self._cursor_url = cursor_url or dst_url
 		super().__init__('Renaming ' + basename(src_url))
 	def __call__(self):
 		self.set_text('Preparing...')
@@ -1050,7 +1178,7 @@ class _Rename(Task):
 			self.show_alert(message % (old_name, new_name))
 		else:
 			try:
-				self._pane.place_cursor_at(self._dst_url)
+				self._pane.place_cursor_at(self._cursor_url)
 			except ValueError as file_disappeared:
 				pass
 
@@ -2125,9 +2253,9 @@ class Reload(DirectoryPaneCommand):
 		else:
 			self.pane.reload()
 
-# Commands that change files or need the pane's own folder (Done/FSPaneArch005.md):
-# search results are read-only in this slice; FSPaneArch006 adds Move, Rename and Delete.
-_VIEW_REFUSED = frozenset(('move', 'move_to_trash', 'delete_permanently', 'rename', 'cut', 'paste', 'paste_cut',
+# Commands that need the pane's own folder, or that change files without the checks of a
+# search result (Done/FSPaneArch006.md), refuse in one.
+_VIEW_REFUSED = frozenset(('cut', 'paste', 'paste_cut',
 	'create_directory', 'new_empty_file', 'create_and_edit_file', 'duplicate_file', 'pack', 'pack_here',
 	'unpack_archive', 'unpack_archive_to', 'symlink'))
 

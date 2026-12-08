@@ -19,13 +19,15 @@ def _describe_error(error):
 	return error.__class__.__name__
 
 def without_descendants(files):
-	"""`files` without those inside another of them (compared ignoring case), in order."""
-	chosen = {url.lower() for url in files}
+	"""`files` without those inside another of them, in order. Compared exactly: NTFS tells
+	some names apart that str.lower() folds together (the Kelvin sign, U+212A, and `K`), and a
+	file wrongly taken as inside a chosen folder would be silently left out."""
+	chosen = set(files)
 	result = []
 	for url in files:
 		parent, current = dirname(url), url
 		while parent != current:
-			if parent.lower() in chosen:
+			if parent in chosen:
 				break
 			parent, current = dirname(parent), parent
 		else:
@@ -34,15 +36,20 @@ def without_descendants(files):
 
 class FileTreeOperation(Task):
 	def __init__(
-		self, descr_verb, files, dest_dir, dest_name=None, fs=fman.fs
+		self, descr_verb, files, dest_dir, dest_name=None, fs=fman.fs, kinds=None
 	):
 		if dest_name and len(files) > 1:
 			raise ValueError(
 				'Destination name can only be given when there is one file.'
 			)
 		super().__init__(self._get_title(descr_verb, files))
-		# A file inside a chosen folder comes with the folder: transfer it once.
-		files = without_descendants(files)
+		# Search-result targets {url: Kind}, confirmed by the user: each is read again when it
+		# is prepared, and skipped if it changed since (Done/FSPaneArch006.md).
+		self._kinds = kinds or {}
+		# A file inside a chosen folder comes with the folder: transfer it once. Only files
+		# from a search result cannot be inside each other: no path walk for them.
+		if not self._kinds or any(kind is None or kind.is_dir for kind in self._kinds.values()):
+			files = without_descendants(files)
 		self._files = files
 		self._dest_dir = dest_dir
 		self._descr_verb = descr_verb
@@ -121,14 +128,25 @@ class FileTreeOperation(Task):
 		for i, src in enumerate(self._iter(self._files)):
 			is_last = i == len(self._files) - 1
 			dest = self._get_dest_url(src)
-			try:
-				is_dir = self._fs.is_dir(src)
-			except OSError as e:
-				error_message = 'Could not %s %s' % \
-								(self._descr_verb, as_human_readable(src))
-				if self._handle_exception(error_message, is_last, e):
+			kind = self._kinds.get(src)
+			if kind is not None:
+				from fman.impl.views import changed
+				# Read again now, uncached: the prompt for the destination may have waited long.
+				reason = changed(src, kind)
+				if reason is not None:
+					self._suppressed_errors += 1
+					self._record_skipped('%s %s.' % (as_human_readable(src), reason))
 					continue
-				return False
+				is_dir = kind.is_dir
+			else:
+				try:
+					is_dir = self._fs.is_dir(src)
+				except OSError as e:
+					error_message = 'Could not %s %s' % \
+									(self._descr_verb, as_human_readable(src))
+					if self._handle_exception(error_message, is_last, e):
+						continue
+					return False
 			destination_exists = self._fs.exists(dest)
 			if self._contains_destination(src, dest, is_dir, destination_exists):
 				if src != dest and self._can_transfer_samefile():
