@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-08
+
+### Added
+
+- Text editor/viewer setup includes a [Slate](https://github.com/jamesccupps/Slate) preset: no additional arguments
+  for editing and `--read-only` for viewing (Slate 0.13.0 or later).
+
+### Documentation
+
+- [Names Ending with a Dot or a Space](docs/file-system-operations.md#names-ending-with-a-dot-or-a-space): Windows
+  trims them from paths, so a command on `paired.txt.` acts on `paired.txt`; how to rename or remove them.
+
 ## [0.29.0] - 2026-12-08
 
 This release finalizes the implementation of _virtual folder_ concept.  

@@ -7033,7 +7033,7 @@ class TextEditorIT(QtIT):
 				if isinstance(dialog, Quicksearch):
 					self.dialogs.append('preset')
 					self.assertEqual(['Notepad++', 'CudaText', 'Notepad 4', 'EmEditor', 'Ecode', 'Royi Text Editor', 'Nano Anvil',
-						'Token', 'Fulgur', 'Manual configuration'],
+						'Token', 'Fulgur', 'Slate', 'Manual configuration'],
 						[item.value for item in dialog._curr_items[:-1]])
 					self.assertIn(dialog._curr_items[-1].value, ('Clear editor', 'Clear viewer'))
 					if self.cancel == 'preset':
@@ -7134,6 +7134,8 @@ class TextEditorIT(QtIT):
 			('Token', 'viewer', SetTextViewer, ['--new-window', '--single-file', '--read-only']),
 			('Fulgur', 'editor', SetTextEditor, []),
 			('Fulgur', 'viewer', SetTextViewer, ['--read-only']),
+			('Slate', 'editor', SetTextEditor, []),
+			('Slate', 'viewer', SetTextViewer, ['--read-only']),
 		):
 			with self.subTest(preset=preset, role=role):
 				self.selection = preset

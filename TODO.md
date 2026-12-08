@@ -40,7 +40,7 @@
 - [ ] FEATURE: Evaluate [Dan](https://github.com/dfallman/dan) for a text viewer / editor preset.
 - [ ] FEATURE: Evaluate [FastPad](https://github.com/coccor/Fastpad) for a text viewer / editor preset.
 - [x] FEATURE: Add support for [Nano Anvil](https://github.com/danpozmanter/lite-anvil) as a text editor / viewer. Use the flag `--read-only` for view mode.
-- [ ] FEATURE: Add support for [Slate](https://github.com/jamesccupps/Slate) as a text editor / viewer. Use the flag `--read-only` for view mode.
+- [x] FEATURE: Add support for [Slate](https://github.com/jamesccupps/Slate) as a text editor / viewer. Use the flag `--read-only` for view mode.
 - [ ] FEATURE: Evaluate [Noter](https://github.com/blisspixel/noter) for a text viewer / editor preset.
 - [x] FEATURE: Add support for [Token](https://github.com/HelgeSverre/token) as a text editor / viewer. Use the flags `--new-window --single-file --read-only` for view mode and `--new-window --single-file` for edit mode.
 - [x] FEATURE: Add support for [Fulgur](https://github.com/fulgur-app/Fulgur) as a text editor / viewer. Use the flag `--read-only` for view mode.
@@ -48,7 +48,7 @@
 - [x] BUG: Resetting the geometry of the application does not make it move to the default position on next run.
 - [x] CHANGE: Using _Fuzzy Find File_ should respect the active pane settings for hidden files.
 - [x] CHANGE: The saved `json` files of the application and plug ins should be saved in a `pretty` mode.
-- [ ] CHANGE: Use `fman.fs.rename_no_replace(source, destination)` in all rename use cases. Review its logic.
+- [x] CHANGE: Use `fman.fs.rename_no_replace(source, destination)` in all rename use cases. Review its logic.
 - [x] CHANGE: Minimize delay before copying a folder with many files.
 - [x] FEATURE: Implement multithreaded high performance copy with option for verification like `FastCopy`.
 - [x] BUG: Fix Move preparation failing when the destination folder does not exist.
@@ -96,9 +96,9 @@
 - [ ] CHANGE: Optimize the deletion of a batch of files process which is slow now (Since `send2trash` is called per file).
 - [ ] CHANGE: Generated views: join a search's rows with their folder's metadata natively (Rust, `_items`), the first
   native candidate of [Generated Views 001](Done/GeneratedViews001.md#final-implementation). Adopt it only for a
-  measured end-to-end gain without responsiveness regressions: an A/B on `view.fd.*`, one million rows, broad
-  patterns, `rg` Files and two panes at once.
-  - Royi (2026-12-07): "in the long run we'll move all low level operations to Rust while the top level UI and API will be in Python."
+  measured end to end gain without responsiveness regressions: an A/B on `view.fd.*`, one million rows, broad
+  patterns, `rg` Files and two panes at once.  
+  Royi (2026-12-07): "in the long run we'll move all low level operations to Rust while the top level UI and API will be in Python."
 - [ ] CHANGE: Generated views: follow a Delete natively (Rust, `_items`), an opportunity from the implementation
   review of [FSPaneArch006](Done/FSPaneArch006.md#rust-follow-up-removal-matching-and-table-compaction). One
   removal operation on the immutable item table: match the removed paths on whole path parts, compact every column
@@ -108,12 +108,14 @@
   Adopt it for under 100 ms with no marks and a pause of at most 17 ms with 1,000 marks, measured against the
   Python version on contiguous and scattered removals, nested paths, lines of one file and case-only ambiguity.
   - Royi (2026-12-08): "In future we'll move many operations to Rust and leave only the upper surface in Python."
-- [ ] BUG: A name that ends with a dot or a space (`paired.txt.`, created through `\\?\` paths, WSL or some
+- [x] BUG: A name that ends with a dot or a space (`paired.txt.`, created through `\\?\` paths, WSL or some
   archivers) is listed exactly, but every command addresses it by an ordinary path, which Windows trims:
   Delete, Move, Copy, Rename and drag act on `paired.txt` instead. Found in the implementation review of
   [Find Files 003](Done/FindFiles003.md#implementation-review---gpt-62-astra); Everything results leave such
   names out. Folder panes and `fd` results have it since before 0.27.0. Refuse such targets at one boundary for
-  every pane, or address them exactly (`\\?\`) through every consumer, with the paired-name test.
+  every pane, or address them exactly (`\\?\`) through every consumer, with the paired-name test.  
+  Royi (2026-12-08): "such a rare edge case that we shouldn't have taken care of it". Documented for the user
+    instead: [Names Ending with a Dot or a Space](docs/file-system-operations.md#names-ending-with-a-dot-or-a-space).
 - [x] BUG: Backspace or Enter while a folder still loads starts from the folder still shown: two quick Backspaces go
   up one level, and Enter on a folder then Backspace goes to the old folder's parent. Commands read
   `pane.get_path()`, which changes only when the new folder's scan commits. Seen on network and slow drives; local

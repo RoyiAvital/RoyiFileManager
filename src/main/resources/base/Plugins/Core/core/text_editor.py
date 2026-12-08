@@ -21,6 +21,7 @@ PRESETS = (
 	('Nano Anvil', (), ('--read-only',)),
 	('Token', ('--new-window', '--single-file'), ('--new-window', '--single-file', '--read-only')),
 	('Fulgur', (), ('--read-only',)),
+	('Slate', (), ('--read-only',)),
 )
 SETTINGS = 'AppSettings.yaml'
 MANUAL = 'Manual configuration'

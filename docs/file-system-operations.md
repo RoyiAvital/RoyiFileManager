@@ -161,3 +161,27 @@ Archives are read-only, and their file system links are not recreated:
 symbolic links inside an archive are skipped by Copy and Unpack, and counted in a
 message. Directory Size does not follow links, and Find Files leaves
 **Follow links** off by default.
+
+#### Names Ending with a Dot or a Space
+
+NTFS allows a name such as `paired.txt.`, but Windows trims ordinary paths: every
+trailing dot and space of the last name, and a single trailing dot of a folder
+name. So `C:\Data\paired.txt.` reaches `C:\Data\paired.txt`. Microsoft's
+[naming rules](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file)
+tell programs not to create such names; Windows' own `tar.exe` and Linux tools
+under WSL still can.
+
+{{ app_name }} lists them, but its commands use ordinary paths, as File Explorer
+does. A command on `paired.txt.` acts on `paired.txt` when that file exists, and
+fails otherwise.
+
+!!! warning "Delete Can Remove the Other File"
+    With both files in one folder, permanent Delete of `paired.txt.` deletes
+    `paired.txt`. Copy, Move, Rename and Edit attributes act on `paired.txt` too.
+
+To rename or remove such a name, address it exactly in a command prompt:
+
+```bat
+ren "\\?\C:\Data\paired.txt." "paired-2.txt"
+del "\\?\C:\Data\paired.txt."
+```
