@@ -7,6 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-08
+
+This release finalizes the implementation of _virtual folder_ concept.  
+It smoothens some rough edges and brings the _virtual folder_ into parity with a regular folder.
+
+### Added
+
+- **Addresses** of search results: the searches of a result as text, such as `C:\src > fd *.cpp > [test] rg TODO`.
+  Go To (Ctrl+P), **Go to clipboard path** and Favorites open an address by running its searches again; a click on
+  the location bar of a result opens Go To with its address. After a restart, a pane that showed a result runs its
+  address; it opened the folder the search started from.
+- Folder rows of a search result show their sizes when directory sizes are on (Ctrl+Shift+D), and Ctrl+F4 sorts by
+  them. **Show directory size** (Ctrl+Shift+Enter) totals the chosen rows.
+- Rows of a search result act as their files, with their own icons: **Open with**, **Properties**, **Calculate file
+  hash**, **Find blocking processes**, **Go to link target**, **Open in Explorer** and **Go to root of current
+  drive** work on them. Enter on an archive row browses it.
+
+### Changed
+
+- **Flat view** also lists the files that ignore files exclude, and hidden entries when the pane shows them (Ctrl+.).
+- The ignore toggle (Alt+G) and `ignore:off` of Find files (fd) also list what `.ignore` and `.fdignore` files
+  exclude; they listed only what `.gitignore` files exclude.
+- Find files (fd) and Find files (Everything) search 50 ms after the last key; it was 150 ms. A result shows its first
+  512 rows as soon as they are in.
+- Back (Alt+Left) to a result whose rows were freed for memory runs its searches again; it showed **Expired: Ctrl+R
+  reruns**.
+
+### Fixed
+
+- Backspace, Enter, Alt+Left and Alt+Right pressed while a folder still loads act in order, from the folder the pane
+  goes to: two quick Backspaces go up two levels. They started from the folder still shown.
+- A folder opened while Back (Alt+Left) still loaded is recorded in the history; it was left out.
+- Find by Name (Ctrl+F, Ctrl+Shift+F) in a search result lists its rows' files by their paths, hidden ones too, and
+  Ctrl+Shift+F adds the files inside its folder rows. Ctrl+Shift+F listed internal keys (`src|a.cpp`), and Ctrl+F
+  dropped hidden rows by the pane's Ctrl+. setting.
+- Find by Name puts the cursor on a file that the Filter Bar text hides: it clears the text. The cursor stayed.
+- Running a chain again (Ctrl+R): a step whose earlier step fails or is stopped ends with **Its input failed** or
+  **Its input stopped**; it searched what the earlier step had found. A limited or incomplete earlier step adds
+  **Its input was limited** or **Its input was incomplete** to every later step, and an earlier step that finds
+  nothing gives an empty result, not an error. Stopping a step leaves an earlier step that another pane shows
+  running. When another pane reruns the earlier step meanwhile, the step says **Its input stopped**; it took the
+  earlier step's old rows and said it was complete.
+- **Select same extension** in a search result of lines selects every line of files with that extension; it
+  compared `.cpp:1` with `.cpp:2` and selected one line.
+
+### Performance
+
+A result shows its first rows as soon as a screen of them is in. The suite's `view.everything` and `view.fd.large`,
+three fresh processes each, against their last records (0.27.0 and 0.25.0); the rest of both workloads is unchanged
+within noise:
+
+| Measure                                                            | Before     | Now        |
+| ------------------------------------------------------------------ | ---------- | ---------- |
+| Everything's first reply to the first rows on screen               | 60–66 ms   | 27–33 ms   |
+| Enter to the first rows on screen, Find files (Everything)         | 71–75 ms   | 38–42 ms   |
+| fd's first output to the first rows on screen, 200,000 files       | 23–29 ms   | 12–21 ms   |
+
+- Directory sizes keep the totals of the folders still shown when a pane changes folder, and walk only folders
+  without one, each once, the entered folder's first: a folder inside another listed folder is counted by the walk
+  of the outer one. They recalculated both panes and reloaded them on every folder change.
+- A result run again (Ctrl+R) keeps how to read its input, not the list of its input's files.
+
+### Documentation
+
+- [Addresses](docs/search.md#addresses): the syntax, with examples, and where an address opens. The
+  [search results](docs/search.md#search-results) guide covers the row commands and folder sizes.
+- [Search Pipelines by Text](docs/advanced.md#search-pipelines-by-text): building a pipeline by typing its address,
+  with two examples and every option of its steps.
+
 ## [0.28.0] - 2026-12-08
 
 This release bring the _virtual folder_ experience to _Find files (Everything)_.  

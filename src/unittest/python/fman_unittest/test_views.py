@@ -1,4 +1,4 @@
-from fman.impl import views
+from fman.impl import address, views
 from fman.impl.journal import MOVED, REMOVED, Journal
 from fman.impl.views import COMPLETE, ERROR, EXPIRED, LIMITED, LINES, STOPPED, Input, Registry, Step, ViewFileSystem
 from fman.listing import Listing, reconcile
@@ -50,6 +50,19 @@ class Entries:
 			sink.within(self.folders)
 		count = len(self.paths)
 		sink.add_entries(self.paths, [False] * count, list(range(count)), [7] * count, [32] * count, self.created)
+
+
+class Contents:
+	"""Adds a row per item it searches, and keeps the items of each request."""
+	kind = 'contents'
+
+	def __init__(self):
+		self.items = []
+
+	def run(self, request, sink):
+		self.items.append(request.items)
+		for relative, is_dir, size in request.items or ():
+			sink.add(relative)
 
 
 class ViewsTest(TestCase):
@@ -143,10 +156,26 @@ class ViewsTest(TestCase):
 			self.assertEqual(('b.txt', 'c.txt'), first.names)
 			self.assertIsNone(first.labels)
 			# The next publication waits a second; the status counts every row found.
-			self.assertTrue(views.status_text(self.registry.get(number)).startswith('3 items'))
+			self.wait_for(lambda: views.status_text(self.registry.get(number)).startswith('3 items'))
 			hold.set()
 			self.finish(run)
 		self.assertEqual(('b.txt', 'c.txt', 'd.txt', 'src\\a.cpp'), self.registry.listing(number).display_names)
+
+	def test_a_screen_of_rows_publishes_without_waiting_for_first_publish(self):
+		hold = Event()
+		with patch.object(views, 'FIRST_ROWS', 2), patch.object(views, 'FIRST_PUBLISH', 60):
+			number, run = self.view(Generator(('b.txt', 'c.txt'), ('src/a.cpp',), hold))
+			self.assertEqual(('b.txt', 'c.txt'), self.wait_rows(number, 2).names)
+			hold.set()
+			self.finish(run)
+
+	def wait_for(self, condition):
+		from time import monotonic, sleep
+		deadline = monotonic() + 5
+		while not condition():
+			if monotonic() > deadline:
+				self.fail('Condition not met')
+			sleep(.01)
 
 	def test_a_dense_folder_is_read_with_one_scan_as_os_stat_reads_its_rows(self):
 		(self.root / 'src' / 'b.md').write_bytes(b'xy')
@@ -359,6 +388,165 @@ class ViewsTest(TestCase):
 		self.finish(run)
 		self.assertEqual('%s \u203a fd *.cpp \u00b7 1 items' % self.root, views.describe('view://%d' % number))
 		self.assertEqual(as_url(str(self.root)), views.root_folder('view://%d' % number))
+
+	def chain(self, names=('b.txt', 'src/a.cpp'), filter_text='a'):
+		"""fd *.cpp below the root, then rg TODO on the rows it shows with `filter_text`."""
+		names_step = views.build_step('names', '*.cpp', 'folder', dict(address.DEFAULTS['fd']))
+		parent, run = self.view(Generator(names), names_step)
+		self.finish(run)
+		contents = Contents()
+		views.register_generator(contents)
+		listing = self.registry.listing(parent)
+		capture = views.Capture(listing, list(range(len(listing))), str(self.root))
+		input_ = Input(str(self.root), None, 'view://%d' % parent, filter_text, capture=capture)
+		step = views.build_step('contents', 'TODO', 'shown', dict(address.DEFAULTS['rg'], rows='files'))
+		child = self.registry.create(step, input_, 'view://%d' % parent, (filter_text, None))
+		self.finish(self.registry.start(child))
+		return parent, child, contents
+
+	def test_a_chain_has_an_address_that_reads_as_its_breadcrumbs(self):
+		parent, child, contents = self.chain()
+		self.assertEqual('search://%s > fd *.cpp > [a] rg(rows:files) TODO' % self.root,
+			views.address_of('view://%d' % child))
+		self.assertEqual('%s \u203a fd *.cpp \u203a [a] rg TODO \u00b7 2 items' % self.root,
+			views.describe('view://%d' % child))
+
+	def test_an_address_opens_pending_views_that_run_when_shown(self):
+		parent, child, contents = self.chain()
+		url = views.open_address(views.address_of('view://%d' % child))
+		leaf = self.registry.get(views.split(url)[0])
+		first = self.registry.get(views.split(leaf.input.source)[0])
+		self.assertEqual((views.PENDING, views.PENDING), (first.status, leaf.status))
+		self.assertEqual((first.location, ('a', None)), (leaf.parent, leaf.origin))
+		self.assertEqual((as_url(str(self.root)), ('', None)), (first.parent, first.origin))
+		self.assertTrue(leaf.kept and first.kept)
+		# Only a pane that shows it runs it: the whole chain, then the step on its rows.
+		requests = len(contents.items)
+		self.registry.shown(leaf.number)
+		self.finish(leaf.run)
+		self.assertEqual((COMPLETE, COMPLETE), (first.status, leaf.status))
+		self.assertEqual(requests + 1, len(contents.items))
+		self.assertEqual((('src\\a.cpp', False, 5),), contents.items[-1])
+		self.assertEqual(views.address_of('view://%d' % child), views.address_of(url))
+		# Shown again, a finished result shows its rows.
+		self.registry.shown(leaf.number)
+		self.assertIsNone(leaf.run)
+
+	def test_the_address_comes_from_what_each_step_searched(self):
+		parent, child, contents = self.chain()
+		# rg on a folder while standing in a result: its address starts at that folder.
+		step = views.build_step('contents', 'TODO', 'folder', dict(address.DEFAULTS['rg'], rows='files'))
+		folder = self.registry.create(step, Input(str(self.root / 'src')), 'view://%d' % parent)
+		self.assertEqual('search://%s > rg(rows:files) TODO' % (self.root / 'src'), views.address_of('view://%d' % folder))
+		# Selected items, and a step a plug-in made with other options, have no address.
+		listing = self.registry.listing(parent)
+		selected = Input(str(self.root), None, 'view://%d' % parent, keys=(listing.names[0],))
+		number = self.registry.create(Step('contents', 'TODO', 'selected'), selected, 'view://%d' % parent)
+		self.assertIsNone(views.address_of('view://%d' % number))
+		self.assertIn('[1 selected] rg TODO', views.describe('view://%d' % number))
+		number, run = self.view(Generator(('b.txt',)))
+		self.assertIsNone(views.address_of('view://%d' % number))
+
+	def test_a_rerun_says_how_its_input_ended(self):
+		class Failing:
+			kind = 'names'
+			def run(self, request, sink):
+				sink.add('src/a.cpp')
+				raise ValueError('page two failed')
+		parent, child, contents = self.chain()
+		views.register_generator(Failing())
+		self.finish(self.registry.rerun(child))
+		view = self.registry.get(child)
+		self.assertEqual((ERROR, ('Its input failed: fd *.cpp',)), (view.status, view.notes))
+		# An input that found nothing: an empty result, which is no error.
+		views.register_generator(Generator(()))
+		self.finish(self.registry.rerun(child))
+		self.assertEqual((COMPLETE, 0), (view.status, len(view.listing)))
+		# A limited input: the step runs, and says so.
+		views.register_generator(Generator(('src/a.cpp', 'b.txt')))
+		names = self.registry.get(parent)
+		names.step = Step(names.step.kind, names.step.query, names.step.scope, names.step.options + (('max', 1),),
+			names.step.state, names.step.rows)
+		self.finish(self.registry.rerun(child))
+		self.assertEqual(LIMITED, names.status)
+		self.assertEqual(COMPLETE, view.status)
+		self.assertIn('Its input was limited: fd *.cpp', view.notes)
+
+	def test_an_address_is_written_without_reading_settings(self):
+		# A bad Everything.json after the search: the session and Favorites still get the address.
+		class Broken(Entries):
+			def columns(self):
+				raise ValueError('Everything.json is not valid')
+		step = views.build_step('everything', 'report', 'computer', dict(address.DEFAULTS['es']), '', ('created',))
+		number, run = self.view(Broken(('D:\\docs\\report.txt',)), step, Input(views.MY_COMPUTER), views.COMPUTER_URL)
+		self.finish(run)
+		self.assertEqual('search://My Computer > es report', views.address_of('view://%d' % number))
+
+	def test_a_step_reads_the_run_it_waited_for_not_a_newer_one(self):
+		parent, child, contents = self.chain()
+		searched = len(contents.items)
+		gate = Event()
+		self.addCleanup(gate.set)
+		names = Generator(('src/a.cpp',), hold=gate)
+		views.register_generator(names)
+		run = self.registry.rerun(child)
+		self.assertTrue(names.added.wait(5))
+		# Meanwhile another pane reruns the input: the run the step waits for is replaced.
+		names.added.clear()
+		newer = self.registry.rerun(parent)
+		self.finish(run)
+		view = self.registry.get(child)
+		self.assertEqual((ERROR, ('Its input stopped: fd *.cpp',)), (view.status, view.notes))
+		self.assertEqual(searched, len(contents.items))
+		gate.set()
+		self.finish(newer)
+		self.assertEqual(COMPLETE, self.registry.get(parent).status)
+
+	def test_a_limit_is_passed_down_every_later_step(self):
+		parent, child, contents = self.chain()
+		listing = self.registry.listing(child)
+		capture = views.Capture(listing, list(range(len(listing))), str(self.root))
+		step = views.build_step('contents', 'TODO', 'shown', dict(address.DEFAULTS['rg'], rows='files'))
+		last = self.registry.create(step, Input(str(self.root), None, 'view://%d' % child, '', capture=capture),
+			'view://%d' % child)
+		self.finish(self.registry.start(last))
+		views.register_generator(Generator(('src/a.cpp', 'b.txt')))
+		names = self.registry.get(parent)
+		names.step = Step(names.step.kind, names.step.query, names.step.scope, names.step.options + (('max', 1),),
+			names.step.state, names.step.rows)
+		self.finish(self.registry.rerun(last))
+		self.assertEqual(LIMITED, names.status)
+		for number in (child, last):
+			view = self.registry.get(number)
+			self.assertEqual(COMPLETE, view.status, view.notes)
+			self.assertIn('Its input was limited: fd *.cpp', view.notes)
+
+	def test_a_rerun_keeps_how_to_read_its_items_not_the_items(self):
+		parent, child, contents = self.chain()
+		names = Generator(('src/a.cpp', 'src/ba.cpp'))
+		views.register_generator(names)
+		self.finish(self.registry.rerun(child))
+		view = self.registry.get(child)
+		self.assertEqual(((('src\\a.cpp', False, 5), ('src\\ba.cpp', False, None)), ()), (contents.items[-1], view.input.items))
+		self.assertTrue(view.input.searches_items)
+		# Edit search starts the step on that input: it reads the finished input's rows again,
+		# without running the input's search.
+		self.finish(self.registry.start(child, input_=view.input))
+		self.assertEqual(1, len(names.requests))
+		self.assertEqual(contents.items[-2], contents.items[-1])
+		self.assertEqual((), self.registry.get(child).input.items)
+
+	def test_a_held_input_is_not_evicted(self):
+		parent, child, contents = self.chain()
+		self.registry.get(parent).held = 1
+		with patch.object(views, 'RETAINED_ROWS', 0):
+			self.registry._evict()
+		self.assertEqual((COMPLETE, EXPIRED), (self.registry.get(parent).status, self.registry.get(child).status))
+		# Shown again, an expired result runs its chain.
+		self.registry.get(parent).held = 0
+		self.registry.shown(child)
+		self.finish(self.registry.get(child).run)
+		self.assertEqual(COMPLETE, self.registry.get(child).status)
 
 	def url(self, relative):
 		return as_url(str(self.root / relative))
@@ -587,15 +775,14 @@ class ViewsTest(TestCase):
 class OneFolderPlugInsTest(TestCase):
 	"""Commands written for one folder refuse a search result's rows at their own boundary,
 	taking only file:// URLs (Done/FSPaneArch006.md, FSPaneArch007 F01). Compare resolves
-	rows to their files and only reads them, so it works in a result."""
+	rows to their files and only reads them, so it works in a result; so do Properties of
+	rows in one folder (Done/FSPaneArch007.md, part 4)."""
 
 	def test_each_refuses_a_search_result(self):
 		from checksum_files.commands import _local
-		from core.commands.explorer_properties import ShowExplorerProperties
 		from fman_unittest.batch_file_renamer_fixture import engine_module
 		from fman_unittest.test_file_attributes_editor import plugin_module
 		from robocopy_plugin.engine import from_url
-		from unittest.mock import Mock
 		row, location = 'view://1/src|a.cpp', 'view://1'
 		with engine_module() as renamer, self.assertRaises(ValueError):
 			renamer.capture([row])
@@ -604,9 +791,61 @@ class OneFolderPlugInsTest(TestCase):
 		for refuse in (_local, from_url):
 			with self.subTest(refuse.__module__), self.assertRaises(ValueError):
 				refuse(location)
-		with patch('core.commands.explorer_properties.show_alert') as alert:
-			ShowExplorerProperties(Mock(get_path=Mock(return_value=location)))()
-		alert.assert_called_once()
+
+
+# Each pane command of Core and the bundled plug-ins in a search result (Done/FSPaneArch007.md,
+# part 4): ROWS work on the rows' files, REFUSES explains that it needs a folder of its own or
+# files of one folder, PANE is not about rows. A new command is a decision: list it here.
+ROWS, REFUSES, PANE = 'rows', 'refuses', 'pane'
+RESULT_COMMANDS = {
+	ROWS: ('calculate_file_hash', 'calculate_file_hash_by', 'compare_files', 'copy', 'copy_file_name',
+		'copy_file_path', 'copy_to_clipboard', 'delete_permanently', 'find_locking_processes', 'go_to_link_target',
+		'move', 'move_to_trash', 'open', 'open_directory', 'open_file', 'open_in_left_pane', 'open_in_right_pane',
+		'open_native_file_manager', 'open_selected_files', 'open_with', 'open_with_editor', 'rename',
+		'search_contents', 'search_files_in_current_folder', 'search_files_recursively', 'select_same_extension',
+		'show_directory_size', 'show_explorer_properties', 'sort_by_directory_size', 'toggle_quick_view', 'view_file'),
+	REFUSES: ('compare_folders', 'copy_with_robocopy', 'create_and_edit_file', 'create_directory', 'cut',
+		'duplicate_file', 'generate_checksum_file', 'move_with_robocopy', 'new_empty_file', 'open_terminal', 'pack',
+		'pack_here', 'paste', 'paste_cut', 'symlink', 'unpack_archive', 'unpack_archive_to', 'verify_checksum'),
+	PANE: ('add_current_folder_to_favorites', 'add_everything_folders', 'add_favorites_to_everything_database',
+		'add_folder_to_everything_database', 'command_palette', 'compare_directories', 'copy_everything_folder_paths',
+		'deselect', 'deselect_by_pattern', 'edit_search', 'end_process', 'everything_folder_operation_unsupported',
+		'find_files', 'flat_view', 'go_back', 'go_forward', 'go_to', 'go_to_clipboard_path',
+		'go_to_root_of_current_drive', 'go_up', 'invert_selection', 'list_plugins', 'manage_everything_folders',
+		'move_cursor_down', 'move_cursor_end', 'move_cursor_home', 'move_cursor_page_down', 'move_cursor_page_up',
+		'move_cursor_up', 'none', 'open_data_directory', 'open_everything_folder', 'process_operation_unsupported',
+		'quick_view_actual_size', 'quick_view_fit', 'quick_view_pan', 'quick_view_zoom_in', 'quick_view_zoom_out',
+		'reload', 'remove_everything_folders', 'remove_from_favorites', 'rename_favorite', 'search_file_by_everything',
+		'search_file_by_everything_demo', 'search_file_content', 'search_files', 'search_names',
+		'search_result_read_only', 'select_all', 'select_by_pattern', 'set_file_comparator',
+		'set_folder_comparator', 'set_quick_view_table_limit', 'set_text_editor', 'set_text_viewer', 'show_favorites',
+		'show_processes', 'show_volumes', 'sort_by_column', 'swap_panes', 'switch_panes', 'sync_pane_location',
+		'toggle_hidden_files', 'toggle_selection'),
+}
+
+
+class ResultCommandsTest(TestCase):
+	def test_every_pane_command_is_listed(self):
+		import importlib, inspect, sys
+		from fman import DirectoryPaneCommand
+		from fman.impl.plugins.plugin import _get_command_name
+		packages = ('core', 'calculate_file_hash', 'checksum_files', 'everything_search', 'favorites', 'find_files',
+			'process_pane', 'robocopy_plugin', 'search_file_fuzzy', 'search_files', 'search_names', 'search_contents')
+		for package in packages:
+			importlib.import_module(package)
+		found = set()
+		for name, module in list(sys.modules.items()):
+			if module is not None and name.split('.')[0] in packages:
+				found.update(_get_command_name(value) for value in vars(module).values()
+					if inspect.isclass(value) and issubclass(value, DirectoryPaneCommand) and value.__module__ == name
+					and not value.__name__.startswith('_'))
+		listed = [name for names in RESULT_COMMANDS.values() for name in names]
+		self.assertEqual(len(listed), len(set(listed)), 'A command is listed twice')
+		self.assertEqual(set(listed), found)
+
+	def test_core_refuses_the_commands_that_need_a_folder_of_their_own(self):
+		from core.commands import _VIEW_REFUSED
+		self.assertLessEqual(_VIEW_REFUSED, set(RESULT_COMMANDS[REFUSES]))
 
 
 class FollowTest(TestCase):

@@ -190,6 +190,14 @@ class HashCommandTest(TestCase):
 		self.assertEqual(self.url, self.session.complete.call_args.args[0].url)
 		self.assertEqual(hashlib.sha512(b'abc').hexdigest(), self.session.complete.call_args.args[1].digest)
 
+	def test_picker_hashes_the_file_of_a_search_result_row(self):
+		self.pane.get_path.return_value = 'view://3'
+		self.pane.get_file_under_cursor.return_value = 'view://3/sample.txt'
+		with patch('calculate_file_hash.resolve', return_value=self.url), \
+				patch('calculate_file_hash.show_quicksearch', return_value=('', 'sha512')):
+			self.plugin.CalculateFileHashBy(self.pane)()
+		self.assertEqual(self.url, self.session.complete.call_args.args[0].url)
+
 	def test_remember_copies_settings_and_save_failure_still_hashes(self):
 		self.settings.update(remember_last_algorithm=True, chunk_size_mib=65, auto_copy='invalid', custom='preserved')
 		self.plugin.CalculateFileHash(self.pane)(algorithm='sha512')

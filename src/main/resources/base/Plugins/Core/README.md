@@ -280,13 +280,13 @@ reuse loaded text; no preview preference, whole-file cache or helper process is 
 ## Directory Sizes
 
 - `Ctrl+Shift+D`: toggle automatic recursive totals for all directories listed
-	in both local panes, inside the existing `Size` column. Alternatively, press
+	in both panes (folders and search results), inside the existing `Size` column. Alternatively, press
 	`Ctrl+Shift+P` and run `Toggle directory
 	sizes`. Starts Off and persists across restarts; successful toggles show an
 	On/Off notification for five seconds. No column is added or removed.
 - `Ctrl+F4` / `Sort by directory size`: sort by `Size` while directory totals
 	are enabled; repeat to reverse direction. `Ctrl+F2` remains normal Size sorting.
-- `Recalculate directory sizes`: clear current results and rescan both panes.
+- `Recalculate directory sizes`: clear current results and walk both panes' folders again.
 - `Ctrl+Shift+Enter` / `Show directory size`: calculate only the selected
 	directories, or the directory under the cursor when nothing is selected.
 	Shows `Calculating <path> size...` in the status bar, then a five-second result.
@@ -304,12 +304,16 @@ normal directory-name ordering; it keeps the current sort column/direction,
 location, filter, cursor, selection and widths.
 
 Calculations are metadata-only and run off the UI/model threads. Results arrive
-incrementally, without a cross-location cache. Enabling, navigating or running
-Recalculate starts a fresh scan; external changes are not watched. Navigation
-and Off never wait for a recursive walk, although an in-flight OS call must
-return before its canceled worker can exit.
+incrementally. A total stays while a pane shows its folder, so navigating walks
+only the folders without one: the entered folder's subfolders go first, and the
+other pane keeps its totals. A folder inside another listed folder is totaled by
+the outer folder's walk. Enabling and Recalculate show `...` at once and walk every
+folder again; external changes are not watched. Navigation and Off never wait for
+a recursive walk, although an in-flight OS call must return before its canceled
+worker can exit.
 
-Only local `file://` directories are scanned. Root and descendant symlinks and
+Local `file://` folders and the folder rows of a finished search result are
+totaled. Root and descendant symlinks and
 junctions are not followed. Totals are logical bytes, not allocated disk space
 or a snapshot of concurrently changing files. Explicit totals retain cap/error
 warnings; cancellation does not report an unfinished total as complete.

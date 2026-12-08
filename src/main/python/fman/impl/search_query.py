@@ -30,7 +30,7 @@ TOKENS = {
 	'case': ('case', (NAMES, CONTENTS), 'Case: smart, sensitive or insensitive', 'case:sensitive'),
 	'path': ('full_path', (NAMES,), 'Match the full path, not only the name', 'path:on'),
 	'hidden': ('hidden', (NAMES,), 'Include hidden entries', 'hidden:on'),
-	'ignore': ('ignore', (NAMES,), 'Honor .gitignore files', 'ignore:off'),
+	'ignore': ('ignore', (NAMES,), 'Honor ignore files (.gitignore, .ignore, .fdignore)', 'ignore:off'),
 	'links': ('links', (NAMES,), 'Follow symbolic links', 'links:on'),
 	'enc': ('encoding', (CONTENTS,), 'Text encoding: auto or windows-1252', 'enc:windows-1252'),
 	'max': ('max', (NAMES, CONTENTS), 'Keep at most this many rows', 'max:1000'),
@@ -60,6 +60,23 @@ class Query:
 
 def keys(kind):
 	return tuple(key for key, spec in TOKENS.items() if kind in spec[1])
+
+
+def step_options(kind, line, state, folder='', columns=()):
+	"""The options a generator reads for a step of `kind` with the query `line` and the
+	strip's toggles `state`. One builder for the Search Strip, Flat view and addresses
+	(Done/FSPaneArch007.md, part 2): the same step however it was made. Everything also
+	takes the `folder` it searches ('' for its whole database) and its optional `columns`."""
+	if kind == EVERYTHING:
+		return dict(state, query=line, folder=folder, columns=tuple(columns))
+	query = parse(line, kind)
+	options = {'mode': state['mode'], 'case': state['case'], 'recursive': state['recursive'], 'pattern': query.text}
+	if kind == NAMES:
+		options.update(hidden=state['hidden'], ignore=state['ignore'], links=state['links'], type='f')
+	else:
+		options['rows'] = state['rows']
+	options.update(query.options)
+	return options
 
 
 def parse(line, kind):

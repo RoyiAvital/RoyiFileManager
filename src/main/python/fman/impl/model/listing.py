@@ -219,7 +219,7 @@ class Projection:
 @dataclass(frozen=True, slots=True)
 class TableField:
 	"""A bundled column's opt-in to the native sort, as its `field` attribute
-	(host-private until the plug-in API replacement, Plan/FSPaneArch007.md P7):
+	(host-private until the plug-in API replacement, Done/FSPaneArch007.md P7):
 	`key` is 'name', 'size', 'modified' or ('extra', provider column key). A
 	plug-in's own `field` or `overlay` attribute of any other type is ignored."""
 	key: object

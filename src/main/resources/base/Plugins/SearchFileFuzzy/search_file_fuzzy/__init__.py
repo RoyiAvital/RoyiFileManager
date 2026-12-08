@@ -6,9 +6,11 @@ from fman import ApplicationCommand, DirectoryPaneCommand, QuicksearchItem, \
 	Task, clear_status_message, load_json, load_settings, save_settings, show_quicksearch, \
 	show_status_message, submit_task
 from fman.impl.status_bar import format_size
-from fman.url import as_human_readable
+from fman.impl.util.qt.thread import run_in_main_thread
+from fman.impl.views import is_view, root_of
+from fman.url import as_human_readable, dirname
 
-from search_file_fuzzy.indexer import build_index, index_listing
+from search_file_fuzzy.indexer import build_index, index_listing, index_result
 from search_file_fuzzy.matcher import Matcher
 
 
@@ -60,10 +62,9 @@ class ToggleSearchResultMetadata(ApplicationCommand):
 
 
 class _IndexFiles(Task):
-	def __init__(self, root_url, options, stale):
+	def __init__(self, build, stale):
 		super().__init__('Indexing files')
-		self.root_url = root_url
-		self.options = options
+		self.build = build
 		self.stale = stale
 		self.index = None
 
@@ -74,8 +75,7 @@ class _IndexFiles(Task):
 
 	def __call__(self):
 		self.check_canceled()
-		index = build_index(self.root_url, **self.options,
-			collect_metadata=True, check_canceled=self.check_canceled)
+		index = self.build(self.check_canceled)
 		self.check_canceled()
 		self.index = index
 
@@ -83,38 +83,49 @@ class _IndexFiles(Task):
 def _search(pane, recursive, mode=None, query='', metadata=None):
 	settings = _get_settings(mode, metadata)
 	with ExitStack() as subscriptions:
-		stale = None
-		if settings['show_metadata']:
-			stale = Event()
-			subscriptions.callback(pane.on_path_changed(stale.set))
-			subscriptions.callback(pane.on_closed(stale.set))
+		# Leaving or closing the pane cancels indexing and the choice (Done/FSPaneArch007.md, part 6).
+		stale = Event()
+		subscriptions.callback(pane.on_path_changed(stale.set))
+		subscriptions.callback(pane.on_closed(stale.set))
 		root_url = pane.get_path()
-		options = dict(recursive=recursive, max_entries=settings['max_recursive_entries'],
-			include_hidden=_pane_shows_hidden_files(pane))
+		limit, collect = settings['max_recursive_entries'], settings['show_metadata']
+		include_hidden = _pane_shows_hidden_files(pane)
+		def check():
+			if stale.is_set():
+				raise Task.Canceled()
 		show_status_message('Indexing files...')
 		index = None
 		indexing_error = None
 		try:
 			from fman.listing import Listing
 			getter = getattr(pane, 'get_listing', None)
-			listing = getter() if not recursive and callable(getter) else None
-			if isinstance(listing, Listing) and listing.location == root_url and not any(
-				attributes & 0x400 for attributes in listing.attributes):
-				index = index_listing(listing, max_entries=options['max_entries'],
-					include_hidden=options['include_hidden'], collect_metadata=settings['show_metadata'])
-			elif stale is None:
-				index = build_index(root_url, **options)
+			listing = getter() if callable(getter) else None
+			shown = isinstance(listing, Listing) and listing.location == root_url
+			# Built from the rows in memory, or by reading folders (then a Task with metadata).
+			in_memory = shown and not recursive
+			if shown and is_view(root_url):
+				# A search result: its rows as shown, and the files of its folder rows.
+				root = root_of(root_url)
+				build = lambda check: index_result(listing, root, recursive, limit, include_hidden, collect, check)
+			elif in_memory and not any(attributes & 0x400 for attributes in listing.attributes):
+				build = lambda check: index_listing(listing, limit, include_hidden, collect, check)
 			else:
-				task = _IndexFiles(root_url, options, stale)
+				in_memory = False
+				build = lambda check: build_index(root_url, recursive=recursive, max_entries=limit,
+					include_hidden=include_hidden, collect_metadata=collect, check_canceled=check)
+			if collect and not in_memory:
+				task = _IndexFiles(build, stale)
 				submit_task(task)
 				index = task.index
+			else:
+				index = build(check)
 		except Task.Canceled:
 			pass
 		except OSError as error:
 			indexing_error = error
 		finally:
 			clear_status_message()
-		if stale is not None and (stale.is_set() or pane.get_path() != root_url):
+		if stale.is_set() or pane.get_path() != root_url:
 			return
 		if indexing_error is not None:
 			show_status_message(
@@ -149,7 +160,7 @@ def _show_results(pane, index, settings, query, stale):
 	)
 
 	def get_items(current_query):
-		if stale is not None and stale.is_set():
+		if stale.is_set():
 			return
 		for entry, highlights in matcher.matches(current_query):
 			yield QuicksearchItem(
@@ -158,19 +169,35 @@ def _show_results(pane, index, settings, query, stale):
 				description=(describe_metadata(entry) or ' ') if settings['show_metadata'] else ''
 			)
 
-	if stale is not None and stale.is_set():
+	if stale.is_set():
 		return
 	result = show_quicksearch(get_items, query=query)
-	if stale is not None and stale.is_set():
+	if stale.is_set():
 		return
+	notes = []
 	if index.truncated:
-		show_status_message(
-			'File list limited to the first %s entries.' %
-			settings['max_recursive_entries'],
-			timeout_secs=3
-		)
+		notes.append('File list limited to the first %s entries.' % settings['max_recursive_entries'])
+	if index.skipped:
+		notes.append('%d folder row%s skipped: gone, unreadable or now a link.' %
+			(index.skipped, '' if index.skipped == 1 else 's'))
+	if notes:
+		show_status_message(' '.join(notes), timeout_secs=3)
 	if result and result[1]:
+		_reveal(pane, result[1])
 		pane.run_command('open_directory', {'url': result[1]})
+
+
+@run_in_main_thread
+def _reveal(pane, url):
+	"""A chosen file of the pane that its Filter Bar text hides: clear the text, so the cursor
+	can take it (Done/FSPaneArch007.md, part 6)."""
+	widget = pane._widget
+	if not widget.get_filter_text() or dirname(url) != widget.get_location():
+		return
+	try:
+		widget._file_view.model().find(url)
+	except ValueError:
+		widget.set_filter_text('')
 
 
 def describe_metadata(entry):

@@ -1,5 +1,5 @@
 from fman import DirectoryPaneCommand, DirectoryPaneListener, Task, YES, NO, show_alert, show_status_message, submit_task
-from fman.fs import FileSystem, Column, query
+from fman.fs import FileSystem, Column, query, resolve
 from fman.impl.model.listing import TableField
 from fman.ui import QuickTableColumn, QuickTableRow, show_quick_table
 from fman.url import splitscheme
@@ -172,11 +172,19 @@ class FindLockingProcesses(DirectoryPaneCommand):
 	aliases = ('Find blocking processes',)
 
 	def is_visible(self):
-		return self.pane.get_path().startswith('file://') and len(self.get_chosen_files()) == 1
+		path = self.pane.get_path()
+		# A search result's rows are files too (Done/FSPaneArch007.md, part 4).
+		return path.startswith(('file://', 'view://')) and len(self.get_chosen_files()) == 1
 
 	def __call__(self):
 		chosen = self.get_chosen_files()
-		scheme, path = splitscheme(chosen[0]) if len(chosen) == 1 else ('', '')
+		url = chosen[0] if len(chosen) == 1 else ''
+		if url.startswith('view://'):
+			try:
+				url = resolve(url)
+			except OSError:
+				url = ''
+		scheme, path = splitscheme(url) if url else ('', '')
 		if scheme != 'file://':
 			show_status_message('Find blocking processes: choose one local file or folder.', timeout_secs=5)
 			return

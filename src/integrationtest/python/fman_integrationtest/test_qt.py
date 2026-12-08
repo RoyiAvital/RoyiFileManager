@@ -4609,7 +4609,7 @@ sys.exit(context.run())
 		window = self.run_in_app(MainWindow, Mock(), Mock(), Mock(), Mock(), 'null://')
 		try:
 			with patch('core.directory_size.save_settings'), \
-				patch('core.directory_size.scan_parents'), \
+				patch('core.directory_size.scan_folders'), \
 				patch('core.directory_size.show_status_message', side_effect=window.show_status_message):
 				for mode in (DISABLED, ACTIVE_PANE):
 					window.set_extended_status_bar({'mode': mode, 'size_divisor': 1024, 'max_entries': 200000})
@@ -4845,7 +4845,7 @@ sys.exit(context.run())
 			config.add_dir(str(self.root / 'AnotherPlugin'))
 			config.add_dir(str(self.root / 'Settings'))
 			config.save_json('DirectorySize.yaml', {'enabled': True, 'max_files': 2})
-			with patch('core.directory_size.scan_parents') as scan:
+			with patch('core.directory_size.scan_folders') as scan:
 				for pane in self.panes:
 					self.service.on_pane_added(pane)
 				self.service._future.result(5)
@@ -4883,7 +4883,7 @@ sys.exit(context.run())
 		_set_column_widths(widget, [171, 83])
 		self.drain_models()
 		model = self.run_in_app(widget._model.sourceModel)
-		with patch('core.directory_size.scan_parents') as scan, \
+		with patch('core.directory_size.scan_folders') as scan, \
 			patch.object(widget, 'set_extra_columns', side_effect=AssertionError('Column layout must not change')):
 			self.service.set_enabled(True)
 			self.service._future.result(5)
@@ -4931,10 +4931,11 @@ sys.exit(context.run())
 		started, restarted, release, delivered = Event(), Event(), Event(), Event()
 		worker_threads, delivery_threads = [], []
 		original = self.service._delivery._receive
-		def receive(generation, results):
+		def receive(generation, results, shown):
 			delivery_threads.append(QThread.currentThread())
-			original(generation, results)
-			delivered.set()
+			original(generation, results, shown)
+			if results:
+				delivered.set()
 		self.service._delivery._receive = receive
 		def scan(paths, limit, check, publish):
 			worker_threads.append(get_ident())
@@ -4944,7 +4945,7 @@ sys.exit(context.run())
 			publish({str(self.child): DirSize(7, 1, 1, True)})
 		start = monotonic()
 		futures, executors = [], []
-		with patch('core.directory_size.scan_parents', side_effect=scan):
+		with patch('core.directory_size.scan_folders', side_effect=scan):
 			try:
 				self.service.set_enabled(True)
 				future = self.service._future
@@ -4957,7 +4958,7 @@ sys.exit(context.run())
 					model = self.widgets[0]._model
 					return model.index(model.find(self.url).row(), self.columns.index(COLUMN)).data()
 				self.assertEqual('3 B...', self.run_in_app(read_cell))
-				self.assertEqual([QApplication.instance().thread()], delivery_threads)
+				self.assertEqual({QApplication.instance().thread()}, set(delivery_threads))
 				qt_thread = self.run_in_app(get_ident)
 				self.assertNotEqual(worker_threads[0], qt_thread)
 				loaded = Event()
@@ -4967,13 +4968,13 @@ sys.exit(context.run())
 				self.assertEqual(self.columns, tuple(self.panes[0].get_columns()))
 				self.assertFalse(future.done())
 				generation = self.service._generation
-				self.run_in_app(self.service._receive, generation - 1, {str(self.child): DirSize(999, complete=True)})
+				self.run_in_app(self.service._receive, generation - 1, {str(self.child): DirSize(999, complete=True)}, None)
 				self.assertIsNone(self.service.result(self.url))
 				self.service.set_enabled(True)
 				futures.append(self.service._future)
 				executors.append(self.service._executor)
 				self.assertTrue(restarted.wait(5), 'Re-enable waited for the canceled scan')
-				self.run_in_app(self.service._receive, generation - 1, {str(self.child): DirSize(999, complete=True)})
+				self.run_in_app(self.service._receive, generation - 1, {str(self.child): DirSize(999, complete=True)}, None)
 				self.assertNotEqual(999, self.service.result(self.url).size_bytes)
 				self.owner.invalidate()
 				self.assertFalse(self.service._callbacks)
@@ -5006,7 +5007,7 @@ sys.exit(context.run())
 		self.panes[0].set_path(as_url(empty), callback=loaded.set)
 		self.assertTrue(loaded.wait(5))
 		self.drain_models()
-		with patch('core.directory_size.scan_parents'):
+		with patch('core.directory_size.scan_folders'):
 			from PyQt5.QtCore import QThread
 			threads = []
 			original = self.widgets[0]._apply_column_widths
@@ -5031,7 +5032,7 @@ sys.exit(context.run())
 		self.drain_models()
 		self.assertEqual((COLUMN, False), self.panes[0].get_sort_column())
 
-	def test_nested_pane_pending_rows_do_not_inherit_parent_totals(self):
+	def test_a_folder_row_shows_its_own_size_only(self):
 		from core.directory_size import DirSize
 		from fman.url import as_url
 		from unittest.mock import patch
@@ -5044,21 +5045,17 @@ sys.exit(context.run())
 		def read_cell():
 			model = self.widgets[1]._model
 			return model.index(model.find(nested_url).row(), 1).data()
-		with patch('core.directory_size.scan_parents'):
+		with patch('core.directory_size.scan_folders'):
 			self.service.set_enabled(True)
 			self.service._future.result(5)
 			self.drain_models()
-			for parent in (DirSize(12), DirSize(12, complete=True), DirSize(12, errors=True)):
-				self.run_in_app(self.service._receive, self.service._generation, {str(self.child): parent})
+			for parent in (DirSize(12), DirSize(12, complete=True), DirSize(None, complete=True, errors=True)):
+				self.run_in_app(self.service._receive, self.service._generation, {str(self.child): parent}, None)
 				self.widgets[1].refresh_files([nested_url])
 				self.drain_models()
 				self.assertEqual('...', self.run_in_app(read_cell))
 			self.run_in_app(self.service._receive, self.service._generation,
-				{str(self.child): DirSize(None, complete=True, errors=True)})
-			self.drain_models()
-			self.assertEqual('?', self.run_in_app(read_cell))
-			self.run_in_app(self.service._receive, self.service._generation,
-				{str(nested): DirSize(3, complete=True)})
+				{str(nested): DirSize(3, complete=True)}, None)
 			self.drain_models()
 			self.assertEqual('3 B', self.run_in_app(read_cell))
 
@@ -6137,6 +6134,8 @@ class SearchFileMetadataIT(QtIT):
 				return getattr(self, 'location', 'test://root')
 			def get_listing(self):
 				return getattr(self, 'listing', None)
+			def get_filter_text(self):
+				return ''
 		self.widget = self.run_in_app(PaneWidget)
 		self.registry = Mock()
 		self.pane = DirectoryPane(Mock(), self.widget, self.registry)
@@ -11920,14 +11919,14 @@ class SearchStripIT(QtIT):
 		views.register_generator(CONTENTS)
 		self.errors = Mock()
 		self.filesystem = MotherFileSystem()
-		for backend in (LocalFileSystem(), NullFileSystem(), views.ViewFileSystem(self.registry)):
+		for backend in (LocalFileSystem(), NullFileSystem(), views.ViewFileSystem(self.registry), views.SearchFileSystem()):
 			self.filesystem.add_child(backend.scheme, FileSystemWrapper(backend, self.filesystem, self.errors))
 		for column in (Name(), Size(), Modified(), NullColumn(), views.Line(), views.Text(), views.FileName(),
 				views.Folder(), views.Created(), views.Attributes()):
 			self.filesystem.register_column(column.get_qualified_name(), column)
 		styles = Path(__file__).parents[3] / 'main/resources/base/styles.qss'
 		def prepare():
-			from core.commands import Copy, CreateDirectory, DeletePermanently, GoUp, Move, MoveToTrash, Reload, \
+			from core.commands import Copy, CreateDirectory, DeletePermanently, GoUp, Move, MoveToTrash, Open, Reload, \
 				Rename, SearchResultListener, SearchResultReadOnly
 			self.main = MainWindow(QApplication.instance(), Mock(), Mock(), self.filesystem, 'null://')
 			self.main.set_controller(Mock(handle_shortcut=Mock(return_value=False),
@@ -11935,8 +11934,8 @@ class SearchStripIT(QtIT):
 			self.main.setStyleSheet(styles.read_text())
 			registry = PaneCommandRegistry(self.errors, Mock())
 			for name, command in (('open_directory', OpenDirectory), ('go_up', GoUp), ('reload', Reload),
-					('copy', Copy), ('move', Move), ('move_to_trash', MoveToTrash), ('delete_permanently', DeletePermanently),
-					('rename', Rename), ('create_directory', CreateDirectory),
+					('open', Open), ('copy', Copy), ('move', Move), ('move_to_trash', MoveToTrash),
+					('delete_permanently', DeletePermanently), ('rename', Rename), ('create_directory', CreateDirectory),
 					('search_result_read_only', SearchResultReadOnly)):
 				registry.register_command(name, command)
 			window = Window(self.main, Mock())
@@ -12066,6 +12065,11 @@ class SearchStripIT(QtIT):
 		self.assertEqual(['core.Name', 'fman.impl.views.Line', 'fman.impl.views.Text'], self.run_in_app(self.widget.get_columns))
 		# The strip closed: the kept step no longer holds its expanded items.
 		self.assertIsNone(self.registry.get(int(lines.rsplit('/', 1)[-1])).input.capture._items)
+		# Results made in the strip have addresses: a toggle the address format does not know
+		# would leave every result without one.
+		from fman.impl import views
+		self.assertEqual(('search://%s > fd cpp' % self.root, 'search://%s > fd cpp > rg TODO' % self.root),
+			(views.address_of(names), views.address_of(lines)))
 
 	def test_zero_shown_items_stay_the_scope_and_a_refused_line_keeps_nothing(self):
 		self.run_in_app(self.widget.set_filter_text, 'zzz')
@@ -12601,6 +12605,198 @@ class SearchStripIT(QtIT):
 			return [location + '/' + listing.name_at(entry) for entry in source._visible
 				if listing.display_name_at(entry) in labels]
 		return self.run_in_app(read)
+
+	def held_scans(self):
+		"""Folder scans wait until the returned event is set, as on a slow drive."""
+		from threading import Event
+		from unittest.mock import patch
+		release = Event()
+		self.addCleanup(release.set)
+		original = self.filesystem.get_snapshot_scanner
+		def scanner(url, columns):
+			scan = original(url, columns)
+			def held(check):
+				while not release.wait(.01):
+					check()
+				return scan(check)
+			return held
+		patcher = patch.object(self.filesystem, 'get_snapshot_scanner', side_effect=scanner)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		return release
+
+	def test_keys_pressed_while_a_folder_loads_start_from_the_folder_asked_for(self):
+		"""Done/FSPaneArch007.md, part 1 (CodeReview008 F15)."""
+		from fman.url import as_url
+		x, y = self.root / 'x', self.root / 'x' / 'y'
+		(y / 'z').mkdir(parents=True)
+		self.navigate(self.pane, y / 'z')
+		release = self.held_scans()
+		# Two Backspaces in one Qt turn: the second starts from the first's folder.
+		self.run_in_app(lambda: [self.pane.run_command('go_up') for _ in range(2)])
+		release.set()
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(x)), 'Not two levels up')
+		# Enter on a folder, then Backspace before it loads: back where it started.
+		release = self.held_scans()
+		self.run_in_app(lambda: (self.pane.run_command('open', {'url': as_url(str(y))}),
+			self.pane.run_command('go_up')))
+		release.set()
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(x)) and
+			self.widget.get_file_under_cursor() == as_url(str(y)), 'Not back in the starting folder')
+
+	def test_a_key_older_than_another_navigation_does_nothing(self):
+		from threading import Event
+		from time import sleep
+		from fman.url import as_url
+		from unittest.mock import patch
+		import core.commands
+		(self.root / 'x').mkdir()
+		checking, release = Event(), Event()
+		self.addCleanup(release.set)
+		real = core.commands.is_dir
+		def slow(url):
+			if url.endswith('/sub'):
+				checking.set()
+				release.wait(5)
+			return real(url)
+		with patch('core.commands.is_dir', side_effect=slow):
+			# Enter, held by its folder check; meanwhile Go To shows another folder.
+			self.run_in_app(self.pane.run_command, 'open', {'url': as_url(str(self.root / 'sub'))})
+			self.assertTrue(checking.wait(5))
+			self.navigate(self.pane, self.root / 'x')
+			release.set()
+			sleep(.3)
+		self.drain_model(self.widget._model)
+		self.assertEqual(as_url(str(self.root / 'x')), self.widget.get_location())
+
+	def test_after_a_failed_navigation_backspace_starts_from_the_folder_shown(self):
+		from fman.url import as_url
+		from unittest.mock import patch
+		x, gone = self.root / 'x', self.root / 'x' / 'gone'
+		gone.mkdir(parents=True)
+		self.navigate(self.pane, x)
+		release = self.held_scans()
+		with patch('core.commands.show_alert') as alert:
+			self.run_in_app(self.pane.run_command, 'open', {'url': as_url(str(gone))})
+			self.wait_until(lambda: self.widget.get_target_location() == as_url(str(gone)), 'No target')
+			gone.rmdir()
+			release.set()
+			self.wait_until(lambda: alert.called, 'The failure was not reported')
+		self.assertEqual(as_url(str(x)), self.run_in_app(self.widget.get_target_location))
+		self.run_in_app(self.pane.run_command, 'go_up')
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(self.root)), 'Not up from the folder shown')
+
+	def test_a_tracked_navigation_that_ends_unshown_leaves_no_target(self):
+		# A favorite's navigation that times out, or whose window closes, goes nowhere.
+		from threading import Thread
+		from fman.impl.navigation import NavigationRequest
+		from fman.url import as_url
+		x, slow = self.root / 'x', self.root / 'x' / 'slow'
+		slow.mkdir(parents=True)
+		self.navigate(self.pane, x)
+		for end in ('timed out', None):
+			release = self.held_scans()
+			request = NavigationRequest(lambda outcome, message: None)
+			Thread(target=request.dispatch, args=(self.pane, as_url(str(slow))), daemon=True).start()
+			self.wait_until(lambda: self.widget.get_target_location() == as_url(str(slow)), 'No target')
+			if end:
+				request.fail(end)
+			else:
+				request.cancel()
+			self.assertEqual(as_url(str(x)), self.widget.get_target_location())
+			release.set()
+			self.drain_model(self.widget._model)
+			self.assertEqual(as_url(str(x)), self.widget.get_location())
+		self.run_in_app(self.pane.run_command, 'go_up')
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(self.root)), 'Not up from the folder shown')
+
+	def test_a_typed_burst_keeps_one_search(self):
+		# Done/FSPaneArch007.md, part 8: a letter every 90 ms runs a search per letter, in one view.
+		from time import sleep
+		strip = self.strip()
+		for text in ('c', 'cp', 'cpp'):
+			self.type(strip, text)
+			sleep(.09)
+		self.settled_view(count=3)
+		self.assertEqual(['a.cpp', 'b.cpp', 'sub\\d.cpp'], self.labels())
+		self.assertEqual(1, len(self.registry.views()))
+
+	def test_an_address_runs_its_chain_and_go_up_walks_it(self):
+		"""Done/FSPaneArch007.md, part 3."""
+		from fman.impl import views
+		from fman.url import as_url
+		from unittest.mock import patch
+		address = 'search://%s > fd cpp > [d] rg TODO' % self.root
+		self.pane.run_command('open_directory', {'url': address})
+		leaf = self.settled_view(count=1)
+		self.assertEqual(['sub\\d.cpp'], self.labels())
+		self.assertIn('\u203a fd cpp \u203a [d] rg TODO', self.run_in_app(self.widget._location_bar.text))
+		self.assertEqual(address, views.address_of(leaf))
+		self.run_in_app(self.pane.run_command, 'go_up')
+		self.wait_until(lambda: self.widget.get_location() not in (leaf, address), 'Not up')
+		self.settled_view(count=1)
+		self.assertEqual('d', self.run_in_app(self.widget.get_filter_text))
+		self.run_in_app(self.pane.run_command, 'go_up')
+		self.wait_until(lambda: self.widget.get_location() == as_url(str(self.root)), 'Not up to the folder')
+		# Back to a result whose rows expired runs it again.
+		with patch.object(views, 'RETAINED_ROWS', 0):
+			self.registry._evict()
+		self.assertEqual(views.EXPIRED, self.registry.get(views.split(leaf)[0]).status)
+		self.pane.set_path(leaf)
+		self.settled_view(count=1)
+		self.assertEqual(['sub\\d.cpp'], self.labels())
+		# A malformed address says why; the pane stays.
+		with patch('core.commands.show_alert') as alert:
+			self.pane.run_command('open_directory', {'url': 'search://%s > fx cpp' % self.root})
+		self.assertIn('Unknown tool "fx"', alert.call_args.args[0])
+		self.assertEqual(leaf, self.widget.get_location())
+
+	def test_an_address_navigation_that_does_not_show_leaves_no_views(self):
+		from fman.url import as_url
+		before = set(self.registry.views())
+		release = self.held_scans()
+		self.run_in_app(self.pane.run_command, 'open_directory', {'url': 'search://%s > fd cpp > rg TODO' % self.root})
+		self.wait_until(lambda: len(self.registry.views()) == len(before) + 2, 'The address made no views')
+		# Another navigation begins before the address's result shows.
+		sub = as_url(str(self.root / 'sub'))
+		self.run_in_app(self.pane.run_command, 'open_directory', {'url': sub})
+		self.wait_until(lambda: self.widget.get_target_location() == sub, 'The navigation did not begin')
+		release.set()
+		self.wait_until(lambda: self.widget.get_location() == sub, 'Not in sub')
+		self.wait_until(lambda: set(self.registry.views()) == before, 'The views stayed')
+
+	def test_folder_rows_of_a_result_show_their_sizes(self):
+		"""Done/FSPaneArch007.md, part 5."""
+		from core.directory_size import DirectorySizeService
+		from fman.impl.status_bar import format_size
+		from fman.impl.ui import UiOwner
+		from unittest.mock import Mock, patch
+		strip = self.strip()
+		self.type(strip, 'type:d')
+		self.key(strip, Qt.Key_Return)
+		self.settled_view(count=1)
+		owner = UiOwner()
+		service = DirectorySizeService(Mock(), owner)
+		owner.attach(service.dispose)
+		self.addCleanup(owner.invalidate)
+		service.start()
+		with patch('core.directory_size.load_settings', return_value={'enabled': True}):
+			service.on_pane_added(self.pane)
+		size = (self.root / 'sub' / 'd.cpp').stat().st_size
+		cell = lambda: self.widget._model.index(0, 1).data()
+		self.wait_until(lambda: cell() == format_size(size), 'No folder size in the result')
+
+	def test_a_found_file_the_filter_hides_takes_the_cursor(self):
+		# Done/FSPaneArch007.md, part 6: Enter in Ctrl+F on a file the Filter Bar text hides.
+		from fman.url import as_url
+		from search_file_fuzzy import _reveal
+		self.run_in_app(self.widget.set_filter_text, 'a.cpp')
+		self.wait_until(lambda: len(self.widget._model.sourceModel()._visible) == 1, 'Filter not applied')
+		target = as_url(str(self.root / 'b.cpp'))
+		_reveal(self.pane, target)
+		self.pane.run_command('open_directory', {'url': target})
+		self.wait_until(lambda: self.widget.get_file_under_cursor() == target, 'The cursor is not on the file')
+		self.assertEqual('', self.run_in_app(self.widget.get_filter_text))
 
 	def test_a_command_that_needs_a_folder_explains_itself_in_a_view(self):
 		from fman.impl.views import READ_ONLY

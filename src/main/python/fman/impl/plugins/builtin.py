@@ -44,8 +44,10 @@ class BuiltinPlugin(Plugin):
 		self._register_application_command(ToggleExtendedStatusBar)
 		self._register_file_system(NullFileSystem)
 		self._register_column(NullColumn)
-		from fman.impl.views import Attributes, Created, FileName, Folder, Line, Text, ViewFileSystem
+		from fman.impl.views import Attributes, Created, FileName, Folder, Line, SearchFileSystem, Text, \
+			ViewFileSystem
 		self._register_file_system(ViewFileSystem)
+		self._register_file_system(SearchFileSystem)
 		for column in (Line, Text, FileName, Folder, Created, Attributes):
 			self._register_column(column)
 	@property

@@ -1,4 +1,4 @@
-from core.directory_size.calculator import DirSize, scan_parents, walk_directory
+from core.directory_size.calculator import DirSize, scan_folders, walk_directory
 from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,22 +11,77 @@ import subprocess
 
 
 class DirectorySizeCommandTest(TestCase):
-	def test_nested_pane_rows_only_inherit_unknown_parent_errors(self):
-		from core.directory_size import DirectorySizeService, _key, format_result
+	def test_a_folder_has_its_own_value_only(self):
+		from core.directory_size import DirectorySizeService, _key
 		from fman.url import as_url
 		service = DirectorySizeService(Mock(), Mock())
-		parent = as_url('C:\\A\\B')
-		child = as_url('C:\\A\\B\\C')
-		for result in (DirSize(12), DirSize(12, complete=True), DirSize(12, errors=True)):
-			service._results[_key(parent)] = result
-			self.assertEqual('...', format_result(service.result(child)))
-		unknown = DirSize(None, complete=True, errors=True)
-		service._results[_key(parent)] = unknown
-		self.assertIs(unknown, service.result(child))
-		self.assertEqual('?', format_result(service.result(child)))
+		parent, child = as_url('C:\\A\\B'), as_url('C:\\A\\B\\C')
+		service._results[_key(parent)] = DirSize(None, complete=True, errors=True)
+		self.assertIsNone(service.result(child))
 		own = DirSize(3, complete=True)
 		service._results[_key(child)] = own
 		self.assertIs(own, service.result(child))
+
+	def test_values_stay_while_a_pane_shows_their_folder(self):
+		# Done/FSPaneArch007.md, part 5: a navigation walks only what has no value.
+		from core.directory_size import DirectorySizeService, _path_key
+		service = DirectorySizeService(Mock(), Mock(active=True))
+		service._active = service.enabled = True
+		left, right = Mock(), Mock()
+		service._panes = [left, right]
+		kept, dropped = _path_key('C:\\a\\x'), _path_key('C:\\b\\y')
+		service._results = {kept: DirSize(1, complete=True), dropped: DirSize(2, complete=True)}
+		service._receive(service._generation, {}, {left: frozenset({kept}), right: frozenset()})
+		self.assertEqual({kept}, set(service._results))
+		self.assertTrue(service._known(kept))
+		# A size of a folder the right pane shows repaints it alone.
+		service._shown = {left: frozenset({kept}), right: frozenset({dropped})}
+		with patch('core.directory_size.sip.isdeleted', return_value=False):
+			service._receive(service._generation, {'C:\\b\\y': DirSize(5, complete=True)}, None)
+		right._widget.refresh_files.assert_called_once_with(())
+		left._widget.refresh_files.assert_not_called()
+		# A late delivery of an older job is dropped.
+		service._receive(service._generation - 1, {'C:\\a\\x': DirSize(9, complete=True)}, None)
+		self.assertEqual(1, service._results[kept].size_bytes)
+
+	def test_a_navigated_panes_rows_go_first_and_sizes_show_as_pending_at_once(self):
+		from core.directory_size import DirectorySizeService
+		inline = Mock(run_in_thread=lambda thread, function, args, kwargs: function(*args, **kwargs))
+		for target, options in (('fman.impl.util.qt.thread.Executor.instance', {'return_value': inline}),
+				('core.directory_size.sip.isdeleted', {'return_value': False}),
+				('core.directory_size.shown_folders', {'side_effect': lambda pane: (pane, pane._widget.get_listing())})):
+			patcher = patch(target, **options)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+		service = DirectorySizeService(Mock(), Mock(active=True))
+		service._active = service.enabled = True
+		service._delivery, service._executor = Mock(), Mock()
+		service._executor.submit.return_value.done.return_value = False
+		left, right = Mock(), Mock()
+		service._panes = [left, right]
+		for pane in service._panes:
+			service._attach(pane)
+		submit = service._executor.submit
+		job = lambda: tuple(item[0] for item in submit.call_args.args[1])
+		# The right pane navigates while the left pane's folders are walked.
+		right.on_path_changed.call_args.args[0]()
+		walking = service._canceled
+		right._widget.get_listing.return_value = object()
+		rows_loaded = {pane: pane._widget.rows_loaded.connect.call_args.args[0] for pane in service._panes}
+		rows_loaded[right]()
+		self.assertTrue(walking.is_set())
+		self.assertEqual((right, left), job())
+		# A new listing that no navigation brought waits for the walk under way.
+		calls, walking = submit.call_count, service._canceled
+		left._widget.get_listing.return_value = object()
+		rows_loaded[left]()
+		self.assertEqual((calls, False, True), (submit.call_count, walking.is_set(), service._again))
+		# Recalculate shows '...' in both panes at once.
+		for pane in service._panes:
+			pane._widget.refresh_files.reset_mock()
+		service.restart()
+		for pane in service._panes:
+			pane._widget.refresh_files.assert_called_once_with(())
 
 	def test_settings_and_partial_formatting(self):
 		from core.directory_size import settings_snapshot, format_result, summary_text
@@ -58,7 +113,7 @@ class DirectorySizeCommandTest(TestCase):
 		column = Size()
 		def other_unknown(url):
 			return None if url.endswith('/other') else DirSize(12, complete=True)
-		with patch('core.directory_size._service', service), patch('core.directory_size.scan_parents', side_effect=AssertionError()):
+		with patch('core.directory_size._service', service), patch('core.directory_size.scan_folders', side_effect=AssertionError()):
 			self.assertEqual('12 B', column.text(local, 1))
 			self.assertEqual('', column.text(archive, 1))
 			service.result.side_effect = other_unknown
@@ -87,6 +142,24 @@ class DirectorySizeCommandTest(TestCase):
 			self.assertIsNone(column.overlay(local))
 			for ascending in (False, True):
 				self.assertEqual([1, 2, 0], list(sort_order(local, column, ascending)))
+
+	def test_a_search_results_folder_rows_show_their_folders_sizes(self):
+		from core import Size
+		from fman.impl import views
+		from fman.listing import Listing
+		registry = views.Registry()
+		number = registry.create(views.Step('names', 'x'), views.Input('C:\\src'), 'file://C:/src')
+		listing = Listing.create('view://%d' % number, ('docs|api', 'a.txt'), labels=('docs\\api', 'a.txt'),
+			is_dir=(True, False), sizes=(None, 3))
+		service = Mock(enabled=True, _active=True)
+		service.result.side_effect = lambda url: DirSize(12, complete=True) if url == 'file://C:/src/docs/api' else None
+		with patch.object(views, 'REGISTRY', registry), patch('core.directory_size._service', service):
+			self.assertEqual('12 B', Size().text(listing, 0))
+			self.assertEqual({0: 12}, Size().overlay(listing))
+		# A result that no longer exists shows no folder sizes.
+		with patch.object(views, 'REGISTRY', views.Registry()), patch('core.directory_size._service', service):
+			self.assertEqual('', Size().text(listing, 0))
+			self.assertIsNone(Size().overlay(listing))
 
 	def test_toggle_saves_only_own_settings_and_notifies_after_success(self):
 		from core.directory_size import DirectorySizeService
@@ -207,7 +280,7 @@ class CalculatorTest(TestCase):
 		publish = Mock()
 		with patch('core.directory_size.calculator.walk_directory', side_effect=InterruptedError()):
 			with self.assertRaises(InterruptedError):
-				scan_parents([str(self.root)], 100, lambda: None, publish)
+				scan_folders([str(self.root / 'folder')], 100, lambda: None, publish)
 		publish.assert_not_called()
 
 	def test_root_symlink(self):
@@ -222,11 +295,63 @@ class CalculatorTest(TestCase):
 		for index in range(20):
 			(self.root / str(index)).mkdir()
 		batches = []
-		scan_parents([str(self.root)], 100, lambda: None, batches.append, clock=lambda: 0)
+		scan_folders([str(self.root / str(index)) for index in range(20)], 100, lambda: None, batches.append,
+			clock=lambda: 0)
 		self.assertEqual(2, len(batches))
 		self.assertEqual(1, len(batches[0]))
 		self.assertEqual(19, len(batches[1]))
 		self.assertTrue(all(result.complete for batch in batches for result in batch.values()))
+
+	def sizes(self, paths, limit=100):
+		latest = {}
+		scan_folders([str(self.root / path) for path in paths], limit, lambda: None, latest.update)
+		return {str(Path(path).relative_to(self.root)): result for path, result in latest.items()}
+
+	def test_nested_folders_are_totaled_by_one_walk(self):
+		# Done/FSPaneArch007.md, part 5: rows A and A\B, as fd type:d lists them.
+		(self.root / 'A' / 'B').mkdir(parents=True)
+		(self.root / 'A' / 'a').write_bytes(b'x' * 10)
+		(self.root / 'A' / 'B' / 'b').write_bytes(b'x' * 20)
+		(self.root / 'C').mkdir()
+		scandir, read = os.scandir, []
+		def counted(path):
+			read.append(os.path.basename(path))
+			return scandir(path)
+		with patch('core.directory_size.calculator.os.scandir', side_effect=counted):
+			sizes = self.sizes(['A', 'A\\B', 'C'])
+		self.assertEqual({'A': DirSize(30, 2, 3, True), 'A\\B': DirSize(20, 1, 1, True), 'C': DirSize(complete=True)},
+			sizes)
+		self.assertEqual(['A', 'B', 'C'], sorted(read))
+
+	def test_a_limited_or_unreadable_walk_leaves_inner_folders_their_own(self):
+		(self.root / 'A' / 'B').mkdir(parents=True)
+		for name in ('1', '2', '3'):
+			(self.root / 'A' / name).write_bytes(b'x')
+		(self.root / 'A' / 'B' / 'b').write_bytes(b'xy')
+		sizes = self.sizes(['A', 'A\\B'], limit=2)
+		self.assertTrue(sizes['A'].capped)
+		self.assertEqual(DirSize(2, 1, 1, True), sizes['A\\B'])
+		scandir = os.scandir
+		def blocked(path):
+			if os.path.basename(path) == 'B':
+				raise PermissionError()
+			return scandir(path)
+		with patch('core.directory_size.calculator.os.scandir', side_effect=blocked):
+			sizes = self.sizes(['A', 'A\\B'])
+		self.assertEqual(DirSize(3, 3, 4, True, errors=True), sizes['A'])
+		self.assertEqual(DirSize(None, complete=True, errors=True), sizes['A\\B'])
+
+	def test_an_inner_folder_behind_a_junction_is_walked_on_its_own(self):
+		target = self.root / 'target'
+		(target / 'inner').mkdir(parents=True)
+		(target / 'inner' / 'file').write_bytes(b'abc')
+		(self.root / 'A').mkdir()
+		subprocess.run(['cmd', '/c', 'mklink', '/J', str(self.root / 'A' / 'link'), str(target)],
+			capture_output=True, check=True)
+		sizes = self.sizes(['A', 'A\\link', 'A\\link\\inner'])
+		self.assertEqual(DirSize(0, 0, 1, True), sizes['A'])
+		self.assertTrue(sizes['A\\link'].skipped_link)
+		self.assertEqual(DirSize(3, 1, 1, True), sizes['A\\link\\inner'])
 
 	def test_native_incremental_scan_sample(self):
 		from time import monotonic
@@ -242,7 +367,7 @@ class CalculatorTest(TestCase):
 			def publish(changed):
 				arrivals.append(monotonic() - started)
 				latest.update(changed)
-			scan_parents([str(self.root)], 200000, lambda: None, publish)
+			scan_folders([str(self.root / str(index)) for index in range(20)], 200000, lambda: None, publish)
 			elapsed = monotonic() - started
 			self.assertEqual(20, len(latest))
 			self.assertEqual(6000, sum(result.files for result in latest.values()))

@@ -132,7 +132,10 @@ class GoToClipboardPathTest(TestCase):
 			('file://C:', 'file://C:'),
 			('file://C:/literal%20name.txt', 'file://C:/literal%20name.txt'),
 			('file:////server/share/a%20b', 'file:////server/share/a%20b'),
-			('network://', 'network://'), ('zip://C:/archive.zip', 'zip://C:/archive.zip')):
+			('network://', 'network://'), ('zip://C:/archive.zip', 'zip://C:/archive.zip'),
+			# A search result's address (Done/FSPaneArch007.md, part 3), quotes of its line kept.
+			(' C:\\src > rg "a b" ', 'search://C:\\src > rg "a b"'),
+			('search://C:\\src > fd x', 'search://C:\\src > fd x')):
 			with self.subTest(text=text), patch('core.commands.clipboard.get_text', return_value=text) as read:
 				pane = Mock()
 				GoToClipboardPath(pane)()
@@ -773,7 +776,9 @@ class GoUpTest(TestCase):
 		for root in ('file://C:', 'file://D:', 'file://C:/', 'file://z:'):
 			with self.subTest(root=root):
 				pane = Mock()
-				pane.get_path.side_effect = [root, 'drives://']
+				# Go Up starts where a navigation still loading goes (Done/FSPaneArch007.md).
+				pane._target_location.return_value = root
+				pane.get_path.return_value = 'drives://'
 				GoUp(pane)()
 				self.assertEqual('drives://', pane.set_path.call_args.args[0])
 				pane.set_path.call_args.args[1]()
@@ -2202,6 +2207,106 @@ class FromHumanReadableTest(TestCase):
 		)
 
 class ViewTargetsTest(TestCase):
+	def rows(self, shown_names, latest_names, root='C:\\r', is_dir=None):
+		"""A registry with view 1 at `root`: the pane shows `shown_names`, its latest listing
+		holds `latest_names` for the same keys (a followed move)."""
+		from fman.impl import views
+		from fman.listing import Listing
+		registry = views.Registry()
+		patcher = patch.object(views, 'REGISTRY', registry)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+		number = registry.create(views.Step('names', 'x'), views.Input(root), as_url(root))
+		keys = tuple(name.replace('\\', '|') for name in shown_names)
+		shown = Listing.create('view://%d' % number, keys, labels=tuple(shown_names), is_dir=is_dir)
+		registry.get(number).listing = Listing.create('view://%d' % number, keys, labels=tuple(latest_names),
+			is_dir=is_dir)
+		pane = Mock()
+		pane.get_path.return_value = 'view://%d' % number
+		pane.get_listing.return_value = shown
+		return pane, ['view://%d/%s' % (number, key) for key in keys]
+
+	def test_open_launches_a_file_on_its_own_thread_unless_its_key_is_stale(self):
+		from core.commands import Open
+		from fman.impl.navigation import ordered
+		pane = Mock()
+		pane._navigation_stamp.return_value = 3
+		with patch('core.commands.is_dir', return_value=False), patch('core.commands.Thread') as thread, \
+				patch('core.commands._get_handler_for_archive', side_effect=lambda name: name.endswith('.zip')):
+			with ordered(3):
+				Open(pane)(url='file://C:/a.txt')
+				# An archive is browsed in its key's place among the pane's keys.
+				Open(pane)(url='file://C:/p.zip')
+			# A navigation began after this key: it opens nothing.
+			with ordered(2):
+				Open(pane)(url='file://C:/b.txt')
+		thread.assert_called_once_with(target=pane.run_command, args=('open_file', {'url': 'file://C:/a.txt'}),
+			daemon=True)
+		pane.run_command.assert_called_once_with('open_file', {'url': 'file://C:/p.zip'})
+
+	def test_open_acts_on_the_file_the_pane_shows(self):
+		from core.commands import ArchiveOpenListener, Open
+		# The registry followed before.zip to after.txt; the pane still shows before.zip.
+		pane, rows = self.rows(['before.zip'], ['after.txt'])
+		pane.get_file_under_cursor.return_value = rows[0]
+		with patch('core.commands.is_dir', return_value=False):
+			Open(pane)()
+			pane.run_command.assert_called_once_with('open_file', {'url': 'file://C:/r/before.zip'})
+			# An archive row's file is an archive: it is browsed, as in a folder.
+			with patch('core.commands._get_handler_for_archive', return_value='zip://'):
+				self.assertEqual(('open_directory', {'url': 'zip://C:/r/before.zip'}),
+					ArchiveOpenListener(pane).on_command(*pane.run_command.call_args.args))
+
+	def test_explorer_opens_the_folder_that_holds_the_cursors_row(self):
+		from core.commands import OpenNativeFileManager
+		pane, rows = self.rows(['src\\sub', 'b.txt'], ['src\\sub', 'b.txt'], is_dir=(True, False))
+		for cursor, folder in ((rows[0], 'C:\\r\\src'), (None, 'C:\\r')):
+			with self.subTest(cursor=cursor):
+				pane.get_file_under_cursor.return_value = cursor
+				with patch('core.commands.open_native_file_manager') as launch:
+					OpenNativeFileManager(pane)()
+				launch.assert_called_once_with(folder)
+
+	def test_properties_of_rows_in_one_folder_else_of_the_cursors(self):
+		from core.commands.explorer_properties import ShowExplorerProperties
+		pane, rows = self.rows(['src\\a.cpp', 'src\\b.cpp', 'c.txt'], ['src\\a.cpp', 'src\\b.cpp', 'c.txt'])
+		pane.get_file_under_cursor.return_value = rows[2]
+		for selected, expected in ((rows[:2], ('C:\\r\\src', ['a.cpp', 'b.cpp'])), (rows, ('C:\\r', ['c.txt']))):
+			with self.subTest(selected=selected):
+				pane.get_selected_files.return_value = selected
+				with patch('core.commands.explorer_properties._show_file_properties') as show:
+					ShowExplorerProperties(pane)()
+				show.assert_called_once_with(*expected)
+		# Whether it shows in the menu reads no rows.
+		with patch('core.commands.explorer_properties.views.targets') as targets:
+			self.assertTrue(ShowExplorerProperties(pane).is_visible())
+			pane.get_file_under_cursor.return_value = None
+			self.assertFalse(ShowExplorerProperties(pane).is_visible())
+		targets.assert_not_called()
+
+	def test_open_in_the_other_pane_opens_the_rows_file(self):
+		from core.commands import OpenInRightPane
+		pane, rows = self.rows(['pack.zip', 'sub\\d.cpp'], ['pack.zip', 'sub\\d.cpp'])
+		other = Mock()
+		pane.window.get_panes.return_value = [pane, other]
+		for row, url in zip(rows, ('file://C:/r/pack.zip', 'file://C:/r/sub/d.cpp')):
+			with self.subTest(row=row):
+				pane.get_file_under_cursor.return_value = row
+				OpenInRightPane(pane)()
+				# The other pane's archive listener browses pack.zip; d.cpp shows in its folder.
+				other.run_command.assert_called_with('open_directory', {'url': url})
+
+	def test_select_same_extension_compares_the_labels_of_lines(self):
+		from core.commands import SelectSameExtension
+		from fman.listing import Listing
+		listing = Listing.create('view://1', ('a.cpp:1', 'sub|d.cpp:2', 'e.h:3'),
+			labels=('a.cpp', 'sub\\d.cpp', 'e.h'))
+		pane = Mock()
+		pane.get_listing.return_value = listing
+		# _select runs on the Qt thread; its undecorated body is enough here.
+		SelectSameExtension._select.__wrapped__(SelectSameExtension(pane), 'view://1/a.cpp:1')
+		pane.select.assert_called_once_with(['view://1/a.cpp:1', 'view://1/sub|d.cpp:2'])
+
 	def test_a_file_inside_a_chosen_folder_is_no_name_clash(self):
 		from core.commands import _view_targets
 		from fman.impl.views import Kind
@@ -2312,6 +2417,14 @@ class HistoryTest(TestCase):
 		# Keeping a search result reports its location again (Done/FSPaneArch005.md).
 		self._go_to('a', 'view://1', 'view://1')
 		self.assertEqual(['a', 'view://1'], self._history._paths)
+		self.assertEqual('a', self._go_back())
+	def test_a_navigation_that_replaces_back_is_recorded(self):
+		# Back asks for a; before it shows, Go To goes to c (Done/FSPaneArch007.md, part 1).
+		self._go_to('a', 'b')
+		self.assertEqual('a', self._history.go_back())
+		self._history.navigation_began()
+		self._history.path_changed('c')
+		self.assertEqual(['a', 'c'], self._history._paths)
 		self.assertEqual('a', self._go_back())
 	def setUp(self):
 		super().setUp()

@@ -1,8 +1,8 @@
 from collections import deque, namedtuple
-from stat import FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT
+from stat import FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT, S_ISDIR
 
 from fman.fs import is_dir, iterdir, query
-from fman.url import as_human_readable, join, splitscheme
+from fman.url import as_human_readable, as_url, join, splitscheme
 from PyQt5.QtCore import QFileInfo
 
 from search_file_fuzzy.matcher import SearchEntry
@@ -10,7 +10,8 @@ from search_file_fuzzy.matcher import SearchEntry
 import os
 
 
-IndexResult = namedtuple('IndexResult', 'entries truncated')
+# `skipped`: folder rows of a search result that could not be walked (index_result).
+IndexResult = namedtuple('IndexResult', 'entries truncated skipped', defaults=(0,))
 
 
 def index_listing(listing, max_entries=50_000, include_hidden=True,
@@ -28,6 +29,74 @@ def index_listing(listing, max_entries=50_000, include_hidden=True,
 		label = listing.display_names[index]
 		entries.append(SearchEntry(join(listing.location, name), label, label, *metadata))
 	return IndexResult(entries, len(listing.names) > limit)
+
+
+def index_result(listing, root, recursive=False, max_entries=50_000, include_hidden=True,
+	collect_metadata=False, check_canceled=None):
+	"""The files of a search result's `listing` (Done/FSPaneArch007.md, part 6): its file rows
+	by their labels, links too, every row its search listed (its own Hidden toggle chose
+	them), a file of several matching lines once. `recursive` adds the files inside its
+	outermost folder rows that are no links, as label\\sub\\file, hidden ones as
+	`include_hidden` says; a file listed as a row is not listed again. `root` is the folder
+	the labels are relative to, '' when they are absolute."""
+	entries, seen, limit = [], set(), max(1, int(max_entries))
+	names, labels, is_dir, attributes = listing.names, listing.display_names, listing.is_dir, listing.attributes
+	folders = []
+	for index, label in enumerate(labels):
+		if check_canceled is not None and not index % 1024:
+			check_canceled()
+		if is_dir[index]:
+			if recursive and not attributes[index] & FILE_ATTRIBUTE_REPARSE_POINT:
+				folders.append(label)
+			continue
+		key = os.path.normcase(label)
+		if key in seen:
+			continue
+		if len(entries) == limit:
+			return IndexResult(entries, True)
+		seen.add(key)
+		metadata = (listing.sizes[index], listing.mtimes_ns[index]) if collect_metadata else ()
+		entries.append(SearchEntry(join(listing.location, names[index]), label.rpartition('\\')[2], label, *metadata))
+	outermost, kept = [], set()
+	for label in sorted(folders, key=lambda label: label.count('\\')):
+		parts = os.path.normcase(label).split('\\')
+		if not any('\\'.join(parts[:count]) in kept for count in range(1, len(parts))):
+			kept.add('\\'.join(parts))
+			outermost.append(label)
+	rows = {os.path.normcase(os.path.join(root, label)) for label in seen}
+	skipped = 0
+	for label in outermost:
+		path = os.path.join(root, label)
+		# A folder row is read as it is now: one gone, unreadable or since swapped for a
+		# link or junction is skipped, and the other rows stay.
+		if not _walkable(path):
+			skipped += 1
+			continue
+		try:
+			index = _build_local_index(as_url(path), True, limit - len(entries) + 1,
+				include_hidden, collect_metadata, check_canceled)
+		except OSError:
+			skipped += 1
+			continue
+		for entry in index.entries:
+			if os.path.normcase(as_human_readable(entry.url)) in rows:
+				continue
+			if len(entries) == limit:
+				return IndexResult(entries, True, skipped)
+			relative = label + '\\' + entry.relative_path.replace('/', '\\')
+			entries.append(entry._replace(relative_path=relative))
+		if index.truncated:
+			return IndexResult(entries, True, skipped)
+	return IndexResult(entries, False, skipped)
+
+
+def _walkable(path):
+	"""Whether `path` is a folder now, and no link or junction."""
+	try:
+		result = os.stat(path, follow_symlinks=False)
+	except OSError:
+		return False
+	return S_ISDIR(result.st_mode) and not getattr(result, 'st_file_attributes', 0) & FILE_ATTRIBUTE_REPARSE_POINT
 
 
 def build_index(

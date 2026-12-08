@@ -4,6 +4,7 @@ from core.quicksearch_matchers import path_starts_with, basename_starts_with, \
 from fman import DirectoryPaneCommand, show_quicksearch, load_json, \
 	DirectoryPaneListener, QuicksearchItem
 from fman.fs import exists, resolve
+from fman.impl.address import SCHEME, is_address, looks_like_address
 from fman.url import as_url, splitscheme, as_human_readable
 from itertools import islice, chain
 from os.path import expanduser, isabs, normpath
@@ -24,7 +25,10 @@ class GoTo(DirectoryPaneCommand):
 		result = show_quicksearch(get_items, self._get_tab_completion, query)
 		if result:
 			url = self._get_target_location(*result)
-			if exists(url):
+			if is_address(url):
+				# A search result's address (Done/FSPaneArch007.md, part 3): OpenDirectory reads it.
+				self.pane.run_command('open_directory', {'url': url})
+			elif exists(url):
 				# Use OpenDirectory because it handles errors gracefully:
 				self.pane.run_command('open_directory', {'url': url})
 			else:
@@ -35,6 +39,9 @@ class GoTo(DirectoryPaneCommand):
 			# The suggested_dir is for instance set when the user clicks on it
 			# with the mouse. If set, it always takes precedence. So return it:
 			return as_url(suggested_dir)
+		if looks_like_address(query):
+			text = query.strip()
+			return text if is_address(text) else SCHEME + text
 		url = as_url(expanduser(query.rstrip()))
 		if (re.match(r'\\[^\\]', query)):
 			# Resolve '\Some\dir' to 'C:\Some\dir'.
@@ -205,6 +212,9 @@ class SuggestLocations:
 		self.visited_paths = visited_paths
 		self.fs = file_system
 	def __call__(self, query):
+		if looks_like_address(query):
+			# An address: no folders to suggest, and no disk to probe.
+			return []
 		possible_dirs = self._gather_dirs(query)
 		return self._filter_matching(possible_dirs, query)
 	def _gather_dirs(self, query):

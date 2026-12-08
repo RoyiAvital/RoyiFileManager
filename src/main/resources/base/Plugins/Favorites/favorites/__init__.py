@@ -1,6 +1,7 @@
 from fman.ui import matchers
 from fman import DirectoryPaneCommand, NO, QuicksearchItem, YES, load_json, \
 	save_json, show_alert, show_prompt, show_quicksearch, show_status_message
+from fman.impl import views
 from fman.url import as_human_readable, normalize
 from itertools import chain
 
@@ -29,6 +30,12 @@ class AddCurrentFolderToFavorites(DirectoryPaneCommand):
 				'The empty pane cannot be added to favorites.', timeout_secs=3
 			)
 			return
+		if views.is_view(url):
+			# A search result is kept as its address, which runs its search again.
+			url = views.address_of(url)
+			if url is None:
+				show_status_message(views.NO_ADDRESS, timeout_secs=5)
+				return
 		confirmed_eviction = False
 		while True:
 			with _LOCK:
@@ -78,8 +85,9 @@ class RemoveFromFavorites(DirectoryPaneCommand):
 		if not favorites:
 			show_status_message('No favorites saved.', timeout_secs=3)
 			return
-		current_url = normalize(self.pane.get_path())
-		favorite = _find_favorite(favorites, current_url)
+		location = self.pane.get_path()
+		current_url = views.address_of(location) if views.is_view(location) else normalize(location)
+		favorite = _find_favorite(favorites, current_url) if current_url else None
 		if favorite is None:
 			favorite = _choose_favorite(favorites)
 		if favorite is None:

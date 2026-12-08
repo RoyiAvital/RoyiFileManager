@@ -378,7 +378,7 @@ do not change `is_dir` to obtain an executable/file icon.
 The location bar uses the raw non-file URL, for example
 `process://chrome.exe~1234~01dc...`. This readable but technical identity suffix
 is a known v1 limitation. A future shared virtual-location display improvement
-should consider both this plug-in and [Flat View](../Plan/FlatView.md), not introduce a
+should consider both this plug-in and [Flat View](../Done/FlatView.md), not introduce a
 process-specific location-bar patch here.
 
 ### Commands And Delete Routing

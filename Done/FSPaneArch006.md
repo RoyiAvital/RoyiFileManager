@@ -1,6 +1,6 @@
 # File System and Pane Architecture 006: Actions in Generated Views
 
-Status: Completed (2026-12-08): implemented, reviewed and fixed. Superseded statuses: Implemented (2026-12-08), ready for the implementation review; Final Design (2026-12-08), after the reviews of Neon and Astra and the operator's decisions; Initial Design, ready for review (2026-12-08); Planned (2026-12-07), Task & Guidelines only. It builds on [FSPaneArch005](../Done/FSPaneArch005.md)'s rows, targets and `view://` locations, and on [FSPaneArch004](../Done/FSPaneArch004.md)'s journal and rules. The second slice of P6 of [FSPaneArch007](../Plan/FSPaneArch007.md), the grand plan.
+Status: Completed (2026-12-08): implemented, reviewed and fixed. Superseded statuses: Implemented (2026-12-08), ready for the implementation review; Final Design (2026-12-08), after the reviews of Neon and Astra and the operator's decisions; Initial Design, ready for review (2026-12-08); Planned (2026-12-07), Task & Guidelines only. It builds on [FSPaneArch005](../Done/FSPaneArch005.md)'s rows, targets and `view://` locations, and on [FSPaneArch004](../Done/FSPaneArch004.md)'s journal and rules. The second slice of P6 of [FSPaneArch007](../Done/FSPaneArch007.md), the grand plan.
 
 [FSPaneArch005](../Done/FSPaneArch005.md) shows `fd` and `rg` results as views in the pane, opens their files and copies them. This task adds the commands that change files: Move (F6), Rename (Shift+F6) and Delete (F8, Delete, Shift+Delete) act on a view's files, and the view follows those changes without rerunning the search. Drag and drop out of a view works as from a folder. The application targets one computer and one user, so a command acts on the path and reports a file that is gone; the one new check is that two files with the same name never meet in one destination.
 
@@ -8,7 +8,7 @@ Status: Completed (2026-12-08): implemented, reviewed and fixed. Superseded stat
 
 - **Goal**: Operator direction (2026-12-07): "Limit `Plan\FSPaneArch005.md` to presenting results. Create `Plan\FSPaneArch006.md` for the additional operations." A search result is acted on where it is shown, as a file in a folder is.
   - **Operator decisions (2026-12-07)**, recorded in the grand plan:
-    - "We aim for single computer single user use case." Verifying that a file is the exact same one (by file ID) matters only when several programs change the files at once, which is not a goal. This settles [FSPaneArch007](../Plan/FSPaneArch007.md#data-safety) F02 without a file-ID check.
+    - "We aim for single computer single user use case." Verifying that a file is the exact same one (by file ID) matters only when several programs change the files at once, which is not a goal. This settles [FSPaneArch007](../Done/FSPaneArch007.md#data-safety) F02 without a file-ID check.
     - Copy and Move from a view refuse same-name files before starting and list them.
     - From the operator clarification in [FSPaneArch005](../Done/FSPaneArch005.md): displayed files are static, and browsing does not poll them. A command captures the distinct target paths of the chosen rows and, before acting, checks only those: each is still at its path and of the same kind (file or folder). The command's existing confirmations and safety checks stay.
   - **Operator direction (2026-12-07): smooth and fast.** "What I care is to keep things smooth and fast. Also for copy / move / delete file operations."
@@ -23,7 +23,7 @@ Status: Completed (2026-12-08): implemented, reviewed and fixed. Superseded stat
     - Drag and drop out of a view, to the other pane or another program, as Copy or Move of the targets. A drop onto a view is refused.
     - The target check above. A target that is gone or has changed kind is reported in the command's skipped-errors summary and not acted on.
     - Views follow the application's own changes through the journal, with [FSPaneArch004](../Done/FSPaneArch004.md)'s pure function and rules: removed rows leave, a verified move retargets its rows and a changed file is read again. An ambiguous case or an overflow marks the view stale ("Ctrl+R to update") and never retargets.
-    - Which other Core commands work in a view, and which refuse. Commands that assume one folder (Pack, Batch File Renamer, Checksum, Compare) refuse files from several folders unless they are adapted and tested ([FSPaneArch007](../Plan/FSPaneArch007.md#data-safety) F01).
+    - Which other Core commands work in a view, and which refuse. Commands that assume one folder (Pack, Batch File Renamer, Checksum, Compare) refuse files from several folders unless they are adapted and tested ([FSPaneArch007](../Done/FSPaneArch007.md#data-safety) F01).
     - [search.md](../docs/search.md), [advanced.md](../docs/advanced.md#same-named-files-in-one-batch) and CHANGELOG.
   - **Excluded**:
     - File-ID checks and following changes by other programs while a view is open: Ctrl+R updates a view.
@@ -44,7 +44,7 @@ Status: Completed (2026-12-08): implemented, reviewed and fixed. Superseded stat
   - Astra 2: capture the marked visible rows, and the cursor only when there are no marks. Several matches at one path are one target; distinct hard-link names stay distinct. If every target is rejected, do nothing and never fall back to the cursor. Its file-ID evidence is dropped by the single-user decision.
   - Astra 5: a batch read before a move must not bring the moved row back. One publisher per run orders result batches and journal records.
   - Astra, Copy and Move: map every source to its destination before writing; a refusal leaves everything untouched. Test reordered inputs and a folder selected with a file inside it.
-  - [FSPaneArch007](../Plan/FSPaneArch007.md) F01 (commands that assume one folder), F03 (what a command acts on) and F22 (pane interactions).
+  - [FSPaneArch007](../Done/FSPaneArch007.md) F01 (commands that assume one folder), F03 (what a command acts on) and F22 (pane interactions).
 
 ## Design Review
 

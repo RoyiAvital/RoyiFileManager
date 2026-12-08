@@ -1,5 +1,6 @@
 from fman import DirectoryPaneCommand, show_alert
 from fman.fs import resolve
+from fman.impl import views
 from fman.url import splitscheme, as_human_readable, basename, dirname
 from pywintypes import com_error
 from win32com.shell.shell import SHILCreateFromPath, SHGetDesktopFolder, \
@@ -16,8 +17,9 @@ class ShowExplorerProperties(DirectoryPaneCommand):
 	aliases = 'Properties',
 
 	def __call__(self):
-		scheme = splitscheme(self.pane.get_path())[0]
-		if scheme not in ('file://', 'drives://', 'network://'):
+		location = self.pane.get_path()
+		scheme = splitscheme(location)[0]
+		if scheme not in ('file://', 'drives://', 'network://', views.SCHEME):
 			show_alert(
 				'Sorry, showing the properties of %s files is not '
 				'yet supported.' % scheme
@@ -33,6 +35,8 @@ class ShowExplorerProperties(DirectoryPaneCommand):
 		               ([file_under_cursor] if file_under_cursor else [])
 		location = self.pane.get_path()
 		scheme, path = splitscheme(location)
+		if scheme == views.SCHEME:
+			return self._result_action(chosen_files, file_under_cursor)
 		if scheme == 'file://':
 			if file_under_cursor is None:
 				# Either we're in an empty folder, or the user
@@ -74,7 +78,24 @@ class ShowExplorerProperties(DirectoryPaneCommand):
 				filenames = [basename(f) for f in chosen_files]
 				return lambda: _show_file_properties(dir_, filenames)
 	def is_visible(self):
+		if views.is_view(self.pane.get_path()):
+			# In a search result: whether a row is there to show; its rows resolve when it runs,
+			# not each time the menu opens (50,000 marked rows took 220 ms).
+			return self.pane.get_file_under_cursor() is not None
 		return bool(self._get_action())
+	def _result_action(self, chosen_files, file_under_cursor):
+		"""Properties in a search result (Done/FSPaneArch007.md, part 4): of the chosen rows'
+		files when they share a folder, else of the cursor's; read from the rows shown."""
+		listing = self.pane.get_listing()
+		files = views.targets(chosen_files, listing)
+		folders = {dirname(url) for url in files}
+		if len(folders) != 1:
+			files = views.targets([file_under_cursor], listing) if file_under_cursor else []
+		if not files:
+			return None
+		dir_ = as_human_readable(dirname(files[0]))
+		filenames = [basename(url) for url in files]
+		return lambda: _show_file_properties(dir_, filenames)
 	def _is_drive(self, path):
 		return re.match('^[A-Z]:$', path)
 

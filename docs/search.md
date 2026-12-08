@@ -43,6 +43,15 @@ Press ++ctrl+shift+f++ to include subfolders.
 
 Both commands use the active pane's hidden-file visibility when the search starts.
 
+In a [search result](#search-results), ++ctrl+f++ lists its file rows as they
+read, each file once, hidden ones too: the search chose them. ++ctrl+shift+f++
+adds the files inside its folder rows, as `docs\api\index.md`. A folder row that
+is gone, can't be read or is now a link is skipped, and the status bar says how
+many.
+
+++enter++ puts the cursor on the file, also when the Filter Bar text hides it:
+the text is cleared first.
+
 Results use fuzzy matching. Try `rpt pdf` to find `annual report.pdf`.
 
 | Query        | Meaning            |
@@ -76,7 +85,7 @@ brings the location bar back.
 | Options      | `⋯`                                     | The [options sheet](#options-sheet): every option as a field                            |
 | Pattern mode | `*`, a text icon or `.*`                | Glob, Literal or RegEx: how the [pattern matches](#pattern-modes-and-case)              |
 | Case         | `Aa smart`, `Aa`, `aA`                  | Smart, sensitive or insensitive                                                         |
-| Toggles      | Folder tree, eye, branch, link          | Subfolders; in Find files (fd) also hidden entries, `.gitignore`, links. Lit when on    |
+| Toggles      | Folder tree, eye, branch, link          | Subfolders; in Find files (fd) also hidden entries, ignore files, links. Lit when on    |
 | Rows         | `Lines`, `Files`                        | Search files (rg): a row per matching line, or per file                                 |
 | Scope        | `in C:\Windows\Web ▾`                   | Where to search; Search files (rg) also offers items                                    |
 | Status       | `26 items`                              | The count and `running`, `stopped` or `limited`; or why a token is red                  |
@@ -139,7 +148,7 @@ ignore case.
 | ++shift+f7++ / ++alt+f7++ / ++ctrl+e++ | Switch to Names / Contents / Everything                    |
 | ++alt+r++ / ++alt+c++                  | Pattern mode (Literal, Glob, RegEx) / case (smart, Aa, aA) |
 | ++alt+s++ / ++alt+h++                  | Subfolders / hidden entries                                |
-| ++alt+g++ / ++alt+l++                  | Honor `.gitignore` / follow symbolic links (Names)         |
+| ++alt+g++ / ++alt+l++                  | Honor ignore files / follow symbolic links (Names)         |
 | ++alt+w++                              | Rows: one per matching line, or per file (Contents)        |
 | ++alt+i++                              | Where to search; then ++1++ to ++4++                       |
 | ++ctrl+space++                         | All options, each with its token and help (below)          |
@@ -197,10 +206,14 @@ search them.
     Press ++enter++ to keep the result, then ++ctrl+f2++ to sort it by size.
 
 By default it lists **files** below the folder and its subfolders. It skips
-hidden entries and what `.gitignore` files exclude, also outside Git
-repositories, and doesn't follow symbolic links. The toggles change each of
-these. ++enter++ on an empty line lists every file below the folder, as
-**Flat view** in Command Center does.
+hidden entries, names that start with a dot and what ignore files (`.gitignore`,
+`.ignore`, `.fdignore`) exclude, also outside Git repositories, and doesn't
+follow symbolic links. The toggles change each of these. ++enter++ on an empty
+line lists every file below the folder that the toggles let through.
+
+**Flat view**, in Command Center, lists every file below the folder: what ignore
+files exclude too, and hidden entries when the pane shows them (++ctrl+period++).
+Its result reads `C:\src > fd(ignore:off)` as an [address](#addresses).
 
 ### Names
 
@@ -230,8 +243,8 @@ With `path:on`, the pattern matches the full path instead of the name.
 | `mod:`    | The last change, as a [duration or dates](#size-and-date)                                             | `mod:<7d`                |
 | `depth:`  | At most this many folder levels; `1`: the folder's own entries (1 to 1,000)                           | `depth:2`                |
 | `path:on` | Match the full path, not only the name                                                                | `path:on spotlight`      |
-| `hidden:` | `on` lists hidden entries too; overrides the Hidden toggle                                            | `hidden:on`              |
-| `ignore:` | `off` lists what `.gitignore` files exclude too                                                       | `ignore:off`             |
+| `hidden:` | `on` lists hidden entries and dot names too; overrides the Hidden toggle                              | `hidden:on`              |
+| `ignore:` | `off` lists what `.gitignore`, `.ignore` and `.fdignore` files exclude too                            | `ignore:off`             |
 | `links:`  | `on` walks into linked folders                                                                        | `links:on`               |
 | `case:`   | `smart`, `sensitive` or `insensitive`                                                                 | `case:sensitive`         |
 | `max:`    | Keep the first rows only (1 to 1,000,000); the result says `limited`                                  | `max:100`                |
@@ -590,7 +603,7 @@ The path bar shows how the result was made and its count, with `running`,
 
 | Key                    | Action                                                           |
 | ---------------------- | ---------------------------------------------------------------- |
-| ++enter++              | Open the file, or the folder of a folder row                     |
+| ++enter++              | Open the file; on a folder or an archive row, browse it          |
 | ++f3++ / ++f4++        | View / edit the file                                             |
 | ++ctrl+q++             | QuickView: a matching line shows the file at that line           |
 | ++f5++                 | Copy the files, each once, directly into the destination         |
@@ -605,6 +618,14 @@ The path bar shows how the result was made and its count, with `running`,
 In QuickView, ++f3++ steps through the matches of a literal search.
 Typing filters the rows, as in a folder; sorting works the same.
 
+++enter++ on a folder or an archive row leaves the result for it: ++backspace++
+then goes to its real parent folder, and ++alt+left++ returns to the result.
+
+Rows act as their files, with their own icons. Open with, Calculate file hash,
+Find blocking processes, Go to link target and Open in Explorer (at the folder
+that holds the row) work on them, as in a folder. Properties shows the chosen
+rows when their files share a folder, else the row under the cursor.
+
 A result of lines gives its Text the room: Name takes 30% of the pane's width,
 Line its digits and Text the rest, also when the pane grows. Widths you drag last
 for the result on screen; folders keep their own.
@@ -613,8 +634,42 @@ With extended status (++ctrl+s++), the status bar marks the pane as
 **Search result: fd \*.md** and totals the shown rows from what the search read:
 files and their size, or lines and the files they are in, each file once.
 
-Results live until you quit; after a restart, the pane opens the folder the
-search started from.
+With [directory sizes](tools.md#directory-size) on, a result's folder rows show
+the sizes of their folders once its search has finished, and sort by them. A
+folder inside another listed folder is read once, by the walk of the outer one.
+
+### Addresses
+
+A result has an address: its searches as text, which run again wherever you go
+to it. The location bar shows it with `›`; click it to open Go To with the
+address, ready to copy or edit.
+
+| Address                                | Runs                                                        |
+| -------------------------------------- | ----------------------------------------------------------- |
+| `C:\src > fd *.cpp`                    | Find files `*.cpp` in `C:\src`                              |
+| `C:\src > fd *.cpp > rg TODO`          | Then the lines with `TODO` in the files it found            |
+| `C:\src > fd *.cpp > [test] rg TODO`   | The same, in those the Filter Bar text `test` showed        |
+| `C:\logs > [*.log] rg error`           | `error` in the files the folder shows with `*.log`          |
+| `C:\src > rg(mode:regex) ^\s*#include` | A toggle that differs from its default                      |
+| `My Computer > es(regex:on) ^IMG_\d+`  | Everything, in its whole database                           |
+| `C:\src > fd(ignore:off)`              | Flat view of `C:\src`                                       |
+
+- A step is `fd`, `rg` or `es`, then its query line as you type it in the Search
+  Strip. Steps are joined by ` > `. `[text]` before a step is the Filter Bar
+  text it ran on; `(hidden)` right after it, as in `[*.log](hidden) rg error`,
+  says the folder showed hidden entries.
+- `fd` and `es` start a chain; `rg` searches a folder or the rows before it.
+- Type an address in Go To (++ctrl+p++) or copy it to the clipboard and run
+  **Go to clipboard path**. A malformed address says why. To build a pipeline
+  by typing its address, with every option, see
+  [Search Pipelines by Text](advanced.md#search-pipelines-by-text).
+- **Add current folder to favorites** keeps a result as its address. After a
+  restart, a pane that showed a result runs its address.
+- A result of selected items, or of a query an address can't hold, has no
+  address: after a restart, its pane opens the folder the search started from.
+
+Within a session, ++alt+left++ shows a result's rows as they were; one whose rows
+were freed for memory runs its search again.
 
 ### Changing Files in a Result
 

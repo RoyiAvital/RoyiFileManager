@@ -58,6 +58,35 @@ extensible Windows experience while defining the first stable release's scope.
    contract through 1.x. Stability means the fork's API, not restoring upstream
    fman compatibility. Use [PlugIn.md](../PlugIn.md) as the reference; compatibility
    negotiation and migration details need separate design.
+   Operator, 2026-12-08: "Design the API and the surface of the _Virtual
+   Folder_ should go in the API effort." From [FSPaneArch007](../Done/FSPaneArch007.md)
+   (P7): the generator, shaper and action contract of virtual folders; the
+   lifecycle of computed columns (F23: no work when off, the inputs that
+   invalidate a value, rows that do not move under the cursor); a read-only
+   capability and archive member lists reused across subfolders (F21); column
+   and command names kept stable, so sort settings, column widths and key
+   bindings need no migration. The current API stays for third parties, as the
+   UI Demo of the UI elements ("We keep the old ones for UI Demo of the UI
+   elements available for 3rd party.").
+   From the implementation reviews of [FSPaneArch007](../Done/FSPaneArch007.md)
+   (2026-12-08), for the same effort:
+   - **Commands get their files, with the rows beside them.** Today each command
+     turns a search result's rows into files itself, and six places join a
+     result's root to a row's label on their own. Three commands were missed
+     that way (Calculate file hash by, Open in left pane, Open in right pane).
+     The API hands a command its files, so a new command cannot forget.
+   - **The real inventory.** The bundled plug-ins import 19 host-internal
+     modules (50 imports) and reach into `pane._widget` 24 times, outside their
+     tests. FSPaneArch007 added `fman.impl.address`, `_ordered`,
+     `_target_location`, `rows_loaded` and `_hidden_files_shown`. That list is
+     what a third-party plug-in cannot do today: the API's scope.
+   - **Split `views.py`** (about 2,400 lines) along its seams when the API draws
+     its boundary: runs, following changes, the registry, row targets, addresses,
+     the two file systems and the columns.
+   - **The UI Demo search panels keep their own behavior** (operator,
+     2026-12-08). The Find files with fd panel's **Honor .gitignore** passes
+     `--no-ignore-vcs`; the Search Strip's ignore toggle passes `--no-ignore`.
+     Both are documented.
 
 These are priority ranks, not a dependency chain. Richer conflict resolution
 was recommended as the next implementation candidate even though operation
@@ -102,7 +131,7 @@ open and inspect those directories, even with fast native enumeration.
   enable Flat View.
 
 **Flat View should not block 1.0.000 while that architecture is unproven.**
-Keep [FlatView](FlatView.md) as its owning proposal; reconcile that plan with this
+Keep [FlatView](../Done/FlatView.md) as its owning proposal; reconcile that plan with this
 constraint before implementation rather than silently changing it in this recap.
 
 ### Ownership and Compatibility

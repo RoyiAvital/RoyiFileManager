@@ -12,7 +12,7 @@ from fman import *
 from fman.fs import exists, touch, is_dir, delete, samefile, \
 	iterdir, resolve, prepare_copy, prepare_move, prepare_delete, \
 	FileSystem, prepare_trash, query, makedirs, notify_file_added
-from fman.impl import views
+from fman.impl import address, views
 from fman.impl.plugins.key_bindings import get_shortcuts_for_command
 from fman.impl.product import APP_NAME
 from fman.impl.util.qt.thread import run_in_main_thread
@@ -26,7 +26,7 @@ from os import strerror
 from os.path import basename, pardir
 from pathlib import PurePath
 from subprocess import Popen
-from threading import Thread
+from threading import Thread, local
 
 import errno
 import fman.fs
@@ -238,14 +238,18 @@ def _describe(files, template='%d files'):
 
 class GoUp(DirectoryPaneCommand):
 	category = 'Navigation'
+	# One at a time per pane, in the order pressed (Done/FSPaneArch007.md, part 1).
+	_ordered = True
 
 	aliases = ('Go up', 'Go to parent directory')
 
 	def __call__(self):
-		go_up(self.pane)
+		go_up(self.pane, self.pane._target_location())
 
-def go_up(pane):
-	path_before = pane.get_path()
+def go_up(pane, start=None):
+	"""Go to the parent of `start`, the location a navigation still loading goes to; else
+	of the location shown."""
+	path_before = start or pane.get_path()
 	if views.is_view(path_before):
 		_leave_view(pane, path_before)
 		return
@@ -297,9 +301,17 @@ def _leave_view(pane, url):
 
 class Open(DirectoryPaneCommand):
 	category = 'File'
+	_ordered = True
 	def __call__(self, url=None):
 		if url is None:
 			url = self.pane.get_file_under_cursor()
+		if url and views.is_view(url):
+			# A row opens its file as in a folder: a folder or an archive row leaves the
+			# result for it (Done/FSPaneArch007.md, part 4).
+			url = _row_target(self.pane, url)
+			if url is None:
+				show_alert('The file is no longer in the search result.')
+				return
 		if url:
 			try:
 				url_is_dir = is_dir(url)
@@ -314,9 +326,23 @@ class Open(DirectoryPaneCommand):
 			if url_is_dir:
 				self.pane.run_command('open_directory', {'url': url})
 			else:
-				self.pane.run_command('open_file', {'url': url})
+				self._open_file(url)
 		else:
 			show_alert('No file is selected!')
+
+	def _open_file(self, url):
+		"""Open a file from an ordered key: nothing when a navigation began since the key
+		was pressed. An archive is browsed in the key's place among the pane's keys; any
+		other file launches on a thread of its own, as a program slow to start (or a
+		shortcut to an offline share) would hold the pane's next keys."""
+		from fman.impl.navigation import ordered_stamp
+		stamp = ordered_stamp()
+		if stamp is not None and self.pane._navigation_stamp() != stamp:
+			return
+		if stamp is None or _get_handler_for_archive(basename(url)):
+			self.pane.run_command('open_file', {'url': url})
+		else:
+			Thread(target=self.pane.run_command, args=('open_file', {'url': url}), daemon=True).start()
 
 class OpenListener(DirectoryPaneListener):
 	def on_doubleclicked(self, file_url):
@@ -327,6 +353,16 @@ class OpenDirectory(DirectoryPaneCommand):
 	def __call__(self, url):
 		from fman.impl.navigation import current_request
 		request = current_request()
+		if address.is_address(url):
+			# Done/FSPaneArch007.md, part 3: a malformed address says why; the pane stays.
+			try:
+				views.check_address(url)
+			except ValueError as error:
+				if request:
+					request.fail(error)
+				else:
+					show_alert('Could not open the address %s\n\n%s' % (address.text_of(url), error))
+				return
 		try:
 			url_is_dir = is_dir(url)
 		except OSError as e:
@@ -453,10 +489,11 @@ class OpenSelectedFiles(DirectoryPaneCommand):
 	def __call__(self):
 		file_under_cursor = self.pane.get_file_under_cursor()
 		selected_files = self.pane.get_selected_files()
-		if file_under_cursor in selected_files:
-			_open_files(selected_files, self.pane)
-		else:
-			_open_files([file_under_cursor], self.pane)
+		urls = selected_files if file_under_cursor in selected_files else [file_under_cursor]
+		if views.is_view(self.pane.get_path()):
+			# Rows as the files the pane shows them for (Done/FSPaneArch007.md, part 4).
+			urls = views.targets(urls, self.pane.get_listing())
+		_open_files(urls, self.pane)
 	def is_visible(self):
 		return bool(self.get_chosen_files())
 
@@ -470,6 +507,8 @@ class OpenWithEditor(DirectoryPaneCommand):
 		from core.text_editor import open_file
 		if url is None:
 			url = self.pane.get_file_under_cursor()
+		if url and views.is_view(url):
+			url = _row_target(self.pane, url)
 		open_file(url, self.role)
 
 class ViewFile(OpenWithEditor):
@@ -1251,18 +1290,35 @@ class OpenNativeFileManager(DirectoryPaneCommand):
 	category = 'Tools'
 	def __call__(self):
 		url = self.pane.get_path()
+		if views.is_view(url):
+			url = _result_folder(self.pane, url)
+			if url is None:
+				return
 		scheme = splitscheme(url)[0]
 		if scheme != 'file://':
 			show_alert("Cannot open Explorer in %s" % scheme)
 			return
 		open_native_file_manager(as_human_readable(url))
 
+def _result_folder(pane, location):
+	"""The folder Explorer opens in a search result (Done/FSPaneArch007.md, part 4): the one
+	that holds the cursor's row, a folder row too; for no row, the folder searched."""
+	cursor = pane.get_file_under_cursor()
+	target = _row_target(pane, cursor) if cursor else None
+	if target is not None:
+		return dirname(target)
+	folder = views.root_folder(location)
+	if not folder or folder == views.COMPUTER_URL:
+		show_alert('This search result has no folder: its rows come from any drive.')
+		return None
+	return folder
+
 class CopyFilePath(DirectoryPaneCommand):
 	category = 'Clipboard'
 	aliases = ('Copy item(s) path',)
 
 	def __call__(self):
-		to_copy = _files_of_rows(self.get_chosen_files()) or [_folder_of(self.pane.get_path())]
+		to_copy = _files_of_rows(self) or [_folder_of(self.pane.get_path())]
 		clipboard.clear()
 		clipboard.set_text('\n'.join(map(as_human_readable, to_copy)))
 		_report_clipboard_action('Copied', to_copy, ' to the clipboard', 'path')
@@ -1289,10 +1345,12 @@ class GoToLinkTarget(DirectoryPaneCommand):
 
 	def is_visible(self):
 		url = self.pane.get_file_under_cursor()
-		return bool(url and url.startswith('file://'))
+		return bool(url and url.startswith(('file://', views.SCHEME)))
 
 	def __call__(self):
 		url = self.pane.get_file_under_cursor()
+		if url and views.is_view(url):
+			url = _row_target(self.pane, url)
 		if not url or not url.startswith('file://'):
 			show_status_message('Highlight a filesystem link.', timeout_secs=3)
 			return
@@ -1322,6 +1380,9 @@ def _clipboard_location(text):
 	text = text.strip()
 	if any(char in text for char in '\r\n\x00'):
 		raise ValueError('Use one absolute path or application URL, not multiple lines.')
+	if address.looks_like_address(text) and not address.is_address(text):
+		# A search result's address (Done/FSPaneArch007.md, part 3); OpenDirectory reads it.
+		return address.SCHEME + text
 	if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
 		text = text[1:-1]
 	try:
@@ -1348,7 +1409,7 @@ class CopyFileName(DirectoryPaneCommand):
 	aliases = ('Copy item(s) name',)
 
 	def __call__(self):
-		files = _files_of_rows(self.get_chosen_files())
+		files = _files_of_rows(self)
 		if files:
 			clipboard.clear()
 			clipboard.set_text('\n'.join(map(url_basename, files)))
@@ -1356,9 +1417,22 @@ class CopyFileName(DirectoryPaneCommand):
 	def is_visible(self):
 		return bool(self.get_chosen_files())
 
-def _files_of_rows(urls):
-	"""Search-result rows as their files, each once; other URLs as they are."""
-	return views.targets(urls) if any(views.is_view(url) for url in urls) else urls
+def _files_of_rows(command):
+	"""The chosen files of `command`'s pane, each once: search-result rows as the files the
+	pane shows them for (Done/FSPaneArch007.md, part 4); other URLs as they are."""
+	urls = command.get_chosen_files()
+	if not any(views.is_view(url) for url in urls):
+		return urls
+	urls, listing = _chosen(command)
+	return views.targets(urls, listing)
+
+def _row_target(pane, url):
+	"""The file of one search-result row as the pane shows it, else None; other URLs as
+	they are."""
+	if not views.is_view(url):
+		return url
+	files = views.targets([url], pane.get_listing())
+	return files[0] if files else None
 
 def _folder_of(url):
 	"""A search result's folder; other locations as they are."""
@@ -1378,7 +1452,7 @@ def _report_clipboard_action(verb, files, suffix='', ftype='file'):
 class CopyToClipboard(DirectoryPaneCommand):
 	category = 'Clipboard'
 	def __call__(self):
-		files = _files_of_rows(self.get_chosen_files())
+		files = _files_of_rows(self)
 		if files:
 			clipboard.copy_files(files)
 			_report_clipboard_action('Copying', files)
@@ -1464,12 +1538,14 @@ class SelectSameExtension(DirectoryPaneCommand):
 		index = listing.index_of(url_basename(cursor))
 		if index < 0:
 			return
-		extension = os.path.splitext(listing.name_at(index))[1].casefold()
+		# A search result's keys hold more than the name (a.cpp:1 for a line): compare labels.
+		names = listing.display_names if views.is_view(listing.location) else listing.names
+		extension = os.path.splitext(names[index])[1].casefold()
 		if listing.is_dir_at(index) or not extension:
 			show_status_message('Highlight a file with an extension.', timeout_secs=3)
 			return
-		self.pane.select([join(listing.location, name) for name, directory in zip(listing.names, listing.is_dir)
-			if not directory and os.path.splitext(name)[1].casefold() == extension])
+		self.pane.select([join(listing.location, key) for key, name, directory in
+			zip(listing.names, names, listing.is_dir) if not directory and os.path.splitext(name)[1].casefold() == extension])
 
 class SelectByPattern(DirectoryPaneCommand):
 	category = 'Selection'
@@ -1584,7 +1660,10 @@ class _OpenInPaneCommand(DirectoryPaneCommand):
 		this_pane = panes.index(self.pane)
 		source_pane = panes[self.get_source_pane(this_pane, num_panes)]
 		if source_pane is self.pane:
-			to_open = source_pane.get_file_under_cursor() or \
+			# A search result's row opens as its file would: a folder or an archive is
+			# browsed, a file shown in its folder (Done/FSPaneArch007.md, part 4).
+			cursor = source_pane.get_file_under_cursor()
+			to_open = (_row_target(source_pane, cursor) if cursor else None) or \
 					  source_pane.get_path()
 		else:
 			# This for instance happens when the right pane is active and the
@@ -1809,11 +1888,13 @@ class OpenDataDirectory(DirectoryPaneCommand):
 
 class GoBack(DirectoryPaneCommand):
 	category = 'Navigation'
+	_ordered = True
 	def __call__(self):
 		HistoryListener.INSTANCES[self.pane].go_back()
 
 class GoForward(DirectoryPaneCommand):
 	category = 'Navigation'
+	_ordered = True
 	def __call__(self):
 		HistoryListener.INSTANCES[self.pane].go_forward()
 
@@ -1824,6 +1905,8 @@ class HistoryListener(DirectoryPaneListener):
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
 		self._history = History()
+		# Set on the thread that runs Back or Forward while it navigates.
+		self._own = local()
 		self.INSTANCES[self.pane] = self
 	def go_back(self):
 		try:
@@ -1838,11 +1921,19 @@ class HistoryListener(DirectoryPaneListener):
 			return
 		self._navigate_to(path)
 	def _navigate_to(self, path):
-		if path == dirname(self.pane.get_path()):
-			# Place the cursor at the current directory after going up:
-			go_up(self.pane)
-		else:
-			self.pane.set_path(path)
+		self._own.navigating = True
+		try:
+			if path == dirname(self.pane.get_path()):
+				# Place the cursor at the current directory after going up:
+				go_up(self.pane)
+			else:
+				self.pane.set_path(path)
+		finally:
+			self._own.navigating = False
+	def before_location_change(self, url, sort_column='', ascending=True):
+		if not getattr(self._own, 'navigating', False):
+			# Another navigation replaces a Back or Forward still loading: record where it goes.
+			self._history.navigation_began()
 	def on_path_changed(self):
 		path = self.pane.get_path()
 		# A search the strip shows enters history when it is kept.
@@ -1866,6 +1957,9 @@ class History:
 		self._curr_path += 1
 		self._ignore_next_path_change = True
 		return self._paths[self._curr_path]
+	def navigation_began(self):
+		"""A navigation Back or Forward did not start: the next location shown is new."""
+		self._ignore_next_path_change = False
 	def path_changed(self, path):
 		if path == 'null://':
 			return
@@ -2376,6 +2470,9 @@ class SortByColumn(DirectoryPaneCommand):
 class RememberSortSettings(DirectoryPaneListener):
 	def before_location_change(self, url, sort_column='', ascending=True):
 		self._remember_curr_sort_column()
+		if url.startswith(address.SCHEME):
+			# An address becomes a search result, whose sort lives with it.
+			return
 		if views.is_view(url):
 			# A search result's sort lives with it for the session, not in Sort Settings.json.
 			try:
@@ -2439,6 +2536,14 @@ class ResetWindowGeometry(ApplicationCommand):
 class LocationBarListener(DirectoryPaneListener):
 	def on_location_bar_clicked(self):
 		url = self.pane.get_path()
+		if views.is_view(url):
+			# A search result: Go To with its address, to copy, edit or keep it.
+			search = views.address_of(url)
+			if search is None:
+				show_status_message(views.NO_ADDRESS, timeout_secs=5)
+			else:
+				self.pane.run_command('go_to', {'query': address.text_of(search)})
+			return
 		if _is_file_url(url):
 			path = as_human_readable(url)
 			self.pane.run_command('go_to', {'query': path})
@@ -2472,7 +2577,7 @@ class OpenWith(DirectoryPaneCommand):
 			else:
 				_open_files_with_app(files, app)
 	def _get_chosen_files(self):
-		urls = self.get_chosen_files()
+		urls = _files_of_rows(self)
 		if not urls:
 			return [], 'No file is selected!'
 		files = []
@@ -2490,7 +2595,8 @@ class OpenWith(DirectoryPaneCommand):
 		return files, ''
 	def is_visible(self):
 		pane = self.pane
-		return _is_file_url(pane.get_path()) and pane.get_file_under_cursor()
+		location = pane.get_path()
+		return (_is_file_url(location) or views.is_view(location)) and pane.get_file_under_cursor()
 
 def _open_files_with_app(files, app):
 	associations = _load_file_associations()
@@ -2741,7 +2847,7 @@ class none(DirectoryPaneCommand):
 class GoToRootOfCurrentDrive(DirectoryPaneCommand):
 	category = 'Navigation'
 	def __call__(self):
-		url = self.pane.get_path()
+		url = _folder_of(self.pane.get_path())
 		scheme = splitscheme(url)[0]
 		if scheme == 'file://':
 			dest = as_url(PurePath(as_human_readable(url)).anchor)

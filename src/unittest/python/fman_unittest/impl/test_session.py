@@ -125,6 +125,38 @@ class SessionManagerWindowTest(TestCase):
 				manager._init_pane(pane, None, settings)
 				pane._widget.restore_column_widths.assert_called_once_with(named, [171, 83])
 
+	def test_a_saved_search_result_runs_its_address_else_opens_its_folder(self):
+		# Done/FSPaneArch007.md, part 3.
+		from fman.impl import views
+		fs = Mock()
+		fs.is_dir.return_value = True
+		manager = SessionManager({}, fs, Mock(), 'test')
+		previous = dict(views._generators)
+		self.addCleanup(lambda: (views._generators.clear(), views._generators.update(previous)))
+		views._generators['names'] = Mock(kind='names')
+		for address, opened in (
+			('search://C:\\src > fd *.cpp', 'search://C:\\src > fd *.cpp'),
+			('search://C:\\src > fx *.cpp', 'file://C:/src'),
+			('search://C:\\src > fd x > rg TODO', 'file://C:/src'),
+			(None, 'file://C:/src')):
+			with self.subTest(address=address):
+				pane = Mock()
+				settings = {'location': 'file://C:/src'}
+				if address:
+					settings['address'] = address
+				manager._init_pane(pane, None, settings)
+				self.assertEqual(opened, pane.set_path.call_args.args[0])
+
+	def test_a_search_result_saves_its_folder_and_its_address(self):
+		from fman.impl import views
+		manager = SessionManager({}, Mock(), Mock(), 'test')
+		pane = Mock()
+		pane.get_location.return_value = 'view://7'
+		with patch.object(views, 'address_of', return_value='search://C:\\src > fd x'), \
+				patch.object(views, 'root_folder', return_value='file://C:/src'):
+			settings = manager._read_pane_settings(pane)
+		self.assertEqual(('file://C:/src', 'search://C:\\src > fd x'), (settings['location'], settings['address']))
+
 	def test_startup_version_messages_and_persistence(self):
 		version = '0.3.0'
 		for key, previous_version in (

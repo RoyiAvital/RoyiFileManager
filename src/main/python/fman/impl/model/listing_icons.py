@@ -80,27 +80,57 @@ class ListingIcons(QObject):
 		style = QApplication.style()
 		self._file = style.standardIcon(QStyle.SP_FileIcon)
 		self._folder = style.standardIcon(QStyle.SP_DirIcon)
+		# The last listing's place (_place): each paint asks for the rows of one listing.
+		self._last_place = (None, None)
 		self._ready.connect(self._receive, Qt.QueuedConnection)
 		self.destroyed.connect(self.close)
 
+	def _place(self, listing):
+		"""(the folder a listing's rows are in, with its separator; whether rows are named by
+		their labels), or None when its rows are no local files. A search result's rows are
+		its root joined to their labels, absolute below My Computer (Done/FSPaneArch007.md,
+		part 4). Qt thread."""
+		location = listing.location
+		if self._last_place[0] == location:
+			return self._last_place[1]
+		if location.startswith('file://'):
+			folder = (location[7:].rstrip('/').replace('/', '\\') + '\\', False)
+		elif location.startswith('view://'):
+			from fman.impl import views
+			try:
+				root = views.REGISTRY.get(views.split(location)[0]).input.root
+			except FileNotFoundError:
+				return None
+			folder = (root.rstrip('\\') + '\\' if root else '', True)
+		else:
+			folder = None
+		self._last_place = (location, folder)
+		return folder
+
 	def key(self, listing, index):
-		name = listing.name_at(index)
-		if not listing.location.startswith('file://'):
+		folder = self._place(listing)
+		if folder is None:
 			return 'provider', listing.is_dir_at(index)
+		prefix, labelled = folder
+		name = listing.display_name_at(index) if labelled else listing.name_at(index)
 		suffix = PureWindowsPath(name).suffix.lower()
 		individual = listing.is_dir_at(index) or suffix in ('.exe', '.lnk', '.ico', '.url') or not suffix
 		if individual:
-			path = (listing.location[7:].rstrip('/') + '/' + name).replace('/', '\\')
-			return path, listing.identity(index), listing.mtime_ns_at(index)
+			return prefix + name.replace('/', '\\'), listing.identity(index), listing.mtime_ns_at(index)
 		return suffix
 
 	def icon(self, listing, index, key=None):
 		attributes = listing.attributes_at(index)
 		fallback = self._folder if listing.is_dir_at(index) else self._file
-		if not listing.location.startswith('file://') or attributes & (0x400 | 0x1000 | 0x400000):
+		folder = self._place(listing)
+		if folder is None or attributes & (0x400 | 0x1000 | 0x400000):
 			return fallback
 		if key is None:
 			key = self.key(listing, index)
+		if folder[1] and not isinstance(key, str) and listing.mtime_ns_at(index) is None:
+			# A result's row whose metadata is not read yet: its attributes may still say it is
+			# a link, a cloud placeholder or offline. Its own icon waits for them.
+			return fallback
 		if key in self._cache:
 			self._cache.move_to_end(key)
 			return self._cache[key] or fallback

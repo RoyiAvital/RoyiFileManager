@@ -2,7 +2,7 @@ from pathlib import Path
 from stat import FILE_ATTRIBUTE_HIDDEN
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from search_file_fuzzy import SearchFilesInCurrentFolder, SearchFilesRecursively, \
 	_get_settings
@@ -875,6 +875,52 @@ class ToggleMetadataTest(TestCase):
 					status.assert_called_once_with(message, timeout_secs=5)
 
 
+class ResultIndexTest(TestCase):
+	"""Ctrl+F and Ctrl+Shift+F in a search result (Done/FSPaneArch007.md, part 6)."""
+	def test_rows_by_their_labels_then_the_files_of_outermost_folder_rows(self):
+		from fman.listing import Listing
+		from search_file_fuzzy.indexer import index_result
+		with TemporaryDirectory() as directory:
+			root = Path(directory)
+			for path in ('docs/x.txt', 'docs/sub/y.txt', 'linked/z.txt'):
+				(root / path).parent.mkdir(parents=True, exist_ok=True)
+				(root / path).write_bytes(b'')
+			labels = ('a.cpp', 'src\\b.cpp', 'src\\b.cpp', 'docs', 'docs\\sub', 'docs\\x.txt', 'linked', 'note.lnk')
+			keys = ('a.cpp', 'src|b.cpp:3', 'src|b.cpp:9', 'docs', 'docs|sub', 'docs|x.txt', 'linked', 'note.lnk')
+			# A link row is listed, hidden ones too (attribute 2): the result's search chose them.
+			listing = Listing.create('view://1', keys, labels=labels,
+				is_dir=(False, False, False, True, True, False, True, False), attributes=(2, 0, 0, 0, 0, 0, 0x400, 0x400))
+			rows = index_result(listing, str(root))
+			self.assertEqual(['a.cpp', 'src\\b.cpp', 'docs\\x.txt', 'note.lnk'], [entry.relative_path for entry in rows.entries])
+			self.assertEqual('view://1/src|b.cpp:3', rows.entries[1].url)
+			self.assertEqual('b.cpp', rows.entries[1].name)
+			# docs is walked once, docs\sub inside it; its x.txt is a row already; linked is a link.
+			deep = index_result(listing, str(root), recursive=True)
+			self.assertEqual(['a.cpp', 'src\\b.cpp', 'docs\\x.txt', 'note.lnk', 'docs\\sub\\y.txt'],
+				[entry.relative_path for entry in deep.entries])
+			self.assertEqual(as_url(str(root / 'docs' / 'sub' / 'y.txt')), deep.entries[-1].url)
+			self.assertTrue(index_result(listing, str(root), recursive=True, max_entries=2).truncated)
+
+	def test_a_folder_row_gone_or_now_a_junction_is_skipped_and_the_rest_stays(self):
+		import _winapi
+		from fman.listing import Listing
+		from search_file_fuzzy.indexer import index_result
+		with TemporaryDirectory() as directory:
+			root = Path(directory)
+			for path in ('docs/x.txt', 'outside/outside-only.txt'):
+				(root / path).parent.mkdir(parents=True, exist_ok=True)
+				(root / path).write_bytes(b'')
+			# swapped was a folder when the search listed it; it is a junction to outside now.
+			_winapi.CreateJunction(str(root / 'outside'), str(root / 'swapped'))
+			try:
+				listing = Listing.create('view://1', ('gone', 'swapped', 'docs'), is_dir=(True, True, True))
+				rows = index_result(listing, str(root), recursive=True)
+			finally:
+				os.rmdir(root / 'swapped')
+			self.assertEqual(['docs\\x.txt'], [entry.relative_path for entry in rows.entries])
+			self.assertEqual(2, rows.skipped)
+
+
 class MetadataCommandTest(TestCase):
 	def setUp(self):
 		import search_file_fuzzy
@@ -930,16 +976,17 @@ class MetadataCommandTest(TestCase):
 			self.pane.on_path_changed.return_value.assert_called()
 			self.pane.on_closed.return_value.assert_called()
 
-	def test_disabled_override_creates_no_task_subscriptions_or_formatting(self):
+	def test_disabled_override_creates_no_task_or_formatting(self):
 		with patch('search_file_fuzzy.describe_metadata', side_effect=AssertionError('Formatting')):
 			def show(get_items, query=''):
 				self.assertEqual([''], [item.description for item in get_items('')])
 			self.plugin.show_quicksearch.side_effect = show
 			SearchFilesInCurrentFolder(self.pane)(metadata=False)
 		self.plugin.submit_task.assert_not_called()
-		self.pane.on_path_changed.assert_not_called()
-		self.pane.on_closed.assert_not_called()
-		self.assertNotIn('collect_metadata', self.plugin.build_index.call_args.kwargs)
+		self.assertFalse(self.plugin.build_index.call_args.kwargs['collect_metadata'])
+		# Leaving the pane cancels the search with metadata off too (Done/FSPaneArch007.md, part 6).
+		self.pane.on_path_changed.return_value.assert_called()
+		self.pane.on_closed.return_value.assert_called()
 
 	def test_cancel_or_stale_index_never_opens_picker(self):
 		from fman import Task
@@ -1114,7 +1161,7 @@ class SearchCommandTest(TestCase):
 				pane.get_path.return_value = 'file:///root'
 				command(pane)()
 				build_index_mock.assert_called_once_with('file:///root', recursive=recursive,
-					max_entries=50000, include_hidden=False)
+					max_entries=50000, include_hidden=False, collect_metadata=False, check_canceled=ANY)
 				pane.run_command.assert_not_called()
 
 	@patch('search_file_fuzzy.clear_status_message')

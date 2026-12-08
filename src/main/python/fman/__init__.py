@@ -191,6 +191,11 @@ class DirectoryPane:
 	# TODO: Rename to get_location()
 	def get_path(self):
 		return self._widget.get_location()
+	def _target_location(self):
+		"""Where the pane goes while a navigation loads, else get_path(): Go Up starts there."""
+		return self._widget.get_target_location()
+	def _navigation_stamp(self):
+		return self._widget.navigation_stamp()
 	def get_listing(self):
 		return self._widget.get_listing()
 	def get_location_info(self) -> LocationInfo | None:

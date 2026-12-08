@@ -1,6 +1,7 @@
+from collections import deque
 from contextlib import contextmanager, nullcontext
 from fman.impl.plugins.plugin import ReportExceptions
-from threading import Thread, get_ident
+from threading import Lock, Thread, get_ident
 from weakref import WeakKeyDictionary
 
 import re
@@ -85,6 +86,7 @@ class PaneCommandRegistry(CommandRegistry):
 		self._callback = callback
 		self._command_classes = {}
 		self._command_instances = WeakKeyDictionary()
+		self._ordered = WeakKeyDictionary()
 	def register_command(self, name, cls):
 		self._command_classes[name] = cls
 	def unregister_command(self, name):
@@ -106,7 +108,21 @@ class PaneCommandRegistry(CommandRegistry):
 			# Command could not be instantiated.
 			return
 		thread_args = (command, args, pane, file_under_cursor)
+		if getattr(command, '_ordered', False) and get_ident() == self._main_thread:
+			# A key that navigates relative to where the pane is (Done/FSPaneArch007.md, part 1).
+			ordered = self._ordered.get(pane)
+			if ordered is None:
+				ordered = self._ordered[pane] = _Ordered(self._execute_ordered)
+			ordered.submit(thread_args + (pane._navigation_stamp(),))
+			return
 		self._run_outside_main_thread(self._execute_command, thread_args)
+	def _execute_ordered(self, command, args, pane, file_under_cursor, stamp):
+		from fman.impl.navigation import ordered
+		if pane._navigation_stamp() != stamp:
+			# Another navigation began after this key: the key is stale.
+			return
+		with ordered(stamp):
+			self._execute_command(command, args, pane, file_under_cursor)
 	def get_command_aliases(self, name):
 		command_class = self._command_classes[name]
 		try:
@@ -163,6 +179,34 @@ class PaneCommandRegistry(CommandRegistry):
 def _get_category(command):
 	category = getattr(command, 'category', '')
 	return category.strip() if isinstance(category, str) else ''
+
+class _Ordered:
+	"""A pane's ordered keys: one at a time, in the order Qt dispatched them, on one thread,
+	which ends when none is left."""
+	def __init__(self, execute):
+		self._execute = execute
+		self._lock = Lock()
+		self._pending = deque()
+		self._running = False
+	def submit(self, args):
+		with self._lock:
+			self._pending.append(args)
+			if self._running:
+				return
+			self._running = True
+		Thread(target=self._drain, daemon=True).start()
+	def _drain(self):
+		while True:
+			with self._lock:
+				if not self._pending:
+					self._running = False
+					return
+				args = self._pending.popleft()
+			try:
+				self._execute(*args)
+			except Exception:
+				# _execute_command reports a command's errors; this only keeps the queue going.
+				pass
 
 def _get_default_aliases(cmd_class):
 	return re.sub(r'([a-z])([A-Z])', r'\1 \2', cmd_class.__name__)\

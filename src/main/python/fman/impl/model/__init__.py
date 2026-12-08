@@ -41,6 +41,14 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		self._watched = (null_location, null_location.lower(), 0)
 		# (shown generation, navigation generation) of the latest leave (_leave).
 		self._leaving = None
+		# Navigation (Done/FSPaneArch007.md, part 1): the location the newest navigation goes
+		# to while it loads, as (generation, URL); and the count of navigations no ordered key
+		# (Go Up, Open, Back, Forward) began, which makes keys pressed before them stale.
+		self._target = None
+		self.outside_navigations = 0
+		# (generation, the last view) of an address the newest navigation made into views,
+		# until they show: a navigation that ends without showing them removes them.
+		self._address_views = None
 		self._closed = False
 		self._extra_columns = {}
 		self._default_columns = ()
@@ -61,11 +69,14 @@ class SortedFileSystemModel(QIdentityProxyModel):
 	def set_location(
 		self, url, sort_column='', ascending=True, callback=None, onerror=None, generation=None
 	):
-		"""`generation`: a navigation already begun on Qt (_leave), else a new one begins."""
-		from fman.impl.navigation import current_request
+		"""`generation`: a navigation already begun on Qt (_leave), else a new one begins. A
+		navigation of an ordered key that another navigation made stale does nothing."""
+		from fman.impl.navigation import current_request, ordered_stamp
 		request = current_request()
 		if generation is None:
-			generation = self._begin_navigation(request)
+			generation = self._begin_navigation(request, url, ordered_stamp())
+			if generation is None:
+				return
 		if request and not request.active:
 			request.cancel()
 			return
@@ -75,30 +86,78 @@ class SortedFileSystemModel(QIdentityProxyModel):
 			def onerror(*_):
 				raise
 		error_urls = {url}
-		while True:
-			try:
-				self._set_location(url, sort_column, ascending, callback, request, generation, onerror)
-				break
-			except Exception as e:
-				url = onerror(e, url)
-				if url in error_urls:
-					raise
-				error_urls.add(url)
+		try:
+			while True:
+				try:
+					self._set_location(url, sort_column, ascending, callback, request, generation, onerror)
+					break
+				except Exception as e:
+					url = onerror(e, url)
+					if url in error_urls:
+						raise
+					error_urls.add(url)
+		except BaseException:
+			self._settle_target(generation)
+			raise
 	@run_in_main_thread
-	def _begin_navigation(self, request):
+	def _begin_navigation(self, request, url=None, stamp=None):
+		"""The new navigation's generation; None when the model is closed, or when an ordered
+		key's navigation (`stamp`, see fman.impl.navigation.ordered) is stale."""
 		if self._closed:
 			if request:
 				request.cancel()
+			return None
+		if stamp is None:
+			self.outside_navigations += 1
+		elif stamp != self.outside_navigations:
 			return None
 		self._snapshot_scans.cancel()
 		if self._navigation_request and self._navigation_request is not request:
 			self._navigation_request.cancel()
 		self._navigation_request = request
+		self._drop_address_views()
 		self._location_generation += 1
+		self._target = self._location_generation, url
 		return self._location_generation
+	@run_in_main_thread
+	def _settle_target(self, generation):
+		"""The navigation of `generation` ended without showing: it has no target any more,
+		and the views of an address it made go."""
+		if self._target is not None and self._target[0] == generation:
+			self._target = None
+		self._drop_address_views(generation)
+	@run_in_main_thread
+	def _made_address_views(self, generation, url):
+		"""The navigation of `generation` made an address into views, `url` the last."""
+		self._drop_address_views()
+		self._address_views = generation, url
+		if generation != self._location_generation:
+			self._drop_address_views()
+	def _drop_address_views(self, generation=None):
+		"""Qt thread: remove the views of an address that the navigation of `generation` (any,
+		when None) made and did not show."""
+		if self._address_views is not None and generation in (None, self._address_views[0]):
+			from fman.impl.views import discard_unshown
+			url, self._address_views = self._address_views[1], None
+			discard_unshown(url)
+	def get_target_location(self):
+		"""Where the newest navigation goes while it loads, else the location shown: relative
+		navigation (Go Up) starts there (CodeReview008 F15). A navigation whose request ended
+		(it timed out, or its window closed) goes nowhere. Qt thread."""
+		target, request = self._target, self._navigation_request
+		if request is not None and not request.active:
+			return self.get_location()
+		if target is not None and target[1] and not target[1].startswith('search://'):
+			return target[1]
+		return self.get_location()
 	def _set_location(self, url, sort_column, ascending, callback, request=None, generation=None, onerror=None):
 		if self._closed:
 			return
+		if url.startswith('search://'):
+			# An address becomes its views; the pane shows the last (Done/FSPaneArch007.md, part 3).
+			from fman.impl.views import open_address
+			url = open_address(url)
+			self._made_address_views(generation, url)
 		try:
 			url_resolved = self._fs.resolve(url)
 		except FileNotFoundError:
@@ -122,6 +181,7 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		old_model = self.sourceModel()
 		if old_model:
 			if url == old_model.get_location() and request is None:
+				self._settle_target(generation)
 				callback()
 				return
 		columns = self._fs.get_columns(url)
@@ -145,6 +205,8 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		callback, request, generation, scanner, onerror):
 		if generation != self._location_generation:
 			return
+		# The navigation goes to the resolved URL (zip:// of a plain folder becomes file://).
+		self._target = generation, url
 		if request:
 			request.started = True
 		if not all(callable(getattr(column, method, None))
@@ -184,6 +246,7 @@ class SortedFileSystemModel(QIdentityProxyModel):
 			_discard(observation)
 			return
 		if error is not None:
+			self._settle_target(generation)
 			if request:
 				request.fail(error)
 			else:
@@ -219,6 +282,10 @@ class SortedFileSystemModel(QIdentityProxyModel):
 			request.cancel()
 			_discard(observation)
 			return
+		if self._address_views is not None and self._address_views[0] == generation:
+			# Shown: the address's views are the pane's now.
+			self._address_views = None
+		self._settle_target(generation)
 		self._default_columns = tuple(columns)
 		columns = self._with_extra_columns(url, columns)
 		old_model = self.sourceModel()
@@ -250,6 +317,10 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		self._connect_signals(new_model)
 		self._watched = (url, url.lower(), self._location_generation)
 		self.location_changed.emit(url)
+		if url.startswith('view://'):
+			# A search result that never ran, or whose rows expired, runs now that it shows.
+			from fman.impl.views import REGISTRY, split
+			REGISTRY.shown(split(url)[0])
 		order = Qt.AscendingOrder if ascending else Qt.DescendingOrder
 		self.sort_order_changed.emit(sort_col_index, order)
 		# Start model at the very end to ensure the above signals, in particular

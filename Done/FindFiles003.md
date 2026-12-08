@@ -2,7 +2,7 @@
 
 Status: Completed (2026-12-08): implemented and reviewed; every finding of the
 implementation reviews is fixed. The third slice of P6 of
-[FSPaneArch007](../Plan/FSPaneArch007.md), the grand plan, after
+[FSPaneArch007](../Done/FSPaneArch007.md), the grand plan, after
 [FSPaneArch006](../Done/FSPaneArch006.md). Superseded statuses: Implemented,
 ready for implementation review (2026-12-08); Initial Design,
 ready for review (2026-12-08); Planned
@@ -31,7 +31,7 @@ writes it.
 - **Why**: this design predates the Everything integration. The
   [Everything Plug-In](../Done/EverythingPlugIn001.md) (0.11.0, `Ctrl+E`) already
   sends Everything's own syntax to a resident index. In
-  [FSPaneArch007](../Plan/FSPaneArch007.md) P6, Everything becomes a step of virtual
+  [FSPaneArch007](../Done/FSPaneArch007.md) P6, Everything becomes a step of virtual
   folders: it runs on a pane's items or selection, opens its results in a pane
   and chains with other steps, like a pipe.
 - **Direction**: when resumed, revise this task into a new UI and UX for

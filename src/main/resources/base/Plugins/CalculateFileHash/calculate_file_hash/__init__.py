@@ -1,6 +1,7 @@
 from calculate_file_hash.hashing import AVAILABLE_ALGORITHMS, compute_hash, default_algorithm, settings_snapshot
 from calculate_file_hash.ui import HashController
 from fman import DirectoryPaneCommand, QuicksearchItem, Task, load_settings, save_settings, show_quicksearch, show_status_message, submit_task
+from fman.fs import resolve
 from fman.ui import settings_resource
 from threading import Lock
 from weakref import WeakKeyDictionary
@@ -14,6 +15,18 @@ _settings_lock = settings_resource(_SETTINGS_NAME).lock
 _busy_lock = Lock()
 _busy_panes = WeakKeyDictionary()
 _warned_default = False
+# Locations whose rows are local files: folders and search results.
+_ROWS = ('file://', 'view://')
+
+
+def _file_of(url):
+	"""A search result's row as its file (fman.fs.resolve); other URLs as they are."""
+	if isinstance(url, str) and url.startswith('view://'):
+		try:
+			return resolve(url)
+		except OSError:
+			return None
+	return url
 
 
 def _load_settings():
@@ -79,12 +92,14 @@ class CalculateFileHash(DirectoryPaneCommand):
 	def is_visible(self):
 		path = self.pane.get_path()
 		url = self.pane.get_file_under_cursor()
-		return isinstance(path, str) and path.startswith('file://') and isinstance(url, str) and url.startswith('file://')
+		# A search result's rows are files too (Done/FSPaneArch007.md, part 4).
+		return isinstance(path, str) and path.startswith(_ROWS) and isinstance(url, str) and url.startswith(_ROWS)
 
 	def __call__(self, algorithm=None, url=None):
 		if HashController.owner is None or not HashController.owner.active:
 			return
 		url = self.pane.get_file_under_cursor() if url is None else url
+		url = _file_of(url)
 		if not self._valid_target(url):
 			return
 		try:
@@ -161,7 +176,7 @@ class CalculateFileHashBy(CalculateFileHash):
 	def __call__(self):
 		if HashController.owner is None or not HashController.owner.active:
 			return
-		url = self.pane.get_file_under_cursor()
+		url = _file_of(self.pane.get_file_under_cursor())
 		if not self._valid_target(url):
 			return
 		try:

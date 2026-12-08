@@ -14,7 +14,7 @@ row's target is the view's root joined to it: a view's root never changes.
 
 from bisect import bisect_left, bisect_right
 from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from threading import Condition, Event, Lock, Thread, Timer, local
 from time import monotonic, perf_counter, sleep
 
@@ -39,8 +39,8 @@ MAX_ROWS = 1_000_000
 RETAINED_ROWS = 4_000_000
 # A running view no pane shows for this long stops (Ctrl+Enter's transfer happens within it).
 LEAVE_GRACE = .5
-# Publication (Done/GeneratedViews001.md): the first FIRST_ROWS rows after FIRST_PUBLISH,
-# which fill the pane at once; then at most every PUBLISH_INTERVAL, and at the end. Each
+# Publication (Done/GeneratedViews001.md): the first FIRST_ROWS rows once they are in, else
+# after FIRST_PUBLISH, which fill the pane at once; then at most every PUBLISH_INTERVAL, and at the end. Each
 # publication rebuilds the table and resets the pane's model, so a subsecond search
 # publishes twice.
 FIRST_PUBLISH = .05
@@ -70,12 +70,21 @@ READ_ONLY = 'This command works in a folder, not in a search result. In a search
 # Following changes (Done/FSPaneArch006.md): a view follows the application's own changes
 # through the journal; a change it cannot follow surely makes it stale.
 STALE = 'Changed since the search: Ctrl+R updates'
+# A result with no address (Done/FSPaneArch007.md, part 3).
+NO_ADDRESS = 'This search result has no address: a step searched selected items, or its query cannot be ' \
+	'written as an address.'
 # A changed folder reads its rows again only up to this many; more make the view stale.
 RESTAT_ROWS = 256
 # The follower's thread ends after this long without work.
 FOLLOWER_IDLE = 5.0
 
 RUNNING, COMPLETE, STOPPED, LIMITED, ERROR, EXPIRED = 'running', 'complete', 'stopped', 'limited', 'error', 'expired'
+# A view made from an address (Done/FSPaneArch007.md, part 3) that has not run yet: it runs
+# when a pane shows it.
+PENDING = 'pending'
+# A step on a view's rows says when that view, or one before it, stopped short; every later
+# step says it too.
+INPUT_LIMITED, INPUT_INCOMPLETE = 'Its input was limited: ', 'Its input was incomplete: '
 NAMES, LINES, FILES = 'names', 'lines', 'files'
 LINE_COLUMN, TEXT_COLUMN = 'fman.impl.views.Line', 'fman.impl.views.Text'
 # My Computer (Done/FindFiles003.md): the root of a view whose rows come from any drive.
@@ -110,6 +119,18 @@ class Step:
 	def label(self):
 		text = self.query.strip()
 		return '%s %s' % (TOOLS.get(self.kind, self.kind), text or '(all)')
+
+
+def build_step(kind, line, scope, state, folder='', columns=()):
+	"""The step of `kind` ('names', 'contents' or 'everything') for the query `line` with the
+	strip's toggles `state` (a dict): the Search Strip, Flat view and addresses build their
+	steps here, so a step is the same however it was made (Done/FSPaneArch007.md, part 2).
+	Everything also takes the `folder` it searches ('' for its whole database) and its
+	optional `columns`."""
+	from fman.impl.search_query import step_options
+	options = step_options(kind, line, state, folder, columns)
+	rows = NAMES if kind in ('names', 'everything') else FILES if options.get('rows') == 'files' else LINES
+	return Step(kind, line, scope, tuple(sorted(options.items())), tuple(sorted(state.items())), rows)
 
 
 class Capture:
@@ -207,6 +228,8 @@ class View:
 	stale: bool = False
 	# The folders its run searched, as prefixes (searched_prefixes): a row moved out of them leaves.
 	within: tuple = ()
+	# Reruns of later steps reading its rows: eviction keeps them meanwhile.
+	held: int = 0
 
 	@property
 	def location(self):
@@ -228,6 +251,37 @@ def unregister_generator(generator):
 
 def get_generator(kind):
 	return _generators.get(kind)
+
+
+class Outcome(NamedTuple):
+	"""How a run ended: what a step on its rows reads (Run.outcome)."""
+	status: str
+	listing: object
+	notes: tuple
+	within: tuple
+	stale: bool
+
+
+def _outcome(view):
+	"""Under the lock: the view's state, as an Outcome."""
+	return Outcome(view.status, view.listing, view.notes, view.within, view.stale)
+
+
+def _input_notes(outcome, label):
+	"""The notes of a step on the rows of the view labelled `label`, which ended as
+	`outcome`: those it passed on, and whether it was limited or incomplete itself."""
+	notes = tuple(note for note in outcome.notes if note.startswith((INPUT_LIMITED, INPUT_INCOMPLETE)))
+	if outcome.status == LIMITED:
+		notes += (INPUT_LIMITED + label,)
+	if any(note.startswith('Incomplete: ') for note in outcome.notes):
+		notes += (INPUT_INCOMPLETE + label,)
+	return notes
+
+
+def _rereads(input_):
+	"""Whether `input_` holds no items but how to read them again: a finished rerun keeps
+	that, not its items (Done/FSPaneArch007.md, Astra 3)."""
+	return input_.items == () and input_.capture is None and bool(input_.source)
 
 
 def is_view(url):
@@ -819,6 +873,12 @@ class Run:
 		self.ops, self.edits, self.stale, self.dirty = [], None, False, False
 		# The folders the generator declared it searches (Sink.within), as prefixes.
 		self.within = ()
+		# Notes on its input a rerun found (an input that was limited), shown with its own.
+		self.input_notes = ()
+		# How it ended as its view's run (Outcome, set by _finish); None while it runs, or
+		# when another run replaced it first. A step on its rows reads this, not its view,
+		# which may belong to a newer run by then.
+		self.outcome = None
 
 	def start(self):
 		Thread(target=self._execute, name='view-%d' % self.number, daemon=True).start()
@@ -883,7 +943,9 @@ class Run:
 				if (count <= published and not (self.dirty and last is not None)) or self.stopped:
 					continue
 				if last is None:
-					due, limit = now - started >= FIRST_PUBLISH, FIRST_ROWS
+					# A screen of rows shows at once; fewer wait for FIRST_PUBLISH, so a few early
+					# rows don't stand alone for a PUBLISH_INTERVAL.
+					due, limit = now - started >= FIRST_PUBLISH or count >= FIRST_ROWS, FIRST_ROWS
 				else:
 					due, limit = now - last >= PUBLISH_INTERVAL, None
 				if due:
@@ -921,6 +983,7 @@ class Run:
 			notes.append('{:,} names could not be read exactly'.format(sink.notes['unreadable']))
 		if sink.notes.get('skipped'):
 			notes.append('{:,} items skipped'.format(sink.notes['skipped']))
+		notes.extend(self.input_notes)
 		try:
 			listing = sink.snapshot(SCHEME + str(self.number)) if status != STOPPED or sink.count() else None
 		except Exception as error:
@@ -1308,11 +1371,11 @@ class Registry:
 		journal = self._journal()
 		return journal.sequence() if journal is not None else 0
 
-	def create(self, step, input_, parent, origin=('', None)):
+	def create(self, step, input_, parent, origin=('', None), status=RUNNING):
 		with self._lock:
 			number = self._next
 			self._next += 1
-			self._views[number] = View(number, step, input_, parent, origin,
+			self._views[number] = View(number, step, input_, parent, origin, status,
 				listing=_empty(SCHEME + str(number), input_.root, step))
 		return number
 
@@ -1349,8 +1412,13 @@ class Registry:
 			if generator is None:
 				raise ValueError('No %s search is installed.' % step.kind)
 			lines = step.rows == LINES
-			run = view.run = Run(self, number, lambda run: run.generate(generator,
-				Request(input_.root, dict(step.options), input_.item_list(run.check)), lines))
+			if _rereads(input_):
+				# Edit search on a rerun result: its input's rows are read again, as they are now.
+				body = lambda run: self._rerun_chain(run, number, False, generator)
+			else:
+				body = lambda run: run.generate(generator,
+					Request(input_.root, dict(step.options), input_.item_list(run.check)), lines)
+			run = view.run = Run(self, number, body)
 			run.within = input_.within
 			view.status, view.notes, view.stale = RUNNING, (), False
 		if previous is not None:
@@ -1374,65 +1442,114 @@ class Registry:
 		run.start()
 		return run
 
-	def _rerun_chain(self, run, number):
+	def shown(self, number):
+		"""A pane shows view `number`: one that never ran (made from an address) or whose
+		rows expired runs its chain now (Done/FSPaneArch007.md, part 3)."""
+		with self._lock:
+			view = self._views.get(number)
+			due = view is not None and view.run is None and view.status in (PENDING, EXPIRED)
+		if due:
+			self.rerun(number)
+
+	def _rerun_chain(self, run, number, rerun_input=True, generator=None):
+		"""Run view `number`'s step on its input read now: a view it reads reruns first,
+		unless `rerun_input` is off and that view has finished rows to read."""
 		view = self.get(number)
 		input_ = view.input
 		if input_.searches_items:
-			input_ = self._recapture(run, input_)
+			input_, failure, notes = self._recapture(run, input_, rerun_input)
 			with self._lock:
-				view.input = input_
-			if not input_.items:
-				self._finish(run, _empty(view.location, input_.root, view.step), ERROR, ('No items to search',))
+				if view.run is run:
+					# The view keeps how to read its items again, not the items: a result
+					# visited again and again would keep a list each time (Astra 3).
+					view.input = replace(input_, items=())
+			if failure:
+				self._finish(run, _empty(view.location, input_.root, view.step), ERROR, (failure,))
 				return
-		generator = get_generator(view.step.kind)
+			if not input_.items:
+				# Its input found nothing: so does this step, which is no error.
+				self._finish(run, _empty(view.location, input_.root, view.step), COMPLETE,
+					notes + ('No items to search',))
+				return
+			run.input_notes = notes
+		generator = generator or get_generator(view.step.kind)
 		if generator is None:
 			self._finish(run, None, ERROR, ('No %s search is installed.' % view.step.kind,))
 			return
 		run.within = input_.within
 		run.generate(generator, Request(input_.root, dict(view.step.options), input_.items), view.step.rows == LINES)
 
-	def _recapture(self, run, input_):
-		"""The items of `input_.source` now: a view reruns first; shown items reapply the
-		recorded Filter Bar text (and hidden-files setting), selected ones keep their keys."""
+	def _recapture(self, run, input_, rerun=True):
+		"""(the input with the items of `input_.source` now, why it cannot run or '', notes):
+		a view reruns first (or, without `rerun`, gives its finished rows when it has them),
+		and a step on its rows fails when that run fails, stops or is replaced; shown items
+		reapply the recorded Filter Bar text (and hidden-files setting), selected ones keep
+		their keys. The view's rows are held until they are read."""
 		from fman.impl.filter_pattern import compile_filter
 		source = input_.source
-		if is_view(source):
-			parent = split(source)[0]
-			parent_view = self.get(parent)
-			inner = Run(self, parent, lambda inner: self._rerun_chain(inner, parent))
-			with self._lock:
-				previous, parent_view.run = parent_view.run, inner
-				parent_view.status, parent_view.notes, parent_view.stale = RUNNING, (), False
-			if previous is not None:
-				previous.stop()
-			self._update_subscription()
-			self._notify(parent)
-			inner.start()
-			while not inner.finished.wait(.05):
-				if run.stopped:
+		notes, parent_view = (), None
+		try:
+			if is_view(source):
+				parent_view = self.get(split(source)[0])
+				with self._lock:
+					parent_view.held += 1
+					ready = not rerun and parent_view.run is None and parent_view.listing is not None and \
+						parent_view.status not in (PENDING, EXPIRED)
+					outcome = _outcome(parent_view) if ready else None
+				if outcome is None:
+					outcome = self._rerun_input(run, parent_view)
+				label = parent_view.step.label
+				# The run it waited for: a run another one replaced first counts as stopped.
+				if outcome is None or outcome.status in (ERROR, STOPPED) or outcome.stale:
+					failed = outcome is not None and outcome.status == ERROR
+					return input_, 'Its input %s: %s' % ('failed' if failed else 'stopped', label), ()
+				notes = _input_notes(outcome, label)
+				# The folders the parent searched this time: the database's may have changed.
+				listing, within = outcome.listing, outcome.within
+			else:
+				listing = self._scan_folder(source, run.check) if self._scan_folder else _scan_folder(source, run.check)
+				within = input_.within
+			run.check()
+			keys = input_.selected_keys()
+			if listing is None:
+				return Input(input_.root, (), input_.source, input_.filter_text, input_.hidden_shown, keys,
+					within=within), '', notes
+			order = range(len(listing))
+			if keys is not None:
+				entries = [index for index in (listing.index_of(key) for key in keys) if index >= 0]
+			else:
+				entries = list(order)
+				if not input_.hidden_shown and not is_view(source):
+					entries = list(listing._without_attributes(entries, 2))
+				if input_.filter_text:
+					entries = list(listing._matching(entries, compile_filter(input_.filter_text).program, run.check))
+			return Input(input_.root, items_of(listing, entries, input_.root, run.check), input_.source,
+				input_.filter_text, input_.hidden_shown, keys, within=within), '', notes
+		finally:
+			if parent_view is not None:
+				with self._lock:
+					parent_view.held -= 1
+
+	def _rerun_input(self, run, view):
+		"""Rerun `view`, which the step of `run` reads, and wait for it: its Outcome, None
+		when another run replaced it first. Stopping `run` stops it, unless a pane shows it."""
+		number = view.number
+		inner = Run(self, number, lambda inner: self._rerun_chain(inner, number))
+		with self._lock:
+			previous, view.run = view.run, inner
+			view.status, view.notes, view.stale = RUNNING, (), False
+		if previous is not None:
+			previous.stop()
+		self._update_subscription()
+		self._notify(number)
+		inner.start()
+		while not inner.finished.wait(.05):
+			if run.stopped:
+				# Its input goes on when a pane shows it.
+				if not view.watched:
 					inner.stop()
-					run.check()
-			listing = self.listing(parent)
-			# The folders the parent searched this time: the database's may have changed.
-			within = parent_view.within
-		else:
-			listing = self._scan_folder(source, run.check) if self._scan_folder else _scan_folder(source, run.check)
-			within = input_.within
-		run.check()
-		keys = input_.selected_keys()
-		if listing is None:
-			return Input(input_.root, (), input_.source, input_.filter_text, input_.hidden_shown, keys, within=within)
-		order = range(len(listing))
-		if keys is not None:
-			entries = [index for index in (listing.index_of(key) for key in keys) if index >= 0]
-		else:
-			entries = list(order)
-			if not input_.hidden_shown and not is_view(source):
-				entries = list(listing._without_attributes(entries, 2))
-			if input_.filter_text:
-				entries = list(listing._matching(entries, compile_filter(input_.filter_text).program, run.check))
-		return Input(input_.root, items_of(listing, entries, input_.root, run.check), input_.source,
-			input_.filter_text, input_.hidden_shown, keys, within=within)
+				run.check()
+		return inner.outcome
 
 	def stop(self, number):
 		with self._lock:
@@ -1498,6 +1615,7 @@ class Registry:
 				view.listing, view.through, view.within = listing, through, run.within
 			view.status, view.notes = status, notes
 			view.run = None
+			run.outcome = _outcome(view)
 			behind = self._behind(view)
 		self._update_subscription()
 		self._notify(run.number)
@@ -1704,7 +1822,7 @@ class Registry:
 			for view in sorted(self._views.values(), key=lambda view: view.number):
 				if total <= RETAINED_ROWS:
 					break
-				if view.watched or view.run is not None or view.listing is None or not len(view.listing):
+				if view.watched or view.held or view.run is not None or view.listing is None or not len(view.listing):
 					continue
 				key = id(view.listing)
 				holders[key] -= 1
@@ -1800,6 +1918,19 @@ def target(url):
 	return _target(view, listing, index)
 
 
+def folder_targets(listing):
+	"""For a search result's `listing`: a function from a row to its target URL; None when
+	its view is gone (the Size column reads folder sizes by them, Done/FSPaneArch007.md,
+	part 5)."""
+	try:
+		view = REGISTRY.get(split(listing.location)[0])
+	except FileNotFoundError:
+		return None
+	root = view.input.root
+	prefix = _root_prefix(root)
+	return lambda index: _target_url(prefix, root, listing.display_name_at(index))
+
+
 def _target(view, listing, index, prefix=None):
 	label = listing.display_name_at(index)
 	return _target_url(prefix or _root_prefix(view.input.root), view.input.root, label)
@@ -1839,10 +1970,11 @@ def changed(url, kind):
 	return None
 
 
-def targets(urls):
+def targets(urls, listing=None):
 	"""The target file URLs of `urls`, each once, in order; rows that no longer exist are
-	left out. Each view's listing is read once, so its rows come from one publication."""
-	return [url for url, kind in _chosen_targets(urls)]
+	left out. Rows resolve in `listing`, the one the pane shows, when it is their view's
+	(Done/FSPaneArch007.md, part 4), else in their view's latest, each read once."""
+	return [url for url, kind in _chosen_targets(urls, listing)]
 
 
 def _chosen_targets(urls, listing=None):
@@ -1978,31 +2110,163 @@ def is_pending(url):
 
 
 def describe(url):
-	"""The breadcrumbs of a view, `C:\\src › fd *.cpp › rg TODO`, with its status."""
-	crumbs, current = [], url
-	status = ''
-	while is_view(current):
-		try:
-			view = REGISTRY.get(split(current)[0])
-		except FileNotFoundError:
-			break
-		label = view.step.label
-		if current != url and view.status not in (COMPLETE, RUNNING):
+	"""The chain of a view as its address reads (Done/FSPaneArch007.md, part 3), with its
+	status: `C:\\src › fd *.cpp › [test] rg TODO`; a step on selected items reads
+	`[3 selected] rg TODO`."""
+	try:
+		source, chain = _chain(split(url)[0])
+	except FileNotFoundError:
+		return url
+	crumbs = ['My Computer' if source == MY_COMPUTER else source]
+	for view in chain:
+		input_, label = view.input, view.step.label
+		selected = _selected_count(input_)
+		if selected is not None:
+			label = '[{:,} selected] {}'.format(selected, label)
+		elif input_.searches_items and (input_.filter_text or view is chain[0]):
+			hidden = '(hidden)' if view is chain[0] and input_.hidden_shown else ''
+			label = '[%s]%s %s' % (input_.filter_text, hidden, label)
+		if view is not chain[-1] and view.status not in (COMPLETE, RUNNING):
 			label += ' (%s)' % view.status
 		crumbs.append(label)
-		if current == url:
-			status = status_text(view)
-		current = view.parent
-	if not is_view(current) and current:
-		if current == COMPUTER_URL:
-			crumbs.append('My Computer')
-		else:
-			try:
-				crumbs.append(as_human_readable(current))
-			except ValueError:
-				crumbs.append(current)
-	text = ' \u203a '.join(reversed(crumbs))
+	status = status_text(chain[-1])
+	text = ' \u203a '.join(crumbs)
 	return text + (' \u00b7 ' + status if status else '')
+
+
+def _chain(number):
+	"""(the folder the chain of view `number` starts from, '' for My Computer; its views,
+	first to last), from what each step searched: a step on shown or selected items
+	continues at its input's source (Done/FSPaneArch007.md, part 3), never at its parent,
+	where Backspace goes. FileNotFoundError when a view of it is gone."""
+	chain = [REGISTRY.get(number)]
+	while chain[-1].input.searches_items and is_view(chain[-1].input.source):
+		chain.append(REGISTRY.get(split(chain[-1].input.source)[0]))
+	chain.reverse()
+	first = chain[0]
+	if first.step.kind == 'everything':
+		source = dict(first.step.options).get('folder') or MY_COMPUTER
+	elif first.input.searches_items and first.input.source:
+		source = as_human_readable(first.input.source)
+	else:
+		source = first.input.root
+	return source, chain
+
+
+def _selected_count(input_):
+	"""The count of selected items a step searched, else None; without listing their keys."""
+	if input_.keys is not None:
+		return len(input_.keys)
+	if input_.capture is not None and input_.capture.selected:
+		return len(input_.capture.entries)
+	return None
+
+
+def address_of(url):
+	"""The address of view `url` (search://...), or None: a step on selected items, a line
+	with a space at an end, or a chain whose text reads back as another has none
+	(Done/FSPaneArch007.md, part 3)."""
+	from fman.impl import address
+	try:
+		source, chain = _chain(split(url)[0])
+	except FileNotFoundError:
+		return None
+	stages = []
+	for index, view in enumerate(chain):
+		step, input_ = view.step, view.input
+		tool = address.TOOLS.get(step.kind)
+		if tool is None or _selected_count(input_) is not None or step.query != step.query.strip():
+			return None
+		shown = input_.searches_items
+		if shown and not input_.source:
+			return None
+		try:
+			options = address.options_of(tool, dict(step.state))
+		except ValueError:
+			return None
+		stages.append(address.Stage(tool, step.query, options, shown, input_.filter_text if shown else '',
+			bool(shown and index == 0 and input_.hidden_shown)))
+	recipe = address.Address(source, tuple(stages))
+	try:
+		text = address.write(recipe)
+		if address.parse(text) != recipe:
+			return None
+	except ValueError:
+		return None
+	# The address rebuilds the steps that ran: not a step a plug-in made with other options.
+	# Without reading settings: Everything's columns, which a comparison leaves out, are read
+	# by visiting an address only (Astra 6).
+	for view, stage in zip(chain, recipe.stages):
+		rebuilt = _rebuilt_step(stage, source, 'folder', ())
+		if (rebuilt.kind, rebuilt.query, rebuilt.rows, _comparable(rebuilt.options)) != \
+				(view.step.kind, view.step.query, view.step.rows, _comparable(view.step.options)):
+			return None
+	return address.SCHEME + text
+
+
+def _comparable(options):
+	# Everything's optional columns are display settings, read when a step is made.
+	return tuple(pair for pair in options if pair[0] != 'columns')
+
+
+def _rebuilt_step(stage, source, scope, columns=None):
+	"""The step of an address's `stage`; Everything's optional `columns` are read from its
+	settings unless given."""
+	if columns is None:
+		generator = get_generator(stage.kind)
+		columns = generator.columns() if stage.kind == 'everything' and generator is not None else ()
+	return build_step(stage.kind, stage.line, scope, stage.state(), source if stage.kind == 'everything' else '',
+		columns)
+
+
+def check_address(url):
+	"""The Address of `url`, a search:// URL; ValueError with the reason when it cannot be
+	read or one of its searches is not installed."""
+	from fman.impl import address
+	recipe = address.parse(address.text_of(url))
+	for stage in recipe.stages:
+		if get_generator(stage.kind) is None:
+			raise ValueError('The search %s of this address is not installed.' % stage.tool)
+	return recipe
+
+
+def open_address(url):
+	"""The location of the last view of the address `url` (search://...): one view per step,
+	each the parent of the next with its filter as the origin Go Up restores, kept and
+	pending. A pane that shows one runs its chain (Registry.shown). Raises ValueError, as
+	check_address does."""
+	recipe = check_address(url)
+	source, previous = recipe.source, None
+	for stage in recipe.stages:
+		if previous is None:
+			parent = as_url(source) if source else COMPUTER_URL
+			if stage.kind == 'everything':
+				scope, input_ = ('folder' if source else 'computer'), Input(MY_COMPUTER)
+			elif stage.shown:
+				scope, input_ = 'shown', Input(source, (), as_url(source), stage.filter, stage.hidden)
+			else:
+				scope, input_ = 'folder', Input(source)
+		else:
+			parent, scope = SCHEME + str(previous), 'shown'
+			input_ = Input(REGISTRY.get(previous).input.root, (), parent, stage.filter, False)
+		number = REGISTRY.create(_rebuilt_step(stage, source, scope), input_, parent, (stage.filter, None), PENDING)
+		REGISTRY.keep(number)
+		previous = number
+	return SCHEME + str(previous)
+
+
+def discard_unshown(url):
+	"""Forget the views an address made (open_address; `url`, the last) for a navigation
+	that did not show them: they never ran, and nothing else leads to them."""
+	try:
+		source, chain = _chain(split(url)[0])
+	except FileNotFoundError:
+		return
+	for view in chain:
+		# A pending view never ran, so no pane shows it; a scan still watching it lets go of
+		# it later, and remove then forgets it.
+		if view.status == PENDING and view.run is None:
+			REGISTRY.remove(view.number)
 
 
 def status_title(view):
@@ -2108,6 +2372,31 @@ class ViewFileSystem(FileSystem):
 		number, key = split(path)
 		if not key:
 			self._registry.unwatch(number)
+
+
+class SearchFileSystem(FileSystem):
+	"""`search://<address>` (Done/FSPaneArch007.md, part 3): an address, which a pane turns
+	into views when it navigates to it (SortedFileSystemModel._set_location). Here it is
+	only read: checking an address runs no search."""
+
+	scheme = 'search://'
+
+	def exists(self, path):
+		try:
+			check_address(self.scheme + path)
+		except ValueError:
+			return False
+		return True
+
+	def is_dir(self, existing_path):
+		try:
+			check_address(self.scheme + existing_path)
+		except ValueError as error:
+			raise FileNotFoundError(str(error)) from None
+		return True
+
+	def resolve(self, path):
+		return self.scheme + path
 
 
 class Line(Column):

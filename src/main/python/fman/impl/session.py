@@ -110,7 +110,9 @@ class SessionManager:
 		callback = None
 		home_dir = as_url(expanduser('~'))
 		try:
-			if self._exists_and_is_dir(url):
+			if not cmdline and self._visit_address(pane, pane_info.get('address')):
+				location = None
+			elif self._exists_and_is_dir(url):
 				location = url
 			elif self._fs.exists(url):
 				location = dirname(url)
@@ -122,7 +124,8 @@ class SessionManager:
 			else:
 				location = get_existing_pardir(url, self._exists_and_is_dir) \
 						   or home_dir
-			pane.set_path(location, callback)
+			if location is not None:
+				pane.set_path(location, callback)
 		except Exception:
 			msg = 'Could not load folder %s.' % \
 			      (cmdline or as_human_readable(url))
@@ -154,6 +157,21 @@ class SessionManager:
 			return self._fs.is_dir(url)
 		except FileNotFoundError:
 			return False
+	def _visit_address(self, pane, url):
+		"""Run a search result's saved address (Done/FSPaneArch007.md, part 3) when it reads,
+		its searches are installed and its folder exists; False to restore the folder."""
+		from fman.impl.address import is_address
+		from fman.impl.views import check_address
+		if not is_address(url):
+			return False
+		try:
+			recipe = check_address(url)
+			if recipe.source and not self._exists_and_is_dir(as_url(recipe.source)):
+				return False
+		except (ValueError, OSError):
+			return False
+		pane.set_path(url)
+		return True
 	def reset_window_geometry(self, window):
 		self._window_geometry_reset = True
 		self._settings.pop('window_geometry', None)
@@ -179,16 +197,22 @@ class SessionManager:
 				self._save_failure_reported = True
 				self._error_handler.report('Session state could not be saved: %s' % error, exc=False)
 	def _read_pane_settings(self, pane):
-		from fman.impl.views import is_view, root_folder
+		from fman.impl.views import address_of, is_view, root_folder
 		location = pane.get_location()
+		address = None
 		if is_view(location):
-			# Search results live for the session: restore the folder they searched.
+			# Search results live for the session: restore their address, else the folder
+			# they searched (Done/FSPaneArch007.md, part 3). Older versions read the folder.
+			address = address_of(location)
 			location = root_folder(location) or 'null://'
-		return {
+		result = {
 			'location': location,
 			'col_widths': pane.get_default_column_widths(),
 			'column_widths_by_name': pane.get_column_widths_by_name()
 		}
+		if address:
+			result['address'] = address
+		return result
 
 def _encode(bytes_):
 	return b64encode(bytes_).decode('ascii')

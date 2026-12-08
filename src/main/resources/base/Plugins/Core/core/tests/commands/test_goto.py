@@ -27,6 +27,20 @@ class ShrinkVisiblePathsTest(TestCase):
 		_shrink_visited_paths(vps, 3)
 		self.assertEqual({'c': 1, 'd': 1, 'e': 2}, vps)
 
+class GoToAddressTest(TestCase):
+	"""Go To takes a search result's address (Done/FSPaneArch007.md, part 3)."""
+	def test_an_address_is_opened_without_suggestions_or_existence_checks(self):
+		from core.commands.goto import GoTo
+		from unittest.mock import Mock, patch
+		suggest = SuggestLocations({'C:\\src': 1}, Mock(isdir=Mock(side_effect=AssertionError('No probing'))))
+		self.assertEqual([], suggest('C:\\src > fd x'))
+		pane = Mock()
+		with patch('core.commands.goto.show_quicksearch', return_value=('C:\\src > rg a b ', None)), \
+				patch('core.commands.goto.load_json', return_value={'C:\\x': 1, 'C:\\y': 1, 'C:\\z': 1}), \
+				patch('core.commands.goto.exists', side_effect=AssertionError('No existence check')):
+			GoTo(pane)()
+		pane.run_command.assert_called_once_with('open_directory', {'url': 'search://C:\\src > rg a b'})
+
 class SuggestLocationsTest(TestCase):
 
 	class StubLocalFileSystem:

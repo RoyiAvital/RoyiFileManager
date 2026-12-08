@@ -1,7 +1,23 @@
-from fman.impl.search_query import CONTENTS, NAMES, case_variants, names_pattern, parse, set_token
+from fman.impl.search_query import CONTENTS, EVERYTHING, NAMES, case_variants, names_pattern, parse, set_token, \
+	step_options
 from unittest import TestCase
 
 import re
+
+
+class StepOptionsTest(TestCase):
+	"""One builder for the strip, Flat view and addresses (Done/FSPaneArch007.md, part 2)."""
+	def test_the_toggles_then_the_tokens(self):
+		state = {'mode': 'glob', 'case': 'smart', 'recursive': True, 'hidden': False, 'ignore': True, 'links': False}
+		self.assertEqual({'mode': 'glob', 'case': 'smart', 'recursive': True, 'pattern': 'img', 'hidden': True,
+			'ignore': True, 'links': False, 'type': 'f', 'ext': ('jpg',)},
+			step_options(NAMES, 'img hidden:on ext:jpg', state))
+		state = {'mode': 'literal', 'case': 'smart', 'recursive': False, 'rows': 'lines'}
+		self.assertEqual({'mode': 'literal', 'case': 'smart', 'recursive': False, 'pattern': 'TODO', 'rows': 'files'},
+			step_options(CONTENTS, 'TODO rows:files', state))
+		state = {'match_case': True, 'whole_words': False, 'match_path': False, 'regex': False}
+		self.assertEqual(dict(state, query=' a ', folder='C:\\src', columns=('created',)),
+			step_options(EVERYTHING, ' a ', state, 'C:\\src', ['created']))
 
 
 class ParseTest(TestCase):

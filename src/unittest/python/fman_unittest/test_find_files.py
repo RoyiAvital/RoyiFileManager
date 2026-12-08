@@ -333,3 +333,23 @@ class FlatViewTest(TestCase):
 			FlatView(pane)()
 		alert.assert_called_once()
 		open_view.assert_not_called()
+
+	def test_flat_view_lists_every_file_and_hidden_ones_as_the_pane_shows_them(self):
+		from fman.impl import views
+		from search_names import FlatView
+		from search_names.generator import arguments
+		from unittest.mock import Mock
+		pane = Mock()
+		pane.get_path.return_value = 'file://C:/src'
+		for hidden in (False, True):
+			with self.subTest(hidden=hidden):
+				pane._widget._hidden_files_shown = hidden
+				with patch('search_names.open_view') as open_view:
+					FlatView(pane)()
+				step, input_ = open_view.call_args.args[1:]
+				self.assertEqual(('names', '', views.NAMES), (step.kind, step.query, step.rows))
+				self.assertEqual('C:\\src', input_.root)
+				args = arguments(dict(step.options), '', 'glob', False, 'fd.exe')
+				self.assertIn('--no-ignore', args)
+				self.assertIn('--hidden' if hidden else '--no-hidden', args)
+				self.assertIn('--type=f', args)

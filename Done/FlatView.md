@@ -1,7 +1,13 @@
 # Flat View
 
-Status (2026-12-07): to be absorbed by
-[FSPaneArch005: Generated Views](../Done/FSPaneArch005.md), where a flat view is Find
+Status: Completed (2026-12-08), superseded by
+[FSPaneArch005: Generated Views](FSPaneArch005.md) and
+[FSPaneArch007](FSPaneArch007.md) (part 2). **Flat view** in Command Center is a Find
+Files (`fd`) step with no pattern, shown as a search result: every file below the
+folder, what ignore files exclude too, and hidden entries when the pane shows them.
+Its address is `C:\src > fd(ignore:off)`. The design below is kept as the record; it
+was not implemented as written. Superseded status (2026-12-07): to be absorbed by
+FSPaneArch005: Generated Views, where a flat view is Find
 Files (`fd`) with no pattern, opened as a view in the pane. This document stays
 until that design is approved; its feature-parity and settings notes are input
 to it.

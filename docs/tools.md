@@ -288,7 +288,7 @@ result you open, copy and search again.
 
 - Match names as the Pane Filter does: `report`, `*.pdf$`, `^test_`.
 - Narrow by extension, size, date and type: `ext:log size:>100m mod:<30d`.
-- Toggle subfolders, hidden entries, `.gitignore` and symbolic links.
+- Toggle subfolders, hidden entries, ignore files and symbolic links.
 - Sort, filter and copy the result as a folder.
 
 See the [syntax, tokens and examples](search.md#find-files-fd). The panel form
@@ -540,6 +540,8 @@ calculate all listed directories, not only the chosen ones.
 - `+` marks a total that reached the file limit. `?` marks an error.
 - Press ++ctrl+f4++ to sort by directory size.
 - Press ++ctrl+shift+enter++ for a one-time total of the selected folders.
+- Folder rows of a [search result](search.md#search-results) show their sizes too,
+  once the search has finished.
 - The setting is kept across restarts. Links and junctions are not followed.
 
 See [Directory Size usage](https://github.com/RoyiAvital/RoyiFileManager/blob/main/src/main/resources/base/Plugins/Core/README.md#directory-sizes).

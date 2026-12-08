@@ -8,7 +8,7 @@ instead of the complete build test suite.
 
 ## Scope
 
-Update `AGENTS.md` and `Plan/FlatView.md`. Preserve existing implementation and
+Update `AGENTS.md` and `Done/FlatView.md`. Preserve existing implementation and
 historical validation records. Do not change runtime code or key bindings.
 
 ## Design

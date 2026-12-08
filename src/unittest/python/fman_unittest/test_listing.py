@@ -675,7 +675,8 @@ class SnapshotJobsTest(TestCase):
 		from unittest.mock import Mock, patch
 		from fman.impl.model.listing_icons import ListingIcons
 		icons = SimpleNamespace(_folder=None, _file=None, _cache={}, _pending=OrderedDict(),
-			_inflight=set(), _lock=Lock(), _closed=False, _running=False, key=Mock(return_value='.txt'), _run=Mock())
+			_inflight=set(), _lock=Lock(), _closed=False, _running=False, key=Mock(return_value='.txt'), _run=Mock(),
+			_place=Mock(return_value=('C:\\root\\', False)))
 		listing = SimpleNamespace(location='file://C:/root', attributes_at=lambda index: 0, is_dir_at=lambda index: False)
 		with patch('fman.impl.model.listing_icons.Thread') as thread:
 			thread.return_value.start.side_effect = [RuntimeError('start failed'), None]

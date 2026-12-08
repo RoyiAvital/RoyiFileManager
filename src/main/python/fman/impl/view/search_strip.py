@@ -35,7 +35,9 @@ RECENT = 20
 KINDS = (NAMES, CONTENTS, EVERYTHING)
 KIND_NAMES = {NAMES: 'Names', CONTENTS: 'Contents', EVERYTHING: 'Everything'}
 # Names and Everything run as you type; Contents too on items, and on Enter only for a folder.
-DELAYS = {NAMES: 150, CONTENTS: 400, EVERYTHING: 150}
+# 50 ms after a key: a typed burst at 90 ms a letter keeps the Qt thread's pauses at 10-15 ms
+# (Done/FSPaneArch007.md, Fable's responsiveness review); rg reads files, so it waits longer.
+DELAYS = {NAMES: 50, CONTENTS: 400, EVERYTHING: 50}
 DEFAULTS = {
 	NAMES: {'mode': 'glob', 'case': 'smart', 'recursive': True, 'hidden': False, 'ignore': True, 'links': False},
 	CONTENTS: {'mode': 'literal', 'case': 'smart', 'recursive': True, 'rows': 'lines'},
@@ -51,7 +53,7 @@ CASE_TEXT = {'smart': 'Aa smart', 'sensitive': 'Aa', 'insensitive': 'aA'}
 TOGGLES = {
 	NAMES: (('recursive', 'depth', 'folder-tree', 'Subfolders', Qt.Key_S),
 		('hidden', 'hidden', 'eye', 'Hidden entries', Qt.Key_H),
-		('ignore', 'ignore', 'git-branch', 'Honor .gitignore', Qt.Key_G),
+		('ignore', 'ignore', 'git-branch', 'Honor ignore files', Qt.Key_G),
 		('links', 'links', 'link', 'Follow symbolic links', Qt.Key_L)),
 	CONTENTS: (('recursive', 'depth', 'folder-tree', 'Subfolders', Qt.Key_S),),
 	EVERYTHING: (),
@@ -317,9 +319,10 @@ SHEET_HELP = {
 	'recursive': ('Off searches this folder only', 'depth:1',
 		(('on', 'the folder and its subfolders'), ('off', 'this folder only, as `depth:1`')), ('Alt+S switches it.',)),
 	'hidden': ('Include hidden files and folders', 'hidden:on',
-		(('on', 'hidden entries too'), ('off', 'leave them out')), ('Alt+H switches it.',)),
-	'ignore': ('Skip what `.gitignore` files exclude', 'ignore:off',
-		(('on', 'skip what .gitignore excludes'), ('off', 'list it too')), ('Also outside Git repositories. Alt+G switches it.',)),
+		(('on', 'hidden entries too'), ('off', 'leave them out, and names that start with a dot')), ('Alt+H switches it.',)),
+	'ignore': ('Skip what ignore files exclude', 'ignore:off',
+		(('on', 'skip what .gitignore, .ignore and .fdignore exclude'), ('off', 'list it too')),
+		('Also outside Git repositories. Alt+G switches it.',)),
 	'links': ('Walk into linked folders', 'links:on',
 		(('on', 'follow symbolic links'), ('off', 'list links, not their contents')), ('Alt+L switches it.',)),
 }
@@ -1249,16 +1252,6 @@ class SearchStrip(QFrame):
 			self.sheet.open()
 		self._changed()
 
-	def options(self, query):
-		state = self.state
-		options = {'mode': state['mode'], 'case': state['case'], 'recursive': state['recursive'], 'pattern': query.text}
-		if self.kind == NAMES:
-			options.update(hidden=state['hidden'], ignore=state['ignore'], links=state['links'], type='f')
-		else:
-			options['rows'] = state['rows']
-		options.update(query.options)
-		return options
-
 	# -- Running ------------------------------------------------------------------------------
 
 	def _changed(self):
@@ -1274,12 +1267,11 @@ class SearchStrip(QFrame):
 		text = self.query.text()
 		return text if self.kind == EVERYTHING else text.strip()
 
-	def _everything_plan(self, text):
-		"""(input, options, parent, origin) of a Find files (Everything) step
+	def _everything_plan(self):
+		"""(input, folder, parent, origin) of a Find files (Everything) step
 		(Done/FindFiles003.md). Its rows are below My Computer whatever it searches. It
 		starts a new chain: the result's parent is what it searched, My Computer or the
 		scope's folder, never a search result."""
-		generator = views.get_generator(EVERYTHING)
 		if self.edit is not None:
 			folder, parent, origin = self.fixed_folder, self.parent_location, self.parent_origin
 		else:
@@ -1288,8 +1280,7 @@ class SearchStrip(QFrame):
 				raise ValueError('The other pane shows no local folder.' if self.scope == 'other' else
 					'This location has no folder: search My Computer.')
 			parent, origin = (as_url(folder) if folder else views.COMPUTER_URL), ('', None)
-		options = dict(self.state, query=text, folder=folder, columns=tuple(generator.columns()))
-		return views.Input(views.MY_COMPUTER), options, parent, origin
+		return views.Input(views.MY_COMPUTER), folder, parent, origin
 
 	def _input(self):
 		if self.fixed_input is not None:
@@ -1364,18 +1355,18 @@ class SearchStrip(QFrame):
 			# As typed: with Regex on, ` foo ` differs from `foo`.
 			text = self._line()
 		parent, origin = self.parent_location, self.parent_origin
+		folder, columns = '', ()
 		try:
 			if self.kind == EVERYTHING:
-				input_, options, parent, origin = self._everything_plan(text)
+				input_, folder, parent, origin = self._everything_plan()
+				columns = views.get_generator(EVERYTHING).columns()
 			else:
-				input_, options = self._input(), self.options(query)
+				input_, folder = self._input(), ''
 		except ValueError as error:
 			self._message(str(error))
 			return False
-		rows = views.NAMES if self.kind in (NAMES, EVERYTHING) else \
-			views.FILES if options.get('rows') == 'files' else views.LINES
-		step = views.Step(self.kind, text, self.scope, tuple(sorted(options.items())),
-			tuple(sorted(self.state.items())), rows)
+		step = views.build_step(self.kind, text, self.scope, self.state, folder, columns)
+		rows = step.rows
 		if self.pending is not None and self.last_run == (step, input_):
 			return True
 		self.last_run = step, input_

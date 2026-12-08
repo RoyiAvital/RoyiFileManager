@@ -66,6 +66,18 @@ class FavoritesStoreTest(TestCase):
 
 		self.assertEqual('C:\\', store.favorites[0].name)
 
+	def test_a_search_address_is_kept_as_written_and_a_numbered_result_is_invalid(self):
+		# Done/FSPaneArch007.md, part 3: normalize would read "https?://x" as a path.
+		address = 'search://C:\\src > rg(mode:regex) https?://x/../y'
+		store = FavoritesStore.load({'favorites': [{'name': 'Old', 'url': 'view://3'}]}, windows=True)
+		store.add(address)
+		self.assertEqual((Favorite('C:\\src > rg(mode:regex) https?://x/../y', address),), store.favorites)
+		self.assertEqual(1, store.invalid_count)
+		self.assertTrue(store.contains(address))
+		self.assertFalse(store.contains(address.lower()))
+		with self.assertRaises(ValueError):
+			store.add('view://4')
+
 	def test_remove_and_rename_preserve_remaining_order(self):
 		store = FavoritesStore.load({'favorites': [
 			{'name': 'A', 'url': 'file:///C:/A'},
@@ -249,6 +261,23 @@ class FavoriteCommandTest(TestCase):
 		show_status_message_mock.assert_called_once_with(
 			'Added Projects to favorites.', timeout_secs=3
 		)
+
+	@patch('favorites.show_status_message')
+	@patch('favorites.save_json')
+	@patch('favorites.load_json', return_value={'favorites': [], 'max_favorites': 200})
+	def test_a_search_result_is_added_as_its_address(self, load_json_mock, save_json_mock, status):
+		pane = Mock()
+		pane.get_path.return_value = 'view://5'
+		for address in ('search://C:\\src > fd *.cpp', None):
+			with self.subTest(address=address), patch('favorites.views.address_of', return_value=address):
+				save_json_mock.reset_mock()
+				status.reset_mock()
+				AddCurrentFolderToFavorites(pane)()
+				if address:
+					self.assertEqual(address, save_json_mock.call_args.args[1]['favorites'][0]['url'])
+				else:
+					save_json_mock.assert_not_called()
+					self.assertIn('no address', status.call_args.args[0])
 
 	@patch('favorites.show_manager')
 	def test_show_routes_to_manager_and_preserves_query(self, open_manager):

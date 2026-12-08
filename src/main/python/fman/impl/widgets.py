@@ -53,6 +53,8 @@ class DirectoryPaneWidget(QWidget):
 	status_changed = pyqtSignal()
 	filter_changed = pyqtSignal(str, int, int)
 	filter_cleared = pyqtSignal()
+	# Host-private: the pane committed a listing (Directory Size reads a finished result's).
+	rows_loaded = pyqtSignal()
 
 	def __init__(self, fs, null_location, parent, controller):
 		super().__init__(parent)
@@ -150,6 +152,12 @@ class DirectoryPaneWidget(QWidget):
 	@run_in_main_thread
 	def get_location(self):
 		return self._model.get_location()
+	@run_in_main_thread
+	def get_target_location(self):
+		return self._model.get_target_location()
+	def navigation_stamp(self):
+		"""The count of navigations no ordered key began (fman.impl.navigation.ordered)."""
+		return self._model.outside_navigations
 	@run_in_main_thread
 	def get_listing(self):
 		return getattr(self._model.sourceModel(), '_displayed', None)
@@ -445,6 +453,7 @@ class DirectoryPaneWidget(QWidget):
 	def _on_rows_loaded(self):
 		if self._model.get_location().startswith('view://'):
 			self._refresh_location_bar()
+		self.rows_loaded.emit()
 
 class FilterBar(QFrame):
 	filter_changed = pyqtSignal(str, int, int)

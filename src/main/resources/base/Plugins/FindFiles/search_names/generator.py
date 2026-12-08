@@ -107,7 +107,8 @@ def arguments(options, pattern, mode, sensitive, binary=None):
 	if options.get('ignore', True):
 		result.extend(('--ignore-vcs', '--no-require-git'))
 	else:
-		result.append('--no-ignore-vcs')
+		# Off: no ignore file applies, .ignore and .fdignore neither (Done/FSPaneArch007.md).
+		result.append('--no-ignore')
 	if options.get('full_path'):
 		result.append('--full-path')
 	depth = options.get('depth') or (None if options.get('recursive', True) else 1)

@@ -58,7 +58,7 @@ class FileTreeOperation(Task):
 		# A relative destination is relative to the first file's folder.
 		self._src_dir = dirname(files[0])
 		# Each chosen file or folder lands directly in the destination, whatever folder it
-		# comes from and in whichever order (Plan/FSPaneArch007.md F19).
+		# comes from and in whichever order (Done/FSPaneArch007.md F19).
 		self._tops = frozenset(files)
 		self._tasks = []
 		self._destination_task = None

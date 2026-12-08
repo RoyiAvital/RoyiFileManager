@@ -10,6 +10,24 @@ def current_request():
 	return getattr(_context, 'request', None)
 
 
+def ordered_stamp():
+	"""The stamp of the ordered key this thread runs (ordered), else None."""
+	return getattr(_context, 'stamp', None)
+
+
+@contextmanager
+def ordered(stamp):
+	"""Run an ordered key (Go Up, Open, Back, Forward; Done/FSPaneArch007.md, part 1): its
+	navigations count as stale, and do nothing, once a navigation no ordered key began
+	follows its dispatch. `stamp`: the pane model's outside_navigations at the dispatch."""
+	previous = ordered_stamp()
+	_context.stamp = stamp
+	try:
+		yield
+	finally:
+		_context.stamp = previous
+
+
 @contextmanager
 def tracking(request):
 	previous = current_request()

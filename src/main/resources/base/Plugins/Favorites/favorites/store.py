@@ -7,6 +7,8 @@ import ntpath
 
 
 DEFAULT_MAX_FAVORITES = 200
+# A search result's address (Done/FSPaneArch007.md, part 3).
+SEARCH = 'search://'
 Favorite = namedtuple('Favorite', 'name url')
 AddResult = namedtuple('AddResult', 'favorite evicted')
 # added / opened are ISO 8601 local times or None (entries saved before usage tracking).
@@ -187,6 +189,12 @@ class FavoritesStore:
 	def _normalize_url(url):
 		if not isinstance(url, str):
 			raise TypeError()
+		if url.startswith(SEARCH):
+			# A search result's address is kept as written: its text is no path.
+			return url
+		if url.startswith('view://'):
+			# A numbered search result lives for one session (Done/FSPaneArch007.md).
+			raise ValueError()
 		return normalize(url)
 
 	@staticmethod
@@ -200,6 +208,8 @@ class FavoritesStore:
 
 	@staticmethod
 	def _default_name(url):
+		if url.startswith(SEARCH):
+			return url[len(SEARCH):]
 		name = basename(url)
 		if name:
 			scheme = splitscheme(url)[0]

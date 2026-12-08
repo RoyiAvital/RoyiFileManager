@@ -5,11 +5,11 @@ this package adapts its engine to generated views through host internals.
 """
 
 from fman import DirectoryPaneCommand, show_alert
+from fman.impl.address import DEFAULTS
 from fman.impl.plugins.plugin import PluginService
-from fman.impl.views import MY_COMPUTER, Input, Step, open_view, register_generator, root_of, unregister_generator
+from fman.impl.views import MY_COMPUTER, Input, build_step, open_view, register_generator, root_of, \
+	unregister_generator
 from search_names.generator import GENERATOR
-
-FLAT_OPTIONS = (('case', 'smart'), ('mode', 'glob'), ('pattern', ''), ('type', 'f'))
 
 
 class SearchNamesService(PluginService):
@@ -41,4 +41,11 @@ class FlatView(DirectoryPaneCommand):
 		if root == MY_COMPUTER:
 			show_alert('Flat view needs a folder; this search result has rows from any folder.')
 			return
-		open_view(self.pane, Step('names', '', 'folder', FLAT_OPTIONS), Input(root))
+		open_view(self.pane, flat_step(self.pane._widget._hidden_files_shown), Input(root))
+
+
+def flat_step(hidden):
+	"""Every file below a folder (Done/FSPaneArch007.md, part 2): no ignore file applies,
+	and hidden entries are listed when the pane shows them (`hidden`). Its address is
+	`C:\\src > fd(ignore:off)`, or with `hidden:on`."""
+	return build_step('names', '', 'folder', dict(DEFAULTS['fd'], hidden=hidden, ignore=False))

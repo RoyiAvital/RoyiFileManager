@@ -114,6 +114,15 @@
   [Find Files 003](Done/FindFiles003.md#implementation-review---gpt-62-astra); Everything results leave such
   names out. Folder panes and `fd` results have it since before 0.27.0. Refuse such targets at one boundary for
   every pane, or address them exactly (`\\?\`) through every consumer, with the paired-name test.
+- [x] BUG: Backspace or Enter while a folder still loads starts from the folder still shown: two quick Backspaces go
+  up one level, and Enter on a folder then Backspace goes to the old folder's parent. Commands read
+  `pane.get_path()`, which changes only when the new folder's scan commits. Seen on network and slow drives; local
+  folders load too fast to notice. [CodeReview008](Done/CodeReview008.md) F15 left it; the navigation fix of
+  [FSPaneArch007](Done/FSPaneArch007.md#modules) closes it: relative navigation starts from the pending target.
+- [x] BUG: `Ctrl+F` and `Ctrl+Shift+F` in a search result. `Ctrl+Shift+F` lists its rows by internal keys
+  (`src|a.cpp`, `C:|Users|...`) and does not search inside its folder rows; `Ctrl+F` falls back to those keys when a
+  row is a link, and drops hidden rows by the pane's `Ctrl+.` although the result chose its own. Part of
+  [FSPaneArch007](Done/FSPaneArch007.md#modules).
 
 
 ## Performance
@@ -151,3 +160,4 @@ Each task should be pretty localized and low risk.
 - [lvdExplorer](https://github.com/lvdsystems/lvdExplorer).
 - [VimCommander](https://github.com/vim4all/VimCommander).
 - [RustyFiles](https://github.com/gelenmedya/rustyfiles).
+- [Rust Commander (`rc`)](https://github.com/hbbio/rc).
