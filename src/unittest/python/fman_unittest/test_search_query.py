@@ -74,3 +74,52 @@ class NamesPatternTest(TestCase):
 			with self.subTest(char=char):
 				expected = [code for code in range(0x20000) if re.fullmatch(re.escape(char), chr(code), re.I)]
 				self.assertEqual(expected, case_variants(ord(char)))
+
+
+class EverythingLineTest(TestCase):
+	"""Find files (Everything) (Done/FindFiles003.md): the line is Everything's; these
+	only find its functions, for the chips and the options sheet."""
+
+	def spans(self, line):
+		from fman.impl.search_query import everything_terms
+		return [(line[term.start:term.end], term.key, term.plain) for term in everything_terms(line)]
+
+	def test_functions_are_terms_and_other_words_are_not(self):
+		line = 'report ext:pdf;docx dm:lastweek size:>1mb !draft parent:"D:\\My Docs" unknown:x C:\\x'
+		self.assertEqual([('ext:pdf;docx', 'ext', True), ('dm:lastweek', 'dm', True), ('size:>1mb', 'size', True),
+			('parent:"D:\\My Docs"', 'parent', True)], self.spans(line))
+
+	def test_a_term_after_not_in_a_group_or_beside_an_alternative_is_not_plain(self):
+		self.assertEqual([('ext:tmp', 'ext', False), ('ext:pdf', 'ext', True)], self.spans('!ext:tmp ext:pdf'))
+		self.assertEqual([('ext:pdf', 'ext', False), ('ext:docx', 'ext', False), ('dm:today', 'dm', True)],
+			self.spans('<ext:pdf | ext:docx> dm:today'))
+		self.assertEqual([('ext:pdf', 'ext', False), ('file:', 'file', False)], self.spans('a ext:pdf | b file:'))
+		# A comparison is part of its value; a closing > is not.
+		self.assertEqual([('len:>60', 'len', False), ('size:>', 'size', True)], self.spans('<x len:>60> size:>'))
+
+	def test_a_field_sets_its_plain_term_or_appends_one(self):
+		from fman.impl.search_query import everything_set
+		self.assertEqual('report ext:pdf', everything_set('report', 'ext', 'pdf'))
+		self.assertEqual('ext:txt report dm:today', everything_set('ext:pdf report dm:today ext:doc', 'ext', 'txt'))
+		self.assertEqual('report', everything_set('ext:pdf report', 'ext', None))
+		self.assertEqual('a file:', everything_set('a', 'file', ''))
+		self.assertEqual('parent:"D:\\My Docs"', everything_set('', 'parent', 'D:\\My "Docs"'))
+		# The user's own expressions are never rewritten: the term is appended.
+		for line in ('!ext:tmp', '<ext:pdf | ext:docx>', 'a ext:pdf | b'):
+			with self.subTest(line=line):
+				self.assertEqual(line + ' ext:txt', everything_set(line, 'ext', 'txt'))
+				self.assertEqual(line, everything_set(line, 'ext', None))
+
+	def test_exclude_owns_bare_unquoted_words_only(self):
+		from fman.impl.search_query import everything_exclude, everything_exclusions
+		line = 'report !draft !attrib:h <!old x> !"very old"'
+		self.assertEqual(['draft'], everything_exclusions(line))
+		# A quoted exclusion is the user's own: a field of words would split it.
+		self.assertEqual('report !attrib:h <!old x> !"very old" !tmp !bak', everything_exclude(line, ['tmp', '!bak']))
+		self.assertEqual('report', everything_exclude('report !draft', []))
+
+	def test_every_type_writes_a_list_of_extensions(self):
+		from fman.impl.search_query import EVERYTHING_TYPES
+		for value, label, extensions in EVERYTHING_TYPES:
+			with self.subTest(value):
+				self.assertRegex(extensions, r'^[a-z0-9]+(;[a-z0-9]+)+$')

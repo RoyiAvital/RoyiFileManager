@@ -35,8 +35,6 @@
 - [x] CHANGE: Use `app_version` and `APP_VERSION` instead of `fman_version` and `FMAN_VERSION`.
 - [x] CHANGE: Rename the command "Show processes" to "Show OS' processes".
 - [x] FEATURE: Add _synonyms_to commands in _Command Palette_ for better search. For example, searching "Bookmarks" should give the "Favorites" result.
-- [ ] CHANGE: Update to Everything 1.5 when released. It supports tags on Windows files.
-- [ ] CHANGE: Update to Everything 1.5 when released. It supports searching for duplicates.
 - [ ] FEATURE: _Folder Diff_ based on names, dates and hash.
 - [ ] FEATURE: Evaluate [Editpad](https://github.com/imluyg/editpad) for a text viewer / editor preset.
 - [ ] FEATURE: Evaluate [Dan](https://github.com/dfallman/dan) for a text viewer / editor preset.
@@ -110,6 +108,12 @@
   Adopt it for under 100 ms with no marks and a pause of at most 17 ms with 1,000 marks, measured against the
   Python version on contiguous and scattered removals, nested paths, lines of one file and case-only ambiguity.
   - Royi (2026-12-08): "In future we'll move many operations to Rust and leave only the upper surface in Python."
+- [ ] BUG: A name that ends with a dot or a space (`paired.txt.`, created through `\\?\` paths, WSL or some
+  archivers) is listed exactly, but every command addresses it by an ordinary path, which Windows trims:
+  Delete, Move, Copy, Rename and drag act on `paired.txt` instead. Found in the implementation review of
+  [Find Files 003](Done/FindFiles003.md#implementation-review---gpt-62-astra); Everything results leave such
+  names out. Folder panes and `fd` results have it since before 0.27.0. Refuse such targets at one boundary for
+  every pane, or address them exactly (`\\?\`) through every consumer, with the paired-name test.
 
 
 ## Performance

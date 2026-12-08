@@ -21,7 +21,7 @@ Examples, from the repository root:
     python src/misc/everything_probe.py --exe ... --all-drives --build-timeout 1800
     python src/misc/everything_probe.py --exe ... --collision
 
-Results recorded on 2026-09-20 are summarized in Plan/FindFiles003.md.
+Results recorded on 2026-09-20 are summarized in Done/FindFiles003.md.
 """
 import argparse
 import ctypes

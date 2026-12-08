@@ -277,7 +277,7 @@ def project(listing, previous, column, column_index, ascending, filters, check, 
 	# A native order stays an array('I') instead of becoming a tuple of ints.
 	if not isinstance(visible, array):
 		visible = tuple(visible)
-	preferred_row = listing._first_with_prefix(visible, prefix, check) if prefix else None
+	preferred_row = _first_with_prefix(listing, visible, prefix, check) if prefix else None
 	preferred = None if preferred_row is None else visible[preferred_row]
 	if wanted is None or len(wanted) > ROW_MAP_LIMIT:
 		rows, complete = {entry: row for row, entry in enumerate(visible)}, True
@@ -293,6 +293,33 @@ def project(listing, previous, column, column_index, ascending, filters, check, 
 			rows[preferred] = preferred_row
 	return Projection(listing, visible, rows, remap, column_index, ascending, prefix,
 		preferred, order, complete=complete)
+
+
+def _typed_names(listing):
+	"""Whether the cursor's jump by typing reads a row's provider column `file_name`: in a
+	search result below My Computer (fman.impl.views), whose display name is the whole path
+	and which shows a file's name beside its folder. Only a search result's rows: another
+	listing's provider column of that name is its provider's own."""
+	return listing.location.startswith('view://') and 'file_name' in listing._keys
+
+
+def typed_name_at(listing, index):
+	"""The name the cursor's jump by typing reads for entry `index`."""
+	return listing.column_at('file_name', index) if _typed_names(listing) else listing.display_name_at(index)
+
+
+def _first_with_prefix(listing, visible, prefix, check):
+	"""The position in `visible` of the first entry whose name (typed_name_at), lowered,
+	starts with `prefix`, or None. Below My Computer the names are read a piece at a time."""
+	if not _typed_names(listing):
+		return listing._first_with_prefix(visible, prefix, check)
+	names = listing.column('file_name')
+	for start in range(0, len(visible), 4096):
+		check()
+		for position in range(start, min(len(visible), start + 4096)):
+			if names[visible[position]].lower().startswith(prefix):
+				return position
+	return None
 
 
 def _names(touched):

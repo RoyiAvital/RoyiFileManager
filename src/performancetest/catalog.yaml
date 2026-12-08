@@ -1,7 +1,7 @@
 # Human-maintained definitions. The runner never rewrites this file.
 schema_version: 1
 suite_id: royifilemanager.desktop
-suite_revision: 19
+suite_revision: 20
 protocol:
   repetitions: 3
   cache: warm
@@ -92,6 +92,10 @@ full_tests:
   # 1,000 removal records in one operation, with no, the removed, 1,000 surviving or every row marked;
   # the files stay. Revision 2: the surviving case, rows restored between cases.
   - {id: view.fd.follow, revision: 2, workload: view-follow, fixture: flat-large-v1}
+  # Find files (Everything) (Done/FindFiles003.md) on a stand-in for Everything, which answers `rows`
+  # in pages of 1,000: Esc while the first page is awaited, then Enter to the paint of every row. The
+  # fixture is only the pane's folder.
+  - {id: view.everything, revision: 1, workload: view-everything, fixture: flat-small-v1, rows: 10000}
   - {id: copy.flat, revision: 2, workload: copy, fixture: copy-flat-v1}
   - {id: copy.tree, revision: 2, workload: copy, fixture: copy-tree-v1}
   # Live versus deferred pane refresh (CodeReview007); fillers are untimed zero-byte destination files.

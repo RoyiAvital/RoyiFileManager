@@ -38,6 +38,20 @@ class Generator:
 				return
 
 
+class Entries:
+	"""Adds rows with their metadata, as an index does: nothing is read from disk."""
+	kind = 'everything'
+
+	def __init__(self, paths, within=None, created=None):
+		self.paths, self.folders, self.created = paths, within, created
+
+	def run(self, request, sink):
+		if self.folders is not None:
+			sink.within(self.folders)
+		count = len(self.paths)
+		sink.add_entries(self.paths, [False] * count, list(range(count)), [7] * count, [32] * count, self.created)
+
+
 class ViewsTest(TestCase):
 	def setUp(self):
 		temporary = TemporaryDirectory()
@@ -205,6 +219,18 @@ class ViewsTest(TestCase):
 		other = as_url(str(self.root / 'b.txt'))
 		self.assertEqual([target, other], views.targets(['view://%d/src|a.cpp:3' % number, other,
 			'view://%d/gone|x.cpp:1' % number, 'view://%d/src|a.cpp:10' % number, other]))
+
+	def test_a_result_of_lines_that_finds_nothing_sorts_by_line_and_text(self):
+		from fman.impl.model.listing import sort_order
+		views.register_generator(Generator(lines=True))
+		for root in (str(self.root), views.MY_COMPUTER):
+			with self.subTest(root=root):
+				number = self.registry.create(Step('names', 'TODO', rows=LINES), Input(root), as_url(str(self.root)))
+				empty = self.registry.listing(number)
+				self.finish(self.registry.start(number))
+				for listing in (empty, self.registry.listing(number)):
+					for column in (views.Line(), views.Text()):
+						self.assertEqual((), tuple(sort_order(listing, column, True)))
 
 	def test_a_failing_generator_marks_the_view(self):
 		class Failing:
@@ -486,6 +512,77 @@ class ViewsTest(TestCase):
 		self.assertTrue(views.status_text(self.registry.get(number)).endswith(views.STALE))
 		self.assertEqual(('b.txt', 'src\\a.cpp'), self.registry.listing(number).display_names)
 
+	def test_rows_below_my_computer_are_absolute_paths_with_the_metadata_given(self):
+		paths = ('d:\\docs\\z.txt', 'D:\\docs\\sub\\b.txt', 'D:/docs/a.txt', 'C:\\top.txt')
+		views.register_generator(Entries(paths, created=(5, None, 3, 9)))
+		step = Step('everything', 'report', 'computer', (('columns', ('created',)),))
+		number = self.registry.create(step, Input(views.MY_COMPUTER), views.COMPUTER_URL)
+		# The first, empty listing already sorts by the columns the pane shows.
+		self.assertEqual([], list(self.registry.listing(number)._sort(('extra', 'file_name'), True)))
+		self.finish(self.registry.start(number))
+		listing = self.registry.listing(number)
+		self.assertEqual(('D:\\docs\\z.txt', 'D:\\docs\\sub\\b.txt', 'D:\\docs\\a.txt', 'C:\\top.txt'), listing.display_names)
+		# Nothing was read: these files do not exist.
+		self.assertEqual(((0, 1, 2, 3), (7,) * 4, (32,) * 4), (listing.sizes, listing.mtimes_ns, listing.attributes))
+		self.assertEqual(('z.txt', 'b.txt', 'a.txt', 'top.txt'), listing.column('file_name'))
+		self.assertEqual(('D:\\docs', 'D:\\docs\\sub', 'D:\\docs', 'C:\\'), listing.column('folder'))
+		self.assertEqual((5, None, 3, 9), listing.column('created'))
+		# Folder keeps a folder's rows together, by name.
+		self.assertEqual(['C:\\top.txt', 'D:\\docs\\a.txt', 'D:\\docs\\z.txt', 'D:\\docs\\sub\\b.txt'],
+			[listing.display_name_at(entry) for entry in listing._sort(('extra', 'folder'), True)])
+		self.assertEqual(as_url('D:\\docs\\z.txt'), self.fs.resolve('%d/%s' % (number, listing.names[0])))
+		self.assertEqual((views.FILE_NAME_COLUMN, views.FOLDER_COLUMN, 'core.Size', 'core.Modified', views.CREATED_COLUMN),
+			self.fs.get_default_columns(str(number)))
+		self.assertEqual('My Computer \u203a es report \u00b7 4 items', views.describe('view://%d' % number))
+		self.assertEqual(views.COMPUTER_URL, views.root_folder('view://%d' % number))
+		self.assertEqual((('D:\\docs\\z.txt', False, 0),), views.items_of(listing, [0], views.MY_COMPUTER))
+
+	def test_only_files_and_folders_on_a_drive_are_rows_below_my_computer(self):
+		for path in ('\\\\server\\share\\a.txt', 'C:\\', 'relative\\a.txt', 'C:a.txt', 'C:\\a\\\\b', 'C:\\a\\', 'C:\\a\0b',
+				'C:\\a\\..\\b', 'C:\\a\\.\\b'):
+			with self.subTest(path), self.assertRaises(ValueError):
+				views.computer_label(path)
+		self.assertEqual('C:\\a\\b.txt', views.computer_label('c:/a/b.txt'))
+		# Windows drops a trailing dot or space from a path: `paired.txt.` would reach `paired.txt`.
+		for path in ('C:\\a\\paired.txt.', 'C:\\a\\b \\c.txt', 'C:\\a.\\b.txt'):
+			with self.subTest(path), self.assertRaisesRegex(ValueError, 'dot or a space'):
+				views.computer_label(path)
+
+	def test_a_later_step_keeps_its_rows_within_the_folders_its_parent_searched(self):
+		inside = self.root / 'src' / 'a.cpp'
+		searched = views.searched_prefixes((str(self.root / 'src'),))
+		views.register_generator(Entries((str(inside),), within=(str(self.root / 'src'),)))
+		parent = self.registry.create(Step('everything', 'cpp'), Input(views.MY_COMPUTER), views.COMPUTER_URL)
+		self.finish(self.registry.start(parent))
+		location = 'view://%d' % parent
+		self.assertEqual(searched, views.within_of(location))
+		views.register_generator(Generator((str(inside),)))
+		items = views.items_of(self.registry.listing(parent), [0], views.MY_COMPUTER)
+		child = self.registry.create(Step('names', 'cpp'), Input(views.MY_COMPUTER, items, location, within=searched),
+			location)
+		self.finish(self.registry.start(child))
+		self.assertEqual(searched, self.registry.get(child).within)
+		# Ctrl+R takes the folders the parent searched again, with its items.
+		self.finish(self.registry.rerun(child))
+		self.assertEqual((searched, searched), (self.registry.get(child).input.within, self.registry.get(child).within))
+		self.registry.watch(child)
+		inside.rename(self.root / 'b.cpp')
+		self.journal.publish(MOVED, self.url('src/a.cpp'), self.url('b.cpp'))
+		self.wait_labels(child, ())
+
+	def test_a_row_moved_out_of_the_folders_its_run_searched_leaves(self):
+		inside = self.root / 'src' / 'a.cpp'
+		views.register_generator(Entries((str(inside),), within=(str(self.root / 'SRC'),)))
+		number = self.registry.create(Step('everything', 'cpp'), Input(views.MY_COMPUTER), as_url(str(self.root)))
+		self.finish(self.registry.start(number))
+		self.registry.watch(number)
+		inside.rename(self.root / 'src' / 'b.cpp')
+		self.journal.publish(MOVED, self.url('src/a.cpp'), self.url('src/b.cpp'))
+		self.wait_labels(number, (str(self.root / 'src' / 'b.cpp'),))
+		(self.root / 'src' / 'b.cpp').rename(self.root / 'b.cpp')
+		self.journal.publish(MOVED, self.url('src/b.cpp'), self.url('b.cpp'))
+		self.wait_labels(number, ())
+
 
 class OneFolderPlugInsTest(TestCase):
 	"""Commands written for one folder refuse a search result's rows at their own boundary,
@@ -626,3 +723,78 @@ class FollowTest(TestCase):
 		moves = (MOVED, self.url('a.txt'), self.url('b.txt')), (MOVED, self.url('b.txt'), self.url('c.txt'))
 		self.assertEqual(('c.txt',), self.follow(listing, *moves, exists=exists).display_names)
 		self.assertIsNone(self.follow(listing, *reversed(moves), exists=exists))
+
+
+class ComputerFollowTest(TestCase):
+	"""Following below My Computer (Done/FindFiles003.md): labels are absolute paths."""
+
+	def listing(self, *labels):
+		keys = tuple(views.row_key(label) for label in labels)
+		parts = [views._parts(label) for label in labels]
+		return Listing.create('view://1', keys, created_ns=(1,) * len(keys),
+			identities=b''.join(views._identity(key) for key in keys), labels=labels,
+			extra=(('file_name', tuple(name for folder, name in parts)), ('folder', tuple(folder for folder, name in parts))))
+
+	def follow(self, listing, *changes, within=(), exists=lambda path: True):
+		"""The listing after `changes` (journal records), or None when it is stale."""
+		journal = Journal()
+		for change in changes:
+			journal.publish(*change)
+		ops, stale = views.convert(journal.records(0)[1], views.MY_COMPUTER, exists)
+		self.assertFalse(stale)
+		result, stale = views.follow(listing, views.MY_COMPUTER, views._Edits(ops),
+			within=views.searched_prefixes(within), exists=exists)
+		return None if stale else result
+
+	def test_a_moved_row_shows_its_new_name_and_folder(self):
+		listing = self.listing('D:\\docs\\a.txt', 'D:\\docs\\b.txt')
+		# A record may spell the drive in lower case.
+		result = self.follow(listing, (MOVED, 'file://d:/docs/a.txt', 'file://d:/other/c.txt'))
+		self.assertEqual(('D:\\other\\c.txt', 'D:\\docs\\b.txt'), result.display_names)
+		self.assertEqual((('c.txt', 'b.txt'), ('D:\\other', 'D:\\docs')), (result.column('file_name'), result.column('folder')))
+		self.assertEqual(listing.names, result.names)
+
+	def test_a_row_moved_out_of_the_searched_folders_leaves(self):
+		listing = self.listing('D:\\Docs\\a.txt', 'D:\\Docs\\b.txt', 'D:\\Docs\\c.txt', 'D:\\Docs\\d.txt')
+		result = self.follow(listing, (MOVED, as_url('D:\\Docs\\a.txt'), as_url('D:\\Docs\\Old\\a.txt')),
+			(MOVED, as_url('D:\\Docs\\b.txt'), as_url('E:\\Backup\\b.txt')),
+			(MOVED, as_url('D:\\Docs\\c.txt'), as_url('D:\\Docs2\\c.txt')), within=('d:\\docs', 'F:\\'))
+		self.assertEqual(('D:\\Docs\\Old\\a.txt', 'D:\\Docs\\d.txt'), result.display_names)
+		# Without searched folders a row follows its file anywhere.
+		self.assertEqual(4, len(self.follow(listing, (MOVED, as_url('D:\\Docs\\b.txt'), as_url('E:\\Backup\\b.txt')))))
+		# Windows' rule, not Unicode case folding: Masse is not Maße.
+		self.assertFalse(views.is_inside('D:\\Masse\\a.txt', views.searched_prefixes(('D:\\Ma\u00dfe',))))
+
+	def test_only_a_move_that_concerns_a_row_is_checked_on_disk(self):
+		listing = self.listing('D:\\docs\\a.txt')
+		read = []
+		exists = lambda path: (read.append(path), False)[1]
+		unrelated = (MOVED, as_url('D:\\other\\u'), as_url('D:\\other\\v'))
+		self.assertIs(listing, self.follow(listing, unrelated, exists=exists))
+		self.assertEqual([], read)
+		# A row's move whose destination is not there was reported out of order.
+		self.assertIsNone(self.follow(listing, unrelated, (MOVED, as_url('D:\\docs\\a.txt'), as_url('D:\\docs\\b.txt')),
+			exists=exists))
+		self.assertEqual(['D:\\docs\\b.txt'], read)
+
+	def test_rows_of_a_removed_folder_or_drive_leave_and_a_schemes_own_record_concerns_none(self):
+		listing = self.listing('D:\\docs\\a.txt', 'D:\\docs\\sub\\b.txt', 'E:\\c.txt')
+		self.assertEqual(('D:\\docs\\a.txt', 'E:\\c.txt'),
+			self.follow(listing, (REMOVED, as_url('D:\\docs\\sub'))).display_names)
+		self.assertEqual(('E:\\c.txt',), self.follow(listing, (REMOVED, 'file://D:/')).display_names)
+		self.assertIs(listing, self.follow(listing, (REMOVED, 'file://'), (REMOVED, 'file:////server/share/docs')))
+
+	def test_the_cursors_jump_reads_the_file_names(self):
+		from fman.impl.model.listing import _first_with_prefix, typed_name_at
+		listing = self.listing('D:\\docs\\a.txt', 'D:\\zeta\\b.txt', 'D:\\docs\\Zed.txt')
+		self.assertEqual(2, _first_with_prefix(listing, (0, 1, 2), 'z', lambda: None))
+		self.assertIsNone(_first_with_prefix(listing, (0, 1), 'd:', lambda: None))
+		self.assertEqual('Zed.txt', typed_name_at(listing, 2))
+		# Another listing's provider column of that name is its own: the display name counts.
+		other = Listing.create('file://C:/x', ('zipped.txt',), extra=(('file_name', (None,)),))
+		self.assertEqual((0, 'zipped.txt'), (_first_with_prefix(other, (0,), 'z', lambda: None), typed_name_at(other, 0)))
+
+	def test_a_row_moved_to_a_name_windows_cannot_address_leaves(self):
+		listing = self.listing('D:\\docs\\a.txt', 'D:\\docs\\b.txt')
+		result = self.follow(listing, (MOVED, as_url('D:\\docs\\a.txt'), as_url('D:\\docs\\a.txt.')))
+		self.assertEqual(('D:\\docs\\b.txt',), result.display_names)

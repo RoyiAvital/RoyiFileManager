@@ -2,7 +2,7 @@
 
 Status: Concept (2026-12-08): Task & Guidelines only. It waits until the
 application embeds a small language model (operator, 2026-12-08). It starts from
-the analysis in [Find Files 003](FindFiles003.md#long-term-path-natural-language-front-end-royi).
+the analysis in [Find Files 003](../Done/FindFiles003.md#long-term-path-natural-language-front-end-royi).
 
 You describe what you are looking for in your own words. A small local language
 model turns the request into a query of the [Search Strip](../docs/search.md#search-strip)

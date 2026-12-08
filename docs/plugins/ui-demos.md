@@ -4,18 +4,22 @@
 forms of earlier versions. They stay as working examples of the
 [UI Elements](ui-elements.md) on the public API: a [Panel](ui-elements.md#panel)
 holds the form, and a [QuickTable](ui-elements.md#quicktable) shows the results.
+**Find files (Everything) (UI Demo)** is the dialog of earlier versions, a
+[QuickSearch](ui-elements.md#quicksearch).
 
-For everyday search, use [Find files (fd)](../search.md#find-files-fd) and
-[Search files (rg)](../search.md#search-files-rg) in the Search Strip.
+For everyday search, use [Find files (fd)](../search.md#find-files-fd),
+[Search files (rg)](../search.md#search-files-rg) and
+[Find files (Everything)](../search.md#find-files-everything) in the Search Strip.
 
-| Demo                         | Command        | UI Elements       | Source                                                                                                                          |
-| ---------------------------- | -------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Find files with fd (UI Demo) | `find_files`   | Panel, QuickTable | [FindFiles/find_files](https://github.com/RoyiAvital/RoyiFileManager/tree/main/src/main/resources/base/Plugins/FindFiles)       |
-| Search files (UI Demo)       | `search_files` | Panel, QuickTable | [SearchFiles/search_files](https://github.com/RoyiAvital/RoyiFileManager/tree/main/src/main/resources/base/Plugins/SearchFiles) |
+| Demo                              | Command                          | UI Elements       | Source                                                                                                                             |
+| --------------------------------- | -------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Find files with fd (UI Demo)      | `find_files`                     | Panel, QuickTable | [FindFiles/find_files](https://github.com/RoyiAvital/RoyiFileManager/tree/main/src/main/resources/base/Plugins/FindFiles)          |
+| Search files (UI Demo)            | `search_files`                   | Panel, QuickTable | [SearchFiles/search_files](https://github.com/RoyiAvital/RoyiFileManager/tree/main/src/main/resources/base/Plugins/SearchFiles)    |
+| Find files (Everything) (UI Demo) | `search_file_by_everything_demo` | QuickSearch       | [Everything/everything_search](https://github.com/RoyiAvital/RoyiFileManager/tree/main/src/main/resources/base/Plugins/Everything) |
 
 Run them from Command Center (++ctrl+shift+p++). They have no default key: bind
-`find_files` or `search_files` in [Key Bindings](../configuration.md#keyboard-shortcuts)
-to keep one.
+`find_files`, `search_files` or `search_file_by_everything_demo` in
+[Key Bindings](../configuration.md#keyboard-shortcuts) to keep one.
 
 ## Find Files with `fd` (UI Demo)
 
@@ -81,9 +85,21 @@ the filter box must all appear; use `"quotes"` for a phrase.
   <figcaption>Extended results for “Copyright” in C:\Windows\System32\drivers\etc, sorted by size.</figcaption>
 </figure>
 
+## Find Files (Everything) (UI Demo)
+
+Type an [Everything query](../search.md#the-everything-line) in a QuickSearch
+dialog over the window: one request of 100 rows by default, with match
+highlights, modification date and size.
+
+- ++enter++ enters a result folder, or opens a file's folder and highlights the
+  file. ++esc++ cancels.
+- A count row after the results reports truncation.
+- While the database starts, wait for the ready status and edit the query: the
+  dialog does not refresh while its text stays the same.
+
 ## Results Table
 
-Both demos show their results in a QuickTable.
+The fd and rg demos show their results in a QuickTable.
 The table holds the results of one run. Narrow it down, then jump to a file.
 It never reruns the search: close it to change the form and search again.
 
@@ -171,3 +187,14 @@ Use `SearchFiles.yaml`.
 | `max_file_bytes` | 50 MiB    | Largest file eligible for content search.           |
 
 Numeric limits must be positive. They can be lowered, but not raised above their defaults.
+
+### Find Files (Everything) (UI Demo)
+
+Use `Everything.json`. These keys shape the dialog only.
+
+| Key                | Default  | Effect                                                            |
+| ------------------ | -------: | ----------------------------------------------------------------- |
+| `max_results`      | 100      | Result limit, 1 to 1,000.                                         |
+| `sort`             | `"name"` | `name` or `path` ascending; `date_modified` or `size` descending. |
+| `show_metadata`    | `true`   | Show modification date and file size.                             |
+| `query_timeout_ms` | 50       | Deadline of a query, 1 to 500 ms.                                 |

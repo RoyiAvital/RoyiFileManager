@@ -150,7 +150,7 @@ class PerformanceReportTest(TestCase):
 			if test['workload'] == 'csv':
 				result['samples'] = [dict(ui=dict(samples=[dict(action_id='csv.first-rows', input_to_paint_ms=40),
 					dict(action_id='csv.full', input_to_paint_ms=900, peak_working_set_mib=200)]))]
-			if test['workload'] == 'view':
+			if test['workload'] in ('view', 'view-everything'):
 				result['samples'] = [dict(ui=dict(samples=[dict(action_id='view.first-rows', input_to_paint_ms=170, paint_ms=25),
 					dict(action_id='view.complete', input_to_paint_ms=700, heartbeat_gap_ms={'max': 12})]))]
 			if test['workload'] == 'view-follow':
@@ -193,11 +193,13 @@ class PerformanceReportTest(TestCase):
 		current = self.selection_record(full=True)
 		data = report.report_data(current, {})
 		self.assertEqual('full', data['suite_mode'])
-		self.assertEqual(28, data['expected_tests'])
-		self.assertEqual(31, len(data['tests']))
+		self.assertEqual(29, data['expected_tests'])
+		self.assertEqual(32, len(data['tests']))
 		self.assertTrue(data['complete'])
 		follow = next(item for item in data['tests'] if item['test_id'] == 'view.fd.follow')
 		self.assertEqual(('view.follow.surviving.heartbeat_gap_ms.max', 11), (follow['headline']['metric'], follow['headline']['median']))
+		everything = next(item for item in data['tests'] if item['test_id'] == 'view.everything')
+		self.assertEqual(('view.complete.heartbeat_gap_ms.max', 12), (everything['headline']['metric'], everything['headline']['median']))
 		medium = next(item for item in data['tests'] if item['test_id'] == 'selection.medium')
 		self.assertEqual(35, medium['headline']['median'])
 		self.assertEqual(5, medium['headline']['count'])
@@ -965,12 +967,12 @@ class PerformanceRecordTest(TestCase):
 		catalog = records.load_catalog()
 		self.assertEqual(16, len(catalog['tests']))
 		self.assertEqual(['pane.load.medium', 'refresh.medium', 'filter.medium',
-			'fuzzy.medium', 'quickview.medium', 'selection.medium', 'view.fd.follow', 'copy.flat', 'copy.tree',
+			'fuzzy.medium', 'quickview.medium', 'selection.medium', 'view.fd.follow', 'view.everything', 'copy.flat', 'copy.tree',
 			'copy.flat.deferred', 'copy.flat.large', 'copy.flat.large.deferred'],
 			[test['id'] for test in catalog['full_tests']])
 		self.assertEqual(50000, catalog['fixtures']['flat-medium-v1']['files'])
 		for test in catalog['full_tests']:
-			if test['workload'] in ('copy', 'view-follow'):
+			if test['workload'] in ('copy', 'view-follow', 'view-everything'):
 				continue
 			reference = next(item for item in catalog['tests'] if item['id'] == test['id'].replace('.medium', '.large'))
 			self.assertEqual(dict(reference, id=test['id'], fixture=reference['fixture'].replace('large', 'medium')), test)
@@ -991,7 +993,7 @@ class PerformanceRecordTest(TestCase):
 				invoke.assert_not_called()
 				self.assertEqual(['flat-small-v1', 'flat-large-v1', 'recursive-v1', 'flat-small-v2', 'flat-large-v2', 'csv-64mb-v1'] +
 					(['flat-medium-v1', 'flat-medium-v2', 'copy-flat-v1', 'copy-tree-v1'] if full else []), prepared)
-				self.assertEqual(28 if full else 16, len(published[0]['catalog']['tests']))
+				self.assertEqual(29 if full else 16, len(published[0]['catalog']['tests']))
 				self.assertEqual('full' if full else 'regular', published[0]['suite_mode'])
 				self.assertNotIn('full_tests', published[0]['catalog'])
 
@@ -1172,6 +1174,22 @@ class PerformanceRecordTest(TestCase):
 			with self.subTest(identity=test['id']), patch.object(generated_views, 'child', return_value=0) as child:
 				self.assertEqual(0, suite.child(test, catalog, Path('fixture'), False, None))
 				child.assert_called_once_with(Path('fixture'), catalog['protocol']['viewport'], files)
+
+	def test_everything_view_dispatch_asks_for_the_catalogs_rows(self):
+		from fman_performancetest import generated_views
+		catalog = records.load_catalog()
+		test = next(test for test in catalog['full_tests'] if test['workload'] == 'view-everything')
+		self.assertEqual(('view.everything', 10000), (test['id'], test['rows']))
+		with patch.object(generated_views, 'child', return_value=0) as child:
+			self.assertEqual(0, suite.child(test, catalog, Path('fixture'), False, None))
+		child.assert_called_once_with(Path('fixture'), catalog['protocol']['viewport'], 10000, everything=True)
+		with TemporaryDirectory() as directory:
+			broken = deepcopy(catalog)
+			del next(item for item in broken['full_tests'] if item['id'] == test['id'])['rows']
+			path = Path(directory, 'catalog.yaml')
+			path.write_text(json.dumps(broken), encoding='utf-8')
+			with self.assertRaisesRegex(ValueError, 'Invalid Everything view definition'):
+				records.load_catalog(path)
 
 	def test_refresh_dispatch_uses_catalog_cases_without_navigation(self):
 		from fman_performancetest import pane_rendering_benchmark

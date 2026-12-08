@@ -19,6 +19,7 @@ from threading import Condition, Event, Lock, Thread, Timer, local
 from time import monotonic, perf_counter, sleep
 
 import logging
+import ntpath
 import os
 import stat
 import struct
@@ -77,6 +78,15 @@ FOLLOWER_IDLE = 5.0
 RUNNING, COMPLETE, STOPPED, LIMITED, ERROR, EXPIRED = 'running', 'complete', 'stopped', 'limited', 'error', 'expired'
 NAMES, LINES, FILES = 'names', 'lines', 'files'
 LINE_COLUMN, TEXT_COLUMN = 'fman.impl.views.Line', 'fman.impl.views.Text'
+# My Computer (Done/FindFiles003.md): the root of a view whose rows come from any drive.
+# A label is then an absolute path on a drive, `C:\src\a.cpp`; the location above such a
+# view is the drives'. Its file rows show their name and folder in two columns, from the
+# provider columns `file_name` and `folder`.
+MY_COMPUTER, COMPUTER_URL = '', 'drives://'
+FILE_NAME_COLUMN, FOLDER_COLUMN = 'fman.impl.views.FileName', 'fman.impl.views.Folder'
+CREATED_COLUMN, ATTRIBUTES_COLUMN = 'fman.impl.views.Created', 'fman.impl.views.Attributes'
+# What a step's label starts with: the tool its generator runs.
+TOOLS = {'names': 'fd', 'contents': 'rg', 'everything': 'es'}
 
 
 class Stopped(Exception):
@@ -85,9 +95,9 @@ class Stopped(Exception):
 
 @dataclass(frozen=True)
 class Step:
-	"""What a view ran: the generator `kind` ('names' or 'contents'), the strip's
-	`query` line and `state` (pattern mode, case and toggles, as sorted pairs),
-	the `scope` ('folder', 'shown', 'selected' or 'other'), the `options` the
+	"""What a view ran: the generator `kind` ('names', 'contents' or 'everything'), the
+	strip's `query` line and `state` (pattern mode, case and toggles, as sorted pairs),
+	the `scope` ('folder', 'shown', 'selected', 'other' or 'computer'), the `options` the
 	generator reads (sorted pairs) and the `rows` it makes (names, lines or files)."""
 	kind: str
 	query: str
@@ -99,7 +109,7 @@ class Step:
 	@property
 	def label(self):
 		text = self.query.strip()
-		return ('fd ' if self.kind == 'names' else 'rg ') + (text or '(all)')
+		return '%s %s' % (TOOLS.get(self.kind, self.kind), text or '(all)')
 
 
 class Capture:
@@ -138,10 +148,13 @@ class Capture:
 @dataclass(frozen=True)
 class Input:
 	"""A step's input, captured when its scope was chosen. `root` is an absolute
-	folder; it is searched when the input has neither `items` ((relative path,
-	is_dir, size) per item) nor a `capture` of them. A rerun recomputes the items
+	folder, or MY_COMPUTER for rows from any drive; a folder is searched when the
+	input has neither `items` ((relative path, is_dir, size) per item; absolute
+	paths below My Computer) nor a `capture` of them. A rerun recomputes the items
 	from `source` (the input location) with its Filter Bar text and hidden-files
-	setting (shown items) or the selected keys."""
+	setting (shown items) or the selected keys. `within` holds the folders the parent
+	view searched (searched_prefixes), when it declared them: a later step's row moved
+	out of them leaves, as the parent's does."""
 	root: str
 	items: tuple | None = None
 	source: str = ''
@@ -149,6 +162,7 @@ class Input:
 	hidden_shown: bool = True
 	keys: tuple | None = None
 	capture: Capture | None = None
+	within: tuple = ()
 
 	@property
 	def searches_items(self):
@@ -191,6 +205,8 @@ class View:
 	# The journal's sequence the listing reflects, and whether a change it could not follow made it stale.
 	through: int = 0
 	stale: bool = False
+	# The folders its run searched, as prefixes (searched_prefixes): a row moved out of them leaves.
+	within: tuple = ()
 
 	@property
 	def location(self):
@@ -218,6 +234,13 @@ def is_view(url):
 	return isinstance(url, str) and url.startswith(SCHEME)
 
 
+def is_shown(view, listing):
+	"""Whether `listing`, the rows a pane shows, is the view's. Not always the same object:
+	a pane keeps the listing it shows when a reload brings an equal one, as a run's final
+	rows are when its last publication already held them all."""
+	return listing is view.listing or listing is not None and listing == view.listing
+
+
 def split(url_or_path):
 	"""(view number, row key) of a `view://` URL or path; the key is '' for the view."""
 	path = splitscheme(url_or_path)[1] if is_view(url_or_path) else url_or_path
@@ -231,6 +254,63 @@ def split(url_or_path):
 def row_key(relative, line=None):
 	key = relative.replace('/', '\\').replace('\\', '|')
 	return key if line is None else '%s:%d' % (key, line)
+
+
+def computer_label(path):
+	"""`path` as a label below My Computer: an absolute path on a drive, its drive letter
+	upper-cased. Raises ValueError for any other path: a UNC or relative one, a drive's
+	root, which is no row, or one Windows cannot address exactly (_unaddressable)."""
+	path = path.replace('/', '\\')
+	if len(path) < 4 or path[1:3] != ':\\' or not (path[0].isascii() and path[0].isalpha()) or \
+			path.endswith('\\') or '\\\\' in path or '\0' in path:
+		raise ValueError('Not a file or folder on a drive: ' + path)
+	if _unaddressable(path):
+		raise ValueError('Windows cannot address a name that ends with a dot or a space: ' + path)
+	return path[0].upper() + path[1:] if path[0].islower() else path
+
+
+def _unaddressable(path):
+	"""Whether a part of `path` ends with a dot or a space, `.` and `..` included. Windows
+	drops them from a path, which then reaches another item: `C:\\a\\paired.txt.` reaches
+	`C:\\a\\paired.txt`. Such a name is no row below My Computer (Done/FindFiles003.md)."""
+	return any(part.endswith(('.', ' ')) for part in path.split('\\')[1:])
+
+
+def _parts(label):
+	"""(folder, file name) of an absolute label; a drive's own folder reads `C:\\`."""
+	folder, _, name = label.rpartition('\\')
+	return (folder + '\\' if len(folder) == 2 else folder), name
+
+
+def provider_columns(root, options=(), lines=False):
+	"""The provider columns of a view's rows: a result of `lines` has each line's number,
+	text and match spans; file rows have none below a folder, and below My Computer each
+	row's file name and folder, and its creation time when the step's `options` (sorted
+	pairs) show the Created column."""
+	if lines:
+		return 'line', 'text', 'spans'
+	if root != MY_COMPUTER:
+		return ()
+	created = 'created' in (dict(options).get('columns') or ())
+	return ('file_name', 'folder', 'created') if created else ('file_name', 'folder')
+
+
+def _empty(location, root, step):
+	"""A view's listing without rows: it has the view's provider columns, so it sorts by them
+	(a result of lines that found nothing sorts by Line)."""
+	columns = provider_columns(root, step.options, step.rows == LINES)
+	return Listing.create(location, (), extra=tuple((key, ()) for key in columns))
+
+
+def searched_prefixes(folders):
+	"""`folders` as what a path inside one of them starts with, compared as Windows
+	compares names (ntpath.normcase): `D:\\Masse` is not inside `D:\\Maße`."""
+	return tuple(ntpath.normcase(folder).rstrip('\\') + '\\' for folder in folders)
+
+
+def is_inside(path, prefixes):
+	"""Whether `path` is one of the folders of `prefixes` (searched_prefixes) or inside one."""
+	return ntpath.normcase(path + '\\').startswith(prefixes)
 
 
 def _identity(key):
@@ -383,12 +463,17 @@ class Pace:
 
 class Sink:
 	"""A run's rows: generators add them (from any thread), the run publishes them.
-	Rows keep only their key and relative path; the target is the root joined to it."""
+	Rows keep only their key and relative path; the target is the root joined to it.
+	Below My Computer a path is absolute, and file rows keep their file name and folder
+	(and, with `created`, their creation time) as provider columns."""
 
-	def __init__(self, run, root, follow):
+	def __init__(self, run, root, follow, created=False, lines=False):
 		self._run, self._follow = run, follow
 		self.root = root
 		self._prefix = os.path.join(root, '')
+		self._computer = root == MY_COMPUTER
+		self._created = created and self._computer
+		self.file_names, self.folders, self.created = [], [], []
 		self._lock = Lock()
 		self.pace = Pace()
 		self.keys, self.labels = [], []
@@ -401,7 +486,8 @@ class Sink:
 		self._chunks = []  # (rows, future) of os.stat reads not yet applied
 		self._submitted = 0  # the rows before it are read or being read
 		self._settling = False
-		self._line_rows = False
+		# A result of lines has their columns from the start: one that finds none sorts by Line.
+		self._line_rows = lines
 		self.limit = MAX_ROWS
 		self.limit_reason = 'Limit of {:,} rows reached'.format(MAX_ROWS)
 		self.limited = ''
@@ -413,6 +499,17 @@ class Sink:
 		hands the GIL over now and then."""
 		self._run.check()
 		self.pace()
+
+	@property
+	def stopped(self):
+		"""Whether the run stopped: for a generator that waits on something it can cancel."""
+		return self._run.stopped
+
+	def within(self, folders):
+		"""Declare the folders the run searches: a row the application later moves out of
+		them leaves the result (Done/FindFiles003.md). A generator that searches less than
+		its root calls it before it adds rows."""
+		self._run.within = searched_prefixes(folders)
 
 	def spawn(self, arguments, cwd=None, stdin=None):
 		"""Start a tool process the run kills when it stops."""
@@ -427,6 +524,8 @@ class Sink:
 		self._run.check()
 		if not relatives:
 			return True
+		if self._computer:
+			relatives = [computer_label(path) for path in relatives]
 		# Whole-batch string operations keep this thread's GIL time short.
 		labels = '\0'.join(relatives)
 		if '/' in labels:
@@ -450,6 +549,8 @@ class Sink:
 				self.keys += fresh
 				self.labels += [batch[key] for key in fresh] if nested else fresh
 				self._labelled = self._labelled or nested
+				if self._computer:
+					self._split([batch[key] for key in fresh])
 				self.is_dir += [bool(is_dir)] * count
 				self.sizes += [None] * count
 				self.mtimes += [None] * count
@@ -461,10 +562,59 @@ class Sink:
 		self.pace()
 		return not full
 
+	def add_entries(self, paths, is_dir, sizes, mtimes_ns, attributes, created_ns=None):
+		"""Rows with their metadata, in one step (Done/FindFiles003.md): no os.stat and no
+		scan reads them. The paths are as add_paths takes them, and the other arguments
+		hold a value per path. A generator adds its rows this way or by path, not both.
+		False once the view is full."""
+		self._run.check()
+		if not paths:
+			return True
+		labels = [computer_label(path) if self._computer else path.replace('/', '\\') for path in paths]
+		batch = {}
+		for index, label in enumerate(labels):
+			batch.setdefault(label.replace('\\', '|'), index)
+		with self._lock:
+			seen = self._seen
+			fresh = [key for key in batch if key not in seen]
+			room = self.limit - len(self.keys)
+			full = len(fresh) > room
+			if full:
+				del fresh[room:]
+				self.limited = self.limit_reason
+			if fresh:
+				rows = [batch[key] for key in fresh]
+				count = len(fresh)
+				seen.update(fresh)
+				self.keys += fresh
+				self.labels += [labels[row] for row in rows]
+				self._labelled = True
+				if self._computer:
+					self._split([labels[row] for row in rows],
+						None if created_ns is None else [created_ns[row] for row in rows])
+				self.is_dir += [bool(is_dir[row]) for row in rows]
+				self.sizes += [sizes[row] for row in rows]
+				self.mtimes += [mtimes_ns[row] for row in rows]
+				self.attributes += [attributes[row] for row in rows]
+				values = [1] * (2 * count)
+				values[0::2] = map(hash, fresh)
+				self._identities += struct.pack('<%dq' % (2 * count), *values)
+			# Nothing is left to read for them.
+			self._submitted = len(self.keys)
+		self.pace()
+		return not full
+
+	def _split(self, labels, created=None):
+		# Under the lock: the folder, file name and creation time of new rows below My Computer.
+		parts = [_parts(label) for label in labels]
+		self.folders += [folder for folder, name in parts]
+		self.file_names += [name for folder, name in parts]
+		self.created += [None] * len(labels) if created is None else created
+
 	def add_line(self, relative, line, text, spans=()):
 		"""A matching line: its file (relative to the root), number, text and match spans in it."""
 		self._run.check()
-		relative = relative.replace('/', '\\')
+		relative = computer_label(relative) if self._computer else relative.replace('/', '\\')
 		with self._lock:
 			accepted = self._accept('%s:%d' % (relative.replace('\\', '|'), line))
 			if not accepted:
@@ -631,6 +781,10 @@ class Sink:
 			if self._line_rows:
 				extra = (('line', tuple(self.lines[:count])), ('text', tuple(self.texts[:count])),
 					('spans', tuple(self.spans[:count])))
+			elif self._computer:
+				extra = (('file_name', tuple(self.file_names[:count])), ('folder', tuple(self.folders[:count])))
+				if self._created:
+					extra += (('created', tuple(self.created[:count])),)
 		return Listing.create(location, keys, is_dir=is_dir, sizes=sizes, mtimes_ns=mtimes, attributes=attributes,
 			created_ns=(1,) * count, identities=identities, labels=labels, extra=extra)
 
@@ -663,6 +817,8 @@ class Run:
 		# thread at a time, reads and changes these.
 		self.through = registry._sequence()
 		self.ops, self.edits, self.stale, self.dirty = [], None, False, False
+		# The folders the generator declared it searches (Sink.within), as prefixes.
+		self.within = ()
 
 	def start(self):
 		Thread(target=self._execute, name='view-%d' % self.number, daemon=True).start()
@@ -707,10 +863,11 @@ class Run:
 				child.kill()
 			self.finished.set()
 
-	def generate(self, generator, request):
-		"""Run `generator` into this run's view; publish as rows arrive and at the end.
-		Returns the final status."""
-		sink = Sink(self, request.root, bool(request.options.get('links')))
+	def generate(self, generator, request, lines=False):
+		"""Run `generator` into this run's view, a result of `lines` or of files; publish as
+		rows arrive and at the end. Returns the final status."""
+		sink = Sink(self, request.root, bool(request.options.get('links')),
+			'created' in (request.options.get('columns') or ()), lines)
 		maximum = request.options.get('max')
 		if isinstance(maximum, int) and 0 < maximum < MAX_ROWS:
 			sink.limit, sink.limit_reason = maximum, 'max:{:,} reached'.format(maximum)
@@ -792,16 +949,29 @@ def _root_prefix(root):
 	return url if url.endswith('/') else url + '/'
 
 
+# My Computer's prefix: every file URL is below it.
+_COMPUTER_PREFIX = 'file://'
+
+
 def _place(url, prefix):
 	"""Where a record's URL is to a root (`prefix`, its URL and '/'): its label below the
 	root, '' for the root, _ABOVE for a folder above it, _FOLDED when it is one of them
-	only ignoring case, else None. A scheme's root (a provider leaving) is never above."""
+	only ignoring case, else None. A scheme's root (a provider leaving) is never above.
+	Below My Computer a file or folder on a drive is its absolute path, as its row's
+	label spells it (computer_label); a drive is `C:`; anything else, a path Windows
+	cannot address exactly included, is None: a row moved there leaves."""
+	if not splitscheme(url)[1]:
+		return None
+	if prefix == _COMPUTER_PREFIX:
+		path = url[len(prefix):].replace('/', '\\').rstrip('\\') if url.startswith(prefix) else ''
+		if len(path) < 2 or path[1] != ':' or path[2:3] not in ('', '\\') or not (path[0].isascii() and path[0].isalpha()) \
+				or _unaddressable(path):
+			return None
+		return path[0].upper() + path[1:]
 	if url.startswith(prefix):
 		return url[len(prefix):].replace('/', '\\')
 	if url + '/' == prefix:
 		return ''
-	if not splitscheme(url)[1]:
-		return None
 	if prefix.startswith(url.rstrip('/') + '/'):
 		return _ABOVE
 	lowered, key = url.lower(), prefix.lower()
@@ -815,7 +985,8 @@ def convert(records, root, exists=os.path.lexists):
 	the root onto a path in it is a change there (the file at it was replaced). Stale when
 	a record moves the root, or names a path in it only ignoring case, or when a move's
 	destination, carried through the later moves, does not exist: the reports arrived
-	out of order."""
+	out of order. Below My Computer every move on a drive is an op, so follow() checks
+	the destinations of those that concern a row instead."""
 	prefix, ops = _root_prefix(root), []
 	for record in records:
 		if record.kind == ADDED or record.url.startswith(SCHEME):
@@ -842,6 +1013,8 @@ def convert(records, root, exists=os.path.lexists):
 			ops.append((REMOVED, None, None) if source == '' or source is _ABOVE else (REMOVED, source, None))
 		elif record.kind == CHANGED:
 			ops.append((CHANGED, source, None))
+	if root == MY_COMPUTER:
+		return ops, False
 	edits, steps, existing = _Edits(ops), {}, {}
 	for index, (kind, source, destination) in enumerate(ops):
 		if kind == MOVED and destination is not None:
@@ -965,7 +1138,12 @@ class _Edits:
 		return result
 
 
-def follow(listing, root, edits, lines=False, links=False, read=None, check=None):
+def _verifier(root):
+	"""follow()'s `exists` for a view of `root`: below a folder convert() has checked the moves."""
+	return os.path.lexists if root == MY_COMPUTER else None
+
+
+def follow(listing, root, edits, lines=False, links=False, read=None, check=None, within=(), exists=None):
 	"""A view's `listing` after `edits` (an _Edits): (listing, stale); the same listing when
 	nothing changed for it. Rows of removed targets, or moved out of the root, leave; moved
 	ones keep their key, so marks and the cursor stay, with a new label; a move's
@@ -973,7 +1151,12 @@ def follow(listing, root, edits, lines=False, links=False, read=None, check=None
 	or one overwritten by a file no row showed, is read again (`read`, as _reread); a gone
 	one, or one now of another kind, leaves. Stale, with `listing` unchanged, when an op
 	names a row's path only ignoring case, a result of lines has a changed file, more than
-	RESTAT_ROWS rows need reading again, or one cannot be read now."""
+	RESTAT_ROWS rows need reading again, or one cannot be read now.
+
+	`within` (searched_prefixes): a moved row now outside those folders leaves. `exists`,
+	for a view below My Computer: stale too when the destination of a move that moved or
+	displaced a row, carried through the later moves, does not exist (as convert checks
+	every move below a folder)."""
 	if edits.removes_all:
 		return Listing.create(listing.location, (), scope=listing.scope,
 			extra=tuple((key, ()) for key in listing._keys)), False
@@ -996,9 +1179,13 @@ def follow(listing, root, edits, lines=False, links=False, read=None, check=None
 	retargeting = set()
 	for fate in memo.values():
 		retargeting.update(fate[2])
+	if exists is not None and not _moves_done(edits, memo, root, exists):
+		return listing, True
 	left, changed = set(), {}
 	for row, (label, displaced, moved, touched) in concerned.items():
 		if label is None or not retargeting.isdisjoint(displaced):
+			left.add(row)
+		elif moved and within and not is_inside(label, within):
 			left.add(row)
 		elif touched or displaced:
 			changed.setdefault(label, []).append(row)
@@ -1019,6 +1206,30 @@ def follow(listing, root, edits, lines=False, links=False, read=None, check=None
 			else:
 				values[row] = value
 	return _rebuilt(listing, concerned, left, values, bool(retargeting), pace), False
+
+
+def _moves_done(edits, fates, root, exists):
+	"""Whether the moves that moved or displaced a row (its walk in `fates`) were done as
+	reported: the destination of each, carried through the later moves, exists. False too
+	when one names a path only ignoring case."""
+	concerning = set()
+	for label, displaced, moved, touched in fates.values():
+		concerning.update(displaced)
+		concerning.update(moved)
+	steps, existing = {}, {}
+	try:
+		for index in sorted(concerning):
+			kind, source, destination = edits.ops[index]
+			if kind == MOVED and destination is not None:
+				final = edits.final(destination, index, steps)
+				if final is not None:
+					if final not in existing:
+						existing[final] = exists(os.path.join(root, final))
+					if not existing[final]:
+						return False
+	except _Unsure:
+		return False
+	return True
 
 
 # Rows copied between two hand-overs of the GIL while a listing is rebuilt.
@@ -1056,10 +1267,16 @@ def _rebuilt(listing, concerned, left, values, retargeted, pace):
 			column[position(row)] = item
 	identities = listing.identities
 	packed = b''.join([identities[16 * begin:16 * end] for begin, end in spans])
+	extra = {key: pick(column) for key, column in listing.extra}
+	if retargeted and 'file_name' in extra:
+		# Below My Computer a retargeted row shows its new file name and folder.
+		for row, fate in concerned.items():
+			if row not in left:
+				extra['folder'][position(row)], extra['file_name'][position(row)] = _parts(fate[0])
 	return Listing.create(listing.location, pick(listing.names), is_dir=tuple(columns[0]), sizes=tuple(columns[1]),
 		mtimes_ns=tuple(columns[2]), attributes=tuple(columns[3]), created_ns=tuple(pick(listing.created_ns)),
 		identities=packed, scope=listing.scope, labels=labels,
-		extra=tuple((key, tuple(pick(column))) for key, column in listing.extra))
+		extra=tuple((key, tuple(column)) for key, column in extra.items()))
 
 
 class Registry:
@@ -1095,7 +1312,8 @@ class Registry:
 		with self._lock:
 			number = self._next
 			self._next += 1
-			self._views[number] = View(number, step, input_, parent, origin, listing=Listing.create(SCHEME + str(number), ()))
+			self._views[number] = View(number, step, input_, parent, origin,
+				listing=_empty(SCHEME + str(number), input_.root, step))
 		return number
 
 	def get(self, number):
@@ -1130,8 +1348,10 @@ class Registry:
 			generator = generator or get_generator(step.kind)
 			if generator is None:
 				raise ValueError('No %s search is installed.' % step.kind)
+			lines = step.rows == LINES
 			run = view.run = Run(self, number, lambda run: run.generate(generator,
-				Request(input_.root, dict(step.options), input_.item_list(run.check))))
+				Request(input_.root, dict(step.options), input_.item_list(run.check)), lines))
+			run.within = input_.within
 			view.status, view.notes, view.stale = RUNNING, (), False
 		if previous is not None:
 			previous.stop()
@@ -1162,13 +1382,14 @@ class Registry:
 			with self._lock:
 				view.input = input_
 			if not input_.items:
-				self._finish(run, Listing.create(view.location, ()), ERROR, ('No items to search',))
+				self._finish(run, _empty(view.location, input_.root, view.step), ERROR, ('No items to search',))
 				return
 		generator = get_generator(view.step.kind)
 		if generator is None:
 			self._finish(run, None, ERROR, ('No %s search is installed.' % view.step.kind,))
 			return
-		run.generate(generator, Request(input_.root, dict(view.step.options), input_.items))
+		run.within = input_.within
+		run.generate(generator, Request(input_.root, dict(view.step.options), input_.items), view.step.rows == LINES)
 
 	def _recapture(self, run, input_):
 		"""The items of `input_.source` now: a view reruns first; shown items reapply the
@@ -1192,12 +1413,15 @@ class Registry:
 					inner.stop()
 					run.check()
 			listing = self.listing(parent)
+			# The folders the parent searched this time: the database's may have changed.
+			within = parent_view.within
 		else:
 			listing = self._scan_folder(source, run.check) if self._scan_folder else _scan_folder(source, run.check)
+			within = input_.within
 		run.check()
 		keys = input_.selected_keys()
 		if listing is None:
-			return Input(input_.root, (), input_.source, input_.filter_text, input_.hidden_shown, keys)
+			return Input(input_.root, (), input_.source, input_.filter_text, input_.hidden_shown, keys, within=within)
 		order = range(len(listing))
 		if keys is not None:
 			entries = [index for index in (listing.index_of(key) for key in keys) if index >= 0]
@@ -1208,7 +1432,7 @@ class Registry:
 			if input_.filter_text:
 				entries = list(listing._matching(entries, compile_filter(input_.filter_text).program, run.check))
 		return Input(input_.root, items_of(listing, entries, input_.root, run.check), input_.source,
-			input_.filter_text, input_.hidden_shown, keys)
+			input_.filter_text, input_.hidden_shown, keys, within=within)
 
 	def stop(self, number):
 		with self._lock:
@@ -1254,7 +1478,7 @@ class Registry:
 			if listing is None:
 				view.stale = True
 			else:
-				view.listing, view.through = listing, through
+				view.listing, view.through, view.within = listing, through, run.within
 		self._notify(run.number)
 		if listing is None:
 			run.stop()
@@ -1271,7 +1495,7 @@ class Registry:
 			if run.stale:
 				view.stale = True
 			elif listing is not None:
-				view.listing, view.through = listing, through
+				view.listing, view.through, view.within = listing, through, run.within
 			view.status, view.notes = status, notes
 			view.run = None
 			behind = self._behind(view)
@@ -1317,7 +1541,7 @@ class Registry:
 				run.edits = _Edits(run.ops)
 			run.through = through
 		if run.edits is not None:
-			listing, stale = follow(listing, root, run.edits, lines, links)
+			listing, stale = follow(listing, root, run.edits, lines, links, within=run.within, exists=_verifier(root))
 			if stale:
 				run.stale = True
 				return None, run.through
@@ -1400,7 +1624,7 @@ class Registry:
 				view = self._views.get(number)
 				if view is None or not view.watched or view.run is not None or view.listing is None or view.stale:
 					return False
-				base, since = view.listing, view.through
+				base, since, within = view.listing, view.through, view.within
 			journal = self._journal()
 			if journal is None:
 				return False
@@ -1410,7 +1634,7 @@ class Registry:
 				ops, stale = convert(records, view.input.root)
 				if ops and not stale:
 					listing, stale = follow(base, view.input.root, _Edits(ops), view.step.rows == LINES,
-						bool(dict(view.step.options).get('links')))
+						bool(dict(view.step.options).get('links')), within=within, exists=_verifier(view.input.root))
 			with self._lock:
 				if view.listing is not base or view.through != since or view.run is not None or \
 						self._views.get(number) is not view:
@@ -1503,14 +1727,19 @@ def _scan_folder(url, check):
 
 def items_of(listing, entries, root, check=None):
 	"""(relative path, is_dir, size) per entry of a folder's or a view's listing, each
-	target once; relative to `root`, the folder searched. For many entries it runs on a
-	run's thread (Capture): `check` is called, and the GIL handed over, a piece at a time."""
+	target once; relative to `root`, the folder searched, or absolute below My Computer.
+	For many entries it runs on a run's thread (Capture): `check` is called, and the GIL
+	handed over, a piece at a time."""
 	if is_view(listing.location):
 		folder, names = REGISTRY.get(split(listing.location)[0]).input.root, listing.display_names
 	else:
 		folder, names = as_human_readable(listing.location), listing.names
-	base = os.path.relpath(folder, root)
-	prefix = '' if base == os.curdir else base + os.sep
+	if root == MY_COMPUTER:
+		# A view below My Computer: its labels are absolute.
+		prefix = ''
+	else:
+		base = os.path.relpath(folder, root)
+		prefix = '' if base == os.curdir else base + os.sep
 	is_dir, sizes = listing.is_dir, listing.sizes
 	pace, result, seen = Pace(), [], set()
 	for offset in range(0, len(entries), PIECE):
@@ -1526,13 +1755,25 @@ def items_of(listing, entries, root, check=None):
 
 
 def root_of(url):
-	"""The folder a location searches: a folder itself, or a view's root."""
+	"""The folder a location searches: a folder itself, or a view's root (MY_COMPUTER for
+	a view of rows from any drive, which has no folder)."""
 	if is_view(url):
 		return REGISTRY.get(split(url)[0]).input.root
 	scheme, path = splitscheme(url)
 	if scheme != 'file://':
 		raise ValueError('Search needs a local folder.')
 	return as_human_readable(url)
+
+
+def within_of(url):
+	"""The folders a view's run declared it searched (searched_prefixes), else (): what a
+	later step on its rows keeps them within."""
+	if not is_view(url):
+		return ()
+	try:
+		return REGISTRY.get(split(url)[0]).within
+	except FileNotFoundError:
+		return ()
 
 
 def open_view(pane, step, input_, kept=True):
@@ -1715,13 +1956,15 @@ def parent_of(url):
 
 
 def root_folder(url):
-	"""A location to restore after a restart: a view's root folder, else the location."""
+	"""A location to restore after a restart: a view's root folder (the drives for a view
+	below My Computer), else the location."""
 	if not is_view(url):
 		return url
 	try:
-		return as_url(REGISTRY.get(split(url)[0]).input.root)
+		root = REGISTRY.get(split(url)[0]).input.root
 	except FileNotFoundError:
 		return None
+	return as_url(root) if root != MY_COMPUTER else COMPUTER_URL
 
 
 def is_pending(url):
@@ -1751,10 +1994,13 @@ def describe(url):
 			status = status_text(view)
 		current = view.parent
 	if not is_view(current) and current:
-		try:
-			crumbs.append(as_human_readable(current))
-		except ValueError:
-			crumbs.append(current)
+		if current == COMPUTER_URL:
+			crumbs.append('My Computer')
+		else:
+			try:
+				crumbs.append(as_human_readable(current))
+			except ValueError:
+				crumbs.append(current)
 	text = ' \u203a '.join(reversed(crumbs))
 	return text + (' \u00b7 ' + status if status else '')
 
@@ -1805,6 +2051,12 @@ class ViewFileSystem(FileSystem):
 		view, key = self._view(path)
 		if view.step.rows == LINES:
 			return 'core.Name', LINE_COLUMN, TEXT_COLUMN
+		if view.input.root == MY_COMPUTER:
+			# A file's name and its folder, which may be on any drive (Done/FindFiles003.md).
+			optional = dict(view.step.options).get('columns') or ()
+			return (FILE_NAME_COLUMN, FOLDER_COLUMN, 'core.Size', 'core.Modified',
+				*((CREATED_COLUMN,) if 'created' in optional else ()),
+				*((ATTRIBUTES_COLUMN,) if 'attributes' in optional else ()))
 		return 'core.Name', 'core.Size', 'core.Modified'
 
 	def scan(self, path, check_canceled):
@@ -1812,7 +2064,7 @@ class ViewFileSystem(FileSystem):
 		if key:
 			raise NotADirectoryError(SCHEME + path)
 		check_canceled()
-		return view.listing if view.listing is not None else Listing.create(view.location, ())
+		return view.listing if view.listing is not None else _empty(view.location, view.input.root, view.step)
 
 	def iterdir(self, path):
 		listing = self.scan(path, lambda: None)
@@ -1880,3 +2132,72 @@ class Text(Column):
 
 	def keys(self, listing, ascending):
 		return listing.column('text')
+
+
+# The columns of file rows below My Computer (Done/FindFiles003.md). Name and Folder sort
+# natively by their provider columns, in natural order with ties in the label's order:
+# the rows of a folder stay together, by name.
+
+class FileName(Column):
+	keys_depend_on_external_data = False
+	display_name = 'Name'
+	field = TableField(('extra', 'file_name'))
+
+	def text(self, listing, index):
+		return listing.column_at('file_name', index)
+
+	def keys(self, listing, ascending):
+		return listing.column('file_name')
+
+
+class Folder(Column):
+	keys_depend_on_external_data = False
+	display_name = 'Folder'
+	field = TableField(('extra', 'folder'))
+
+	def text(self, listing, index):
+		return listing.column_at('folder', index)
+
+	def keys(self, listing, ascending):
+		return listing.column('folder')
+
+
+class Created(Column):
+	keys_depend_on_external_data = False
+	display_name = 'Created'
+	field = TableField(('extra', 'created'))
+
+	def text(self, listing, index):
+		created = listing.column_at('created', index)
+		if created is None:
+			return ''
+		from datetime import datetime
+		from PyQt5.QtCore import QDateTime, QLocale
+		try:
+			timestamp = datetime.fromtimestamp(created / 1_000_000_000).timestamp()
+		except (OSError, OverflowError, ValueError):
+			return ''
+		# As Core's Modified column shows a date.
+		return QDateTime.fromMSecsSinceEpoch(int(timestamp * 1000)).toString(
+			QLocale().dateTimeFormat(QLocale.ShortFormat).replace('yyyy', 'yy'))
+
+	def keys(self, listing, ascending):
+		return listing.column('created')
+
+
+_ATTRIBUTE_LETTERS = ((0x1, 'R'), (0x2, 'H'), (0x4, 'S'), (0x20, 'A'), (0x400, 'L'), (0x800, 'C'), (0x4000, 'E'))
+
+
+class Attributes(Column):
+	"""A row's attributes as letters: Read-only, Hidden, System, Archive, Link (a reparse
+	point), Compressed, Encrypted. Sorted in Python: only a step that asks for the column
+	shows it, and Everything's results hold at most 10,000 rows."""
+	keys_depend_on_external_data = False
+	display_name = 'Attributes'
+
+	def text(self, listing, index):
+		attributes = listing.attributes_at(index)
+		return ''.join(letter for bit, letter in _ATTRIBUTE_LETTERS if attributes & bit)
+
+	def keys(self, listing, ascending):
+		return listing.attributes

@@ -10,7 +10,7 @@ from datetime import date
 
 import re
 
-NAMES, CONTENTS = 'names', 'contents'
+NAMES, CONTENTS, EVERYTHING = 'names', 'contents', 'everything'
 MODES = ('literal', 'glob', 'regex')
 CASES = ('smart', 'sensitive', 'insensitive')
 TYPES = ('all', 'f', 'd', 'l', 'x', 'ef', 'ed', 's', 'p', 'b', 'c')
@@ -268,6 +268,192 @@ def _read(key, value):
 def is_sensitive(text, case):
 	"""Smart case is sensitive when the text has an upper-case letter."""
 	return case == 'sensitive' or case == 'smart' and any(char.isupper() for char in text)
+
+
+# Find files (Everything) (Done/FindFiles003.md). Its line is Everything's own syntax and
+# goes to Everything as typed: nothing here decides what a query finds. These tables and
+# functions only draw its functions as chips, complete them and let the options sheet
+# write them. function: (meaning, example), in the order completion and F1 list them:
+# the ones the bundled Everything 1.4.1 answers over its interface (`dcdupe:` and
+# `attribdupe:` find nothing there, so they are not offered).
+FUNCTIONS = {
+	'ext': ('Extensions, separated by ;', 'ext:pdf;docx'),
+	'size': ('Size: >1mb, 10kb..50kb, tiny to gigantic', 'size:>1mb'),
+	'dm': ('Date modified: today, lastweek, last7days, 2026-12, a..b', 'dm:lastweek'),
+	'dc': ('Date created, as dm:', 'dc:today'),
+	'da': ('Date accessed, as dm: (read from disk)', 'da:last7days'),
+	'file': ('Files only', 'file:'),
+	'folder': ('Folders only', 'folder:'),
+	'startwith': ('Names that start with the text', 'startwith:draft'),
+	'endwith': ('Names that end with the text', 'endwith:_old.txt'),
+	'len': ('Length of the name', 'len:>60'),
+	'parent': ('Items directly in a folder, not in its subfolders', 'parent:D:\\Docs'),
+	'empty': ('Empty folders', 'empty:'),
+	'childcount': ('Folders by the number of items inside', 'childcount:>100'),
+	'childfilecount': ('Folders by the number of files inside', 'childfilecount:0'),
+	'childfoldercount': ('Folders by the number of folders inside', 'childfoldercount:>10'),
+	'child': ('Folders that hold a name', 'child:readme.md'),
+	'depth': ('Items this many levels below their database folder', 'depth:2'),
+	'root': ('The database folders themselves', 'root:'),
+	'attrib': ('Attributes: R H S A D L C E', 'attrib:h'),
+	'type': ('The type Explorer shows', 'type:"Text Document"'),
+	'dupe': ('Items whose name another has', 'dupe:'),
+	'sizedupe': ('Files of the same size', 'sizedupe:'),
+	'dmdupe': ('Items with the same date modified', 'dmdupe:'),
+	'namepartdupe': ('Items with the same name, without its extension', 'namepartdupe:'),
+	'rc': ('Changes Everything saw while it ran, as dm:', 'rc:today'),
+	'count': ('At most this many results', 'count:100'),
+	'case': ('Match the case of one term', 'case:Report'),
+	'nocase': ('Ignore the case of one term', 'nocase:report'),
+	'ww': ('Match one term as whole words', 'ww:log'),
+	'noww': ('One term anywhere in a word', 'noww:log'),
+	'path': ('Match one term in the whole path', 'path:docs'),
+	'nopath': ('Match one term in the name only', 'nopath:docs'),
+	'regex': ('One term as a regular expression', 'regex:^IMG_\\d+'),
+	'noregex': ('One term as plain text', 'noregex:a.b'),
+	'wfn': ('Match one term as the whole file name', 'wfn:notes.txt'),
+	'diacritics': ('Match the accents of one term', 'diacritics:caf\u00e9'),
+}
+# The Type choice of the options sheet: (value, label, the extensions it writes with ext:).
+# Everything's own type words (audio:, pic:, ...) are filters of its window and find
+# nothing over its interface (Done/FindFiles003.md, review), so the sheet writes lists.
+EVERYTHING_TYPES = (
+	('audio', 'Audio', 'aac;flac;m4a;mid;mp3;ogg;opus;wav;wma'),
+	('zip', 'Compressed', '7z;bz2;cab;gz;rar;tar;tgz;xz;zip;zst'),
+	('doc', 'Document', 'doc;docx;odt;pdf;ppt;pptx;rtf;txt;xls;xlsx'),
+	('exe', 'Executable', 'bat;cmd;exe;msi;ps1;scr'),
+	('pic', 'Picture', 'bmp;gif;ico;jpeg;jpg;png;psd;tif;tiff;webp'),
+	('video', 'Video', 'avi;m4v;mkv;mov;mp4;mpeg;mpg;webm;wmv'),
+)
+_FUNCTION = re.compile(r'([a-z]+):')
+
+
+@dataclass(frozen=True)
+class Term:
+	"""A word of an Everything line, with its span. `key` is its function (`ext` of
+	`ext:pdf`) when FUNCTIONS knows it, else ''; `text` is what follows the function, or
+	the whole word, as typed (quotes kept). `outer` is where its `!` and `<` begin. It is
+	`top` outside `< >`, in a line without a top-level `|`. `error` is always '' (as Token)."""
+	start: int
+	end: int
+	key: str
+	text: str
+	outer: int
+	negated: bool = False
+	top: bool = True
+	error: str = ''
+
+	@property
+	def plain(self):
+		"""Whether the options sheet may rewrite it: at the top level and not after `!`."""
+		return self.top and not self.negated
+
+
+def everything_words(line):
+	"""Every word of an Everything line as a Term. Words end at spaces outside double
+	quotes and at `|`. `!` and `<` before a word, and `>` at its end, are operators, not
+	part of it; a `>` after `:` or a comparison (`size:>1mb`) is part of it."""
+	words, depth, position, length, alternatives = [], 0, 0, len(line), False
+	while position < length:
+		if line[position].isspace():
+			position += 1
+			continue
+		if line[position] == '|':
+			alternatives = alternatives or not depth
+			position += 1
+			continue
+		outer, negated = position, False
+		while position < length and line[position] in '!<':
+			if line[position] == '<':
+				depth += 1
+			else:
+				negated = True
+			position += 1
+		start, quoted = position, False
+		while position < length and (quoted or not (line[position].isspace() or line[position] == '|')):
+			if line[position] == '"':
+				quoted = not quoted
+			position += 1
+		end = position
+		closed = 0
+		while end > start and line[end - 1] == '>' and (end - 1 == start or line[end - 2] not in ':<>='):
+			end -= 1
+			closed += 1
+		if end > start:
+			word = line[start:end]
+			match = _FUNCTION.match(word)
+			key = match.group(1) if match and match.group(1) in FUNCTIONS else ''
+			words.append(Term(start, end, key, word[len(key) + 1:] if key else word, outer, negated, not depth))
+		depth = max(0, depth - closed)
+	if alternatives:
+		words = [Term(word.start, word.end, word.key, word.text, word.outer, word.negated, False) for word in words]
+	return tuple(words)
+
+
+def everything_terms(line):
+	"""The `function:value` terms of an Everything line: what the strip draws as chips."""
+	return tuple(word for word in everything_words(line) if word.key)
+
+
+def everything_value(term):
+	"""A term's value as a field shows it: without its double quotes."""
+	return term.text.replace('"', '')
+
+
+def _without(line, start, end):
+	"""`line` without [start, end) and one of the spaces beside it."""
+	if end < len(line) and line[end] == ' ':
+		end += 1
+	elif start and line[start - 1] == ' ':
+		start -= 1
+	return line[:start] + line[end:]
+
+
+def _appended(line, text):
+	return line.rstrip() + (' ' if line.strip() else '') + text
+
+
+def everything_set(line, key, value):
+	"""`line` with its plain `key:` term set to `key:value`, or with that term appended. A
+	value holding a space is quoted; '' writes the bare `key:`; None removes the plain
+	`key:` terms. A term after `!`, inside `< >` or in a line with a top-level `|` is the
+	user's own expression: it is never rewritten."""
+	terms = [term for term in everything_terms(line) if term.key == key and term.plain]
+	text = None
+	if value is not None:
+		value = value.replace('"', '')
+		text = key + ':' + ('"%s"' % value if any(char.isspace() for char in value) else value)
+	for term in reversed(terms):
+		if term is terms[0] and text is not None:
+			line = line[:term.start] + text + line[term.end:]
+		else:
+			line = _without(line, term.start, term.end)
+	if not terms and text is not None:
+		line = _appended(line, text)
+	return line
+
+
+def _exclusions(line):
+	"""The bare `!word` terms at the top level: the ones the Exclude field owns. A quoted
+	one (`!"my file"`) is the user's own: a field of words cannot show it."""
+	return [word for word in everything_words(line)
+		if word.negated and word.top and not word.key and word.outer == word.start - 1 and '"' not in word.text]
+
+
+def everything_exclusions(line):
+	"""The words the line excludes with a bare `!word`, in order."""
+	return [everything_value(word) for word in _exclusions(line)]
+
+
+def everything_exclude(line, words):
+	"""`line` with `!word` for each of `words` in place of its bare `!word` terms."""
+	for word in reversed(_exclusions(line)):
+		line = _without(line, word.outer, word.end)
+	for word in words:
+		word = word.replace('"', '').lstrip('!')
+		if word:
+			line = _appended(line, '!' + word)
+	return line
 
 
 def names_pattern(text, mode, case):

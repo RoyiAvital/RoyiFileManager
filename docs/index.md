@@ -22,7 +22,7 @@ Minimal interface. Fast navigation. Powerful search. Commands are always close.
 - **Fuzzy Find Files** - Search the path hierarchy with [`fzf`](https://github.com/junegunn/fzf) style search syntax.
 - **Search Files (`rg`)** - Search file contents with [`ripgrep`](https://github.com/burntsushi/ripgrep): matching lines stream into the pane as a search result. The panel form stays as _Search files (UI Demo)_.
 - **Find Files (`fd`)** - Find files by name, extension, date, size and type with [`fd`](https://github.com/sharkdp/fd): results stream into the pane as a search result you open, copy and search again. The panel form stays as _Find files with fd (UI Demo)_.
-- **Find Files (Everything)** - Find files by name and path using the _built in_ [Everything](https://www.voidtools.com) search engine with a full support of the [everything search syntax](https://www.voidtools.com/support/everything/search_syntax) and a dedicated indexed folder manager.
+- **Find Files (Everything)** - Find files by name and path using the _built in_ [Everything](https://www.voidtools.com) search engine with the [everything search syntax](https://www.voidtools.com/support/everything/search_syntax) and a dedicated indexed folder manager: results from any drive stream into the pane as a search result. The dialog form stays as _Find files (Everything) (UI Demo)_.
 - **Pane Filter** - Type directly in a pane to filter names with globs, anchors and negation.
 - **QuickView Mode** - Preview the selected files over the other pane with ++ctrl+q++.
 - **UI Components** - Build richer plug-ins with reusable dialogs, panels and controls.

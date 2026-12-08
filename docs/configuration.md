@@ -104,6 +104,10 @@ The Search Strip saves its toggles, pattern mode, case and its last 20 queries
 of each mode in `SearchStrip.yaml`. The strip writes it; you don't need to edit
 it. See [the Search Strip](search.md#search-strip).
 
+Find files (Everything) reads `columns` from `Everything.json`:
+`"columns": ["created", "attributes"]` adds those columns to its results. See
+[Everything Results](search.md#everything-results).
+
 The settings of the panel forms, now [UI Demos](plugins/ui-demos.md#settings),
 are on their page.
 

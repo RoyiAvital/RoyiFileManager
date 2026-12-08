@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-08
+
+This release bring the _virtual folder_ experience to _Find files (Everything)_.  
+Apply operations to the list of files (Copy, Move, Rename, Delete, Search files, etc.) while enjoying the instant search of [Everything](https://www.voidtools.com).
+The next step is: the rest of the virtual folders (more sources and steps), then a new plug-in API built on them.
+
+### Added
+
+- **Find files (Everything)** is a third mode of the Search Strip (Ctrl+E): files and folders of the Everything
+  database stream into the pane as a search result, up to 10,000 rows asked for in pages of 1,000. The rows may come
+  from any drive, below **My Computer**, with **Name** and **Folder** as two columns. Open, copy, move, rename and
+  delete the files, or search inside them with Search files (rg), as in any search result.
+- The scope of Find files (Everything) is **My Computer**, the folders of the Everything database, or a pane's folder
+  inside it. A folder outside the database shows as **(not indexed)**, with actions to add it or to find in it with
+  Find files (fd). A file moved out of the folders that were searched leaves the result, and a later step on its
+  rows. A name Windows cannot address, ending with a dot or a space, is left out and counted as skipped.
+- An options sheet for Find files (Everything) (Ctrl+Space): Everything's functions as fields in groups, each with
+  what it writes and its forms. **Type** writes an `ext:` list. Four buttons set Match case, Whole words, Match path
+  and Regex for the whole line (Alt+C, Alt+W, Alt+P, Alt+R); Tab completes a function, F1 lists them and Enter
+  searches the line as typed.
+- `"columns": ["created", "attributes"]` in `Everything.json` adds **Created** and **Attributes** columns to the
+  results of Find files (Everything).
+
+### Changed
+
+- Ctrl+E opens the Search Strip instead of the Everything dialog. The dialog stays in Command Center as
+  **Find files (Everything) (UI Demo)**, without a default key: bind `search_file_by_everything_demo` to keep one.
+  `max_results`, `sort`, `show_metadata` and `query_timeout_ms` of `Everything.json` shape the dialog only.
+
+### Fixed
+
+- Search files (rg) on the items of a finished search result is no longer refused as **still running** when the
+  result showed all its rows before its search ended.
+- An Alt key of the Search Strip pressed in a text field of the options sheet switches its option: it no longer types
+  its letter into the field.
+- A file name that is not valid Unicode (an unpaired surrogate) no longer fails an Everything query.
+- A folder is no longer taken as covered by a folder of the Everything database whose name differs from its own only
+  as `Maße` differs from `Masse`.
+- Search files (rg) in Lines that finds nothing no longer fails when sorted by **Line** or **Text**.
+- Search files (rg) on two chosen folders whose names differ only as `K` differs from the Kelvin sign searches both;
+  it searched one.
+- Completion in the Search Strip works after a character beyond U+FFFF, such as an emoji; it failed.
+
+### Performance
+
+The performance suite's new `view.everything`: Find files (Everything) with the plug-in's generator on a stand-in for
+Everything, which answers 10,000 rows in pages of 1,000, 2 ms a page; three fresh processes. It measures the
+application from a reply to the paint, not Everything: on the bundled Everything, the live smoke fills a result of
+2,500 rows, three pages, in 14–19 ms.
+
+| Measure                                              | Target   | Measured    |
+| ---------------------------------------------------- | -------- | ----------- |
+| Everything's first reply to the first rows on screen | ≤ 100 ms | 60–66 ms    |
+| Enter to all 10,000 rows on screen                   | —        | 86–90 ms    |
+| Longest UI pause while the pages arrive              | ≤ 17 ms  | 9.7–12.4 ms |
+| Esc to a stopped search, while a page is awaited     | ≤ 100 ms | 48–49 ms    |
+
+### Documentation
+
+- [Find Files (Everything)](docs/search.md#find-files-everything): where it searches, the line, the functions, sizes
+  and dates, the options sheet, the results and examples.
+
 ## [0.27.0] - 2026-12-08
 
 This release remove the "read only" property of a _virtual folder_.

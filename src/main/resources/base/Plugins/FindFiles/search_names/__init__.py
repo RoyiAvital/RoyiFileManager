@@ -6,7 +6,7 @@ this package adapts its engine to generated views through host internals.
 
 from fman import DirectoryPaneCommand, show_alert
 from fman.impl.plugins.plugin import PluginService
-from fman.impl.views import Input, Step, open_view, register_generator, root_of, unregister_generator
+from fman.impl.views import MY_COMPUTER, Input, Step, open_view, register_generator, root_of, unregister_generator
 from search_names.generator import GENERATOR
 
 FLAT_OPTIONS = (('case', 'smart'), ('mode', 'glob'), ('pattern', ''), ('type', 'f'))
@@ -37,5 +37,8 @@ class FlatView(DirectoryPaneCommand):
 			root = root_of(self.pane.get_path())
 		except (ValueError, FileNotFoundError) as error:
 			show_alert(str(error))
+			return
+		if root == MY_COMPUTER:
+			show_alert('Flat view needs a folder; this search result has rows from any folder.')
 			return
 		open_view(self.pane, Step('names', '', 'folder', FLAT_OPTIONS), Input(root))

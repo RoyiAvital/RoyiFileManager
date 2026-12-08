@@ -4,16 +4,16 @@ Choose the smallest tool that fits the job.
 
 ## Which Search Tool Should I Use?
 
-| Tool                                                               | Shortcut                      | Scope                | Contents? | Syntax / Filters                          | Best For                                  |
-| ------------------------------------------------------------------ | ----------------------------- | -------------------- | :-------: | ----------------------------------------- | ----------------------------------------- |
-| [Pane Filter](#filter-this-pane)                                   | Start typing                  | Current pane         | No        | Substring, glob (`*`, `?`), `^`/`$`, `!`  | Narrowing the visible folder in place     |
-| [Fuzzy Find](#find-by-name)                                        | ++ctrl+f++ / ++ctrl+shift+f++ | Folder or subfolders | No        | `fzf` style fuzzy, `'exact`, `!not`, `\|` | Jumping to a file by partial name or path |
-| [Find files (Everything)](#search-indexed-folders-with-everything) | ++ctrl+e++                    | Indexed folders      | No        | Everything syntax (`ext:`, `size:`, `\|`) | Instant lookup across saved folders       |
-| [Find files (fd)](#find-files-fd)                                  | ++shift+f7++                  | Folder tree          | No        | Glob, `ext:`, `size:`, `mod:`, `type:`    | Files you open, copy and search again     |
-| [Search files (rg)](#search-files-rg)                              | ++alt+f7++                    | Folder tree or items | Yes       | Literal / Glob / RegEx, `ext:`, `name:`   | Matching lines, then the file at its line |
+| Tool                                              | Shortcut                      | Scope                | Contents? | Syntax / Filters                          | Best For                                  |
+| ------------------------------------------------- | ----------------------------- | -------------------- | :-------: | ----------------------------------------- | ----------------------------------------- |
+| [Pane Filter](#filter-this-pane)                  | Start typing                  | Current pane         | No        | Substring, glob (`*`, `?`), `^`/`$`, `!`  | Narrowing the visible folder in place     |
+| [Fuzzy Find](#find-by-name)                       | ++ctrl+f++ / ++ctrl+shift+f++ | Folder or subfolders | No        | `fzf` style fuzzy, `'exact`, `!not`, `\|` | Jumping to a file by partial name or path |
+| [Find files (Everything)](#find-files-everything) | ++ctrl+e++                    | Everything database  | No        | Everything syntax (`ext:`, `size:`, `\|`) | Instant results from saved folders        |
+| [Find files (fd)](#find-files-fd)                 | ++shift+f7++                  | Folder tree          | No        | Glob, `ext:`, `size:`, `mod:`, `type:`    | Files you open, copy and search again     |
+| [Search files (rg)](#search-files-rg)             | ++alt+f7++                    | Folder tree or items | Yes       | Literal / Glob / RegEx, `ext:`, `name:`   | Matching lines, then the file at its line |
 
-_Find_ matches names; _Search_ looks inside files. The panel forms of earlier
-versions are now [UI Demos](plugins/ui-demos.md) for plug-in authors.
+_Find_ matches names; _Search_ looks inside files. The panel and dialog forms of
+earlier versions are now [UI Demos](plugins/ui-demos.md) for plug-in authors.
 
 ## Filter This Pane
 
@@ -53,27 +53,11 @@ Results use fuzzy matching. Try `rpt pdf` to find `annual report.pdf`.
 | `!tmp`       | Exclude exact text |
 | `report pdf` | Match both terms   |
 
-## Search Indexed Folders with Everything
-
-Press ++ctrl+e++ (**Find files (Everything)**). First add roots with
-**Add folder to Everything database** or **Add favorite folders to Everything
-database** in Command Center.
-
-The search covers the shared index, not the current pane. Use Everything syntax:
-
-```text
-ext:jpg;png size:>100kb !img0
-path:Fonts\ <consola|segoe> ext:ttf !*b.ttf
-```
-
-These combine extension alternatives, size comparisons, exclusions, path matching
-and grouped OR conditions. They are not fuzzy queries and do not search contents.
-See [worked examples with screenshots](tools.md#everything-search).
-
 ## Search Strip
 
-**Find files (fd)** (++shift+f7++) and **Search files (rg)** (++alt+f7++) share
-one query line: the **Search Strip**. It takes the place of the pane's location
+**Find files (fd)** (++shift+f7++), **Search files (rg)** (++alt+f7++) and
+**Find files (Everything)** (++ctrl+e++) share one query line: the **Search
+Strip**. It takes the place of the pane's location
 bar while you search. Results stream into the pane as a
 [search result](#search-results), a table you browse like a folder. ++esc++
 brings the location bar back.
@@ -85,24 +69,28 @@ brings the location bar back.
 
 ### Parts of the Strip
 
-| Part         | Looks like                     | What it does                                                                         |
-| ------------ | ------------------------------ | ------------------------------------------------------------------------------------ |
-| Mode         | `Names ▾`, `Contents ▾`        | Find files (fd) or Search files (rg); ++shift+f7++ / ++alt+f7++ switch               |
-| Query line   | `img ext:jpg size:>500k`       | The [pattern and tokens](#the-query) of the search                                   |
-| Options      | `⋯`                            | The [options sheet](#options-sheet): every option as a field                         |
-| Pattern mode | `*`, a text icon or `.*`       | Glob, Literal or RegEx: how the [pattern matches](#pattern-modes-and-case)           |
-| Case         | `Aa smart`, `Aa`, `aA`         | Smart, sensitive or insensitive                                                      |
-| Toggles      | Folder tree, eye, branch, link | Subfolders; in Find files (fd) also hidden entries, `.gitignore`, links. Lit when on |
-| Rows         | `Lines`, `Files`               | Search files (rg): a row per matching line, or per file                              |
-| Scope        | `in C:\Windows\Web ▾`          | Where to search; Search files (rg) also offers items                                 |
-| Status       | `26 items`                     | The count and `running`, `stopped` or `limited`; or why a token is red               |
+| Part         | Looks like                              | What it does                                                                            |
+| ------------ | --------------------------------------- | --------------------------------------------------------------------------------------- |
+| Mode         | `Names ▾`, `Contents ▾`, `Everything ▾` | Find files (fd), Search files (rg) or [Find files (Everything)](#find-files-everything) |
+| Query line   | `img ext:jpg size:>500k`                | The [pattern and tokens](#the-query) of the search                                      |
+| Options      | `⋯`                                     | The [options sheet](#options-sheet): every option as a field                            |
+| Pattern mode | `*`, a text icon or `.*`                | Glob, Literal or RegEx: how the [pattern matches](#pattern-modes-and-case)              |
+| Case         | `Aa smart`, `Aa`, `aA`                  | Smart, sensitive or insensitive                                                         |
+| Toggles      | Folder tree, eye, branch, link          | Subfolders; in Find files (fd) also hidden entries, `.gitignore`, links. Lit when on    |
+| Rows         | `Lines`, `Files`                        | Search files (rg): a row per matching line, or per file                                 |
+| Scope        | `in C:\Windows\Web ▾`                   | Where to search; Search files (rg) also offers items                                    |
+| Status       | `26 items`                              | The count and `running`, `stopped` or `limited`; or why a token is red                  |
 
 The pattern mode, case, toggles and rows keep their state, also after a
 restart. Tokens change one search only.
 
+Find files (Everything) reads its line with Everything's own syntax and has
+four buttons of its own instead: see [The Everything Line](#the-everything-line).
+
 ### The Query
 
-A query is a **pattern** and **tokens**, in any order:
+In Find files (fd) and Search files (rg), a query is a **pattern** and
+**tokens**, in any order:
 
 ```text
 img ext:jpg size:>500k
@@ -143,20 +131,24 @@ ignore case.
 
 ### Keys
 
-| Key                       | Action                                                         |
-| ------------------------- | -------------------------------------------------------------- |
-| ++enter++ / ++down++      | Keep the result in the pane, as a step of its history          |
-| ++ctrl+enter++            | Keep the result in the other pane                              |
-| ++esc++                   | Stop a running search; again: return to where you were         |
-| ++alt+r++ / ++alt+c++     | Pattern mode (Literal, Glob, RegEx) / case (smart, Aa, aA)     |
-| ++alt+s++ / ++alt+h++     | Subfolders / hidden entries                                    |
-| ++alt+g++ / ++alt+l++     | Honor `.gitignore` / follow symbolic links (Names)             |
-| ++alt+w++                 | Rows: one per matching line, or per file (Contents)            |
-| ++alt+i++                 | Where to search; then ++1++ to ++4++                           |
-| ++ctrl+space++            | All options, each with its token and help (below)              |
-| ++tab++ / ++f1++          | Complete a token / list all tokens                             |
-| ++tab++ / ++shift+tab++   | Otherwise: move through the buttons; ++space++ presses one     |
-| ++up++ in an empty strip  | The last 20 queries of the mode                                |
+| Key                                    | Action                                                     |
+| -------------------------------------- | ---------------------------------------------------------- |
+| ++enter++ / ++down++                   | Keep the result in the pane, as a step of its history      |
+| ++ctrl+enter++                         | Keep the result in the other pane                          |
+| ++esc++                                | Stop a running search; again: return to where you were     |
+| ++shift+f7++ / ++alt+f7++ / ++ctrl+e++ | Switch to Names / Contents / Everything                    |
+| ++alt+r++ / ++alt+c++                  | Pattern mode (Literal, Glob, RegEx) / case (smart, Aa, aA) |
+| ++alt+s++ / ++alt+h++                  | Subfolders / hidden entries                                |
+| ++alt+g++ / ++alt+l++                  | Honor `.gitignore` / follow symbolic links (Names)         |
+| ++alt+w++                              | Rows: one per matching line, or per file (Contents)        |
+| ++alt+i++                              | Where to search; then ++1++ to ++4++                       |
+| ++ctrl+space++                         | All options, each with its token and help (below)          |
+| ++tab++ / ++f1++                       | Complete a token / list all tokens                         |
+| ++tab++ / ++shift+tab++                | Otherwise: move through the buttons; ++space++ presses one |
+| ++up++ in an empty strip               | The last 20 queries of the mode                            |
+
+In Find files (Everything), ++alt+c++, ++alt+w++, ++alt+p++ and ++alt+r++ press
+[its four buttons](#the-everything-line).
 
 On a button, ++enter++ keeps the result and the Alt keys work as in the query;
 ++esc++ or typing returns to the query.
@@ -181,6 +173,8 @@ below the rows: its forms, examples and units.
 - A token is grey when it shows the syntax to type, blue when the query sets
   it and red when it can't be read.
 - ++tab++ moves between the fields; ++esc++ or ++enter++ returns to the query.
+
+Find files (Everything) has [a sheet of its own](#everything-options-sheet).
 
 The strip saves its state and its last 20 queries of each mode in
 `SearchStrip.yaml`, in the user Settings folder.
@@ -285,6 +279,220 @@ mod:2026-12-01..2026-12-07    files changed in that week
 path:on spotlight             files whose path contains "spotlight"
 desktop.ini hidden:on         every desktop.ini, hidden ones too
 ```
+
+## Find Files (Everything)
+
+Press ++ctrl+e++, or run **Find files (Everything)** from Command Center. It
+finds files and folders by name in the **Everything database**: the folders you
+chose for [Everything](https://www.voidtools.com) to index. The answer comes
+from the index, not from the disk: at once, from any drive.
+
+<figure class="product-shot" markdown>
+  ![The Search Strip over a Find files (Everything) result of large images](assets/royifilemanager-everything-images.png)
+  <figcaption>Find files (Everything): <code>ext:jpg;png size:>100kb !img0</code> in a database of C:\Windows\Web and C:\Windows\Fonts.</figcaption>
+</figure>
+
+!!! example "Find Large Images"
+    Run **Add folder to Everything database** from Command Center, add
+    `C:\Windows\Web` and wait for **Everything database is ready**.
+
+    Press ++ctrl+e++ and type `ext:jpg;png size:>100kb !img0`: JPEG or PNG
+    files over 100 KB, without `img0` in the name.
+
+    Press ++enter++ to keep the result. Click **Folder** to sort it by folder.
+
+It searches names and paths, not contents, as you type. ++enter++ on an empty
+line lists every item of the database. The first search of a session starts
+Everything: the status bar says **Starting Everything…**, then the rows show.
+
+### Where It Searches
+
+++alt+i++ opens the scope menu.
+
+| Scope                   | Searches                                             |
+| ----------------------- | ---------------------------------------------------- |
+| My Computer             | Every folder of the Everything database. The default |
+| The folder              | The pane's folder and below                          |
+| The other pane's folder | The other pane's folder and below                    |
+
+**My Computer** means the folders of the Everything database here, not every
+disk. Its entry in the menu says how many:
+`My Computer (3 folders of the Everything database)`. Change them in the
+[folder manager](tools.md#folder-manager).
+
+A folder is a scope when the database covers it. A folder outside the database
+shows as **(not indexed)**, with two actions: add it to the database, or find in
+it with [Find files (fd)](#find-files-fd), which reads the disk.
+
+### The Everything Line
+
+The line is [Everything's search syntax](https://www.voidtools.com/support/everything/searching/),
+sent to Everything as typed. It is not the pattern and tokens of the other
+modes.
+
+| Line                           | Finds                                                                |
+| ------------------------------ | -------------------------------------------------------------------- |
+| `report`                       | Names that contain `report`, in any case                             |
+| `report 2026`                  | Names with both words                                                |
+| `report \| invoice`            | Names with either word                                               |
+| `report !draft`                | Names with `report` and without `draft`                              |
+| `"annual report"`              | The phrase, with its space                                           |
+| `*.pdf`                        | Names that end in `.pdf`: with `*` or `?`, a word is the whole name  |
+| `ext:tmp \| ext:bak size:>1kb` | Either extension, over 1 KB: `\|` binds before a space               |
+| `\docs\ report`                | `report` below a folder named `docs`: a word with `\` reads the path |
+
+Four buttons set how the whole line matches. They keep their state, also after
+a restart, and never change the line.
+
+| Button | Key       | When on                                                         |
+| ------ | --------- | --------------------------------------------------------------- |
+| `Aa`   | ++alt+c++ | Match case: `report` no longer finds `Report.pdf`               |
+| `ww`   | ++alt+w++ | Whole words: `log` finds `log.txt`, not `catalog.txt`           |
+| `path` | ++alt+p++ | Match the whole path: `docs` also finds every item below `docs` |
+| `.*`   | ++alt+r++ | The line is one regular expression: `^IMG_\d+`                  |
+
+With `.*` on, the whole line is one expression and functions do not apply. For
+one word only, leave it off and write `regex:^IMG_\d+`.
+
+### Everything Functions
+
+A `function:value` word narrows the search. The line draws it as a chip.
+++tab++ completes a function and ++f1++ lists them with examples. ++enter++
+always searches: `file` then ++enter++ searches for `file`, ++tab++ makes it
+`file:`. With `.*` on, no function is offered.
+
+| Function                       | Finds                                                                   | Example                 |
+| ------------------------------ | ----------------------------------------------------------------------- | ----------------------- |
+| `ext:`                         | These extensions, without dots, `;` between                             | `ext:jpg;png`           |
+| `size:`                        | Files by their [size](#everything-size-and-dates)                       | `size:>1mb`             |
+| `dm:` `dc:` `da:`              | By the [date](#everything-size-and-dates) modified, created or accessed | `dm:lastweek`           |
+| `file:` `folder:`              | Files only, or folders only                                             | `folder: report`        |
+| `startwith:` `endwith:`        | Names that start or end with the text                                   | `endwith:_old.txt`      |
+| `len:`                         | Names by their length                                                   | `len:>60`               |
+| `parent:`                      | Items directly in a folder, not in its subfolders                       | `parent:D:\Docs`        |
+| `empty:`                       | Empty folders                                                           | `empty:`                |
+| `childcount:`                  | Folders by the number of items inside                                   | `childcount:>100`       |
+| `attrib:`                      | Attributes: `R` `H` `S` `A`, `D` folder, `L` link                       | `attrib:h`              |
+| `dupe:` `sizedupe:` `dmdupe:`  | Items whose name, size or date another item has                         | `size:>100mb sizedupe:` |
+| `case:` `ww:` `path:` `regex:` | A button's rule, for one word                                           | `regex:^IMG_\d+`        |
+
+- `!` before a word excludes it: `report !draft`, `!dm:today`.
+- The duplicate functions compare with the whole database, not only with the
+  rows shown.
+- Everything's type words, such as `audio:` and `pic:`, are filters of its own
+  window and find nothing here. Use an `ext:` list: **Type** in the options
+  sheet writes one.
+
+### Everything Size and Dates
+
+| `size:`      | Means               |
+| ------------ | ------------------- |
+| `>1mb`       | Larger than 1 MB    |
+| `10kb..50kb` | From 10 KB to 50 KB |
+| `<=100kb`    | At most 100 KB      |
+| `tiny`       | Up to 10 KB         |
+
+Units: `kb`, `mb` and `gb`, in steps of 1,024 (in Find files (fd), `k` is 1,000
+bytes). Names: `empty`, `tiny`, `small`, `medium`, `large`, `huge` and
+`gigantic`.
+
+| `dm:`                    | Means                                  |
+| ------------------------ | -------------------------------------- |
+| `today`                  | Since midnight                         |
+| `yesterday`              | The day before                         |
+| `thisweek`               | This week                              |
+| `lastweek`               | The previous week, not the last 7 days |
+| `last7days`              | The last 7 days                        |
+| `last2weeks`             | The last 14 days                       |
+| `2026-12`                | That month                             |
+| `2026-01-01..2026-06-30` | Between the days, both included        |
+| `<2026`                  | Before 2026                            |
+| `>=2026-12-01`           | From that day on                       |
+
+Also `thismonth`, `lastmonth`, `thisyear` and `lastyear`. `dc:` and `da:` read
+the same forms. `da:` is slower: Everything reads those dates from the disk.
+
+### Everything Options Sheet
+
+++ctrl+space++, or `⋯`, opens the functions as fields, in groups: **Match**,
+**Name**, **Kind**, **Size and Dates**, **Location**, **Attributes** and
+**Duplicates**. What a field writes shows beside it. The focused field's forms
+show below the groups.
+
+<figure class="product-shot" markdown>
+  ![The options sheet of Find files (Everything) with the Size field focused](assets/royifilemanager-everything-options.png)
+  <figcaption>The options sheet on Size: the line sets <code>size:>100kb</code>, and its forms show below.</figcaption>
+</figure>
+
+- A field writes its function into the line, and shows what the line holds.
+- The **Match** boxes are the four buttons of the strip.
+- **Type** writes an `ext:` list, which **Extensions** then shows: Picture
+  writes `ext:bmp;gif;ico;jpeg;jpg;png;psd;tif;tiff;webp`.
+- **Exclude** writes `!word` for each of its words. A quoted one, such as
+  `!"my file"`, stays as typed.
+- A field never rewrites an expression of your own: a word after `!`, inside
+  `< >` or in a line with `|` stays as typed, and the field adds its function.
+  As you type in the field, it changes that one function.
+- With Regex on, the function fields are disabled.
+- A narrow pane hides what the fields write, never the fields.
+
+### Everything Results
+
+The rows make a [search result](#search-results) like any other: open, view,
+copy, move, rename and delete the files, or search inside them with
+[Search files (rg)](#find-then-search).
+
+- **Name and Folder** are two columns, as the rows may come from any drive.
+  Click **Folder** to sort by folder, then by name.
+- **Up to 10,000 rows.** Beyond them the status says `limited` and the total,
+  as `10,000 of 123,456`: narrow the line.
+- **From the index.** Sizes and dates are the index's: nothing is read from the
+  disk. ++ctrl+r++ asks Everything again.
+- **It follows your changes** as any result does. A file moved out of the
+  folders that were searched leaves it, and leaves a later step on its rows,
+  such as Search files (rg).
+- **Names Windows cannot address** are left out and counted as skipped: a name
+  that ends with a dot or a space, such as `paired.txt.`, would reach
+  `paired.txt`.
+- **No folder**: Flat view and Find files (fd) have no folder to walk here.
+- **++backspace++** returns to what was searched: My Computer (the drive list)
+  or the scope's folder.
+- **Typing** filters the rows by their whole path, the folder included.
+- **More columns**: `"columns": ["created", "attributes"]` in
+  `Everything.json`, in the user Settings folder, adds **Created** and
+  **Attributes** to new results. Created also makes Everything index those
+  dates, which makes `dc:` fast.
+
+### Everything Examples
+
+```text
+report                           names that contain "report"
+*.pdf dm:thisweek                PDF files changed this week
+ext:jpg;png size:>100kb !img0    images over 100 KB, without img0 in the name
+size:>100mb sizedupe:            large files of the same size as another
+empty:                           empty folders
+ext:log | ext:tmp dm:<2026       logs or temporary files from before 2026
+parent:D:\Docs ext:pdf           PDF files directly in D:\Docs
+```
+
+A group, a path and a wildcard in one line:
+
+```text
+path:Fonts\ <consola|segoe> ext:ttf !*b.ttf
+```
+
+- `path:Fonts\` requires `Fonts\` in the full path.
+- `<consola|segoe>` groups an OR: the name contains `consola` or `segoe`.
+- `ext:ttf` keeps TrueType files.
+- `!*b.ttf` excludes names that end in `b.ttf`.
+
+<figure class="product-shot" markdown>
+  ![Find files (Everything) result of Consolas and Segoe fonts](assets/royifilemanager-everything-fonts.png)
+  <figcaption>Grouped alternatives with a path, an extension and an excluded wildcard.</figcaption>
+</figure>
+
+The dialog of earlier versions is now **Find files (Everything) (UI Demo)**:
+see [UI Demos](plugins/ui-demos.md).
 
 ## Search Files (rg)
 

@@ -190,15 +190,18 @@ RIGHT_PANE_CAPTURES = (
 	'context-menu', 'filter-pane', 'search-files', 'find-files', 'file-hash',
 	'process-pane', 'pack-archive', 'quick-table'
 )
-DIALOG_CAPTURES = ('overview', 'go-to', 'fuzzy-find', 'everything-search', 'pack-archive', 'unpack-to', 'robocopy', 'duplicate-file')
+DIALOG_CAPTURES = ('overview', 'go-to', 'fuzzy-find', 'pack-archive', 'unpack-to', 'robocopy', 'duplicate-file')
 EVERYTHING_QUERIES = (
 	'ext:jpg;png size:>100kb !img0',
 	'path:Fonts\\ <consola|segoe> ext:ttf !*b.ttf',
 )
-# Search Strip captures: (command, query, pattern mode or None for the mode's default).
+# Search Strip captures: (command, query or queries, pattern mode or None for the mode's
+# default). Each query's result is one image; the options sheet, opened on Size over the
+# first query's result, is the last one (none for Search files).
 STRIP_CAPTURES = {
 	'find-files-strip': ('search_names', 'img ext:jpg size:>500k', None),
 	'search-files-strip': ('search_contents', 'localhost|loopback', 'regex'),
+	'everything-search': ('search_file_by_everything', EVERYTHING_QUERIES, None),
 }
 SOURCE_PATHS = (
 	ROOT / 'src' / 'main' / 'python',
@@ -514,6 +517,7 @@ def _source_outputs(output_dir, capture):
 		'everything-search': (
 			'royifilemanager-everything-images.png',
 			'royifilemanager-everything-fonts.png',
+			'royifilemanager-everything-options.png',
 		),
 		'everything-folders': ('royifilemanager-everything-folders.png',),
 		'search-files': (
@@ -561,14 +565,12 @@ def _source_outputs(output_dir, capture):
 	return tuple(output_dir / name for name in names[capture])
 
 
-def _validate_everything_items(items, query_index):
-	from fman.url import as_human_readable
+def _validate_everything_rows(paths, query_index):
+	"""The rows of a Find files (Everything) example are what its query describes."""
 	_, windows = _public_paths()
-	results = [item for item in items if item.value]
-	if not results:
+	if not paths:
 		raise RuntimeError('Everything example returned no files')
-	for item in results:
-		path = Path(as_human_readable(item.value))
+	for path in map(Path, paths):
 		name = path.name.casefold()
 		if query_index == 0:
 			matches = path.is_relative_to(windows / 'Web') and \
@@ -579,10 +581,8 @@ def _validate_everything_items(items, query_index):
 				path.suffix.casefold() == '.ttf' and \
 				any(term in name for term in ('consola', 'segoe')) and \
 				not name.endswith('b.ttf')
-		if not matches or not item.description.strip():
-			raise RuntimeError(f'Unexpected Everything example result: {item.title}')
-	if query_index == 1 and not any(item.highlight for item in results):
-		raise RuntimeError('Everything font results have no match highlights')
+		if not matches:
+			raise RuntimeError(f'Unexpected Everything example result: {path}')
 
 
 def _capture_source_child(args):
@@ -646,9 +646,6 @@ def _capture_source_child(args):
 			return
 		if args._capture not in DIALOG_CAPTURES or state['captured'] or errors:
 			return
-		if args._capture == 'everything-search':
-			state['dialog'] = dialog
-			return
 		def capture_overview_dialog():
 			try:
 				if args._capture == 'unpack-to':
@@ -699,10 +696,13 @@ def _capture_source_child(args):
 	context.main_window.before_dialog.connect(capture_dialog)
 
 	def capture_strip():
-		"""The Search Strip's steps, once its command ran: type the query, wait for the whole
-		result, grab it; for Names, then open the options sheet on Size and grab it too."""
-		from fman.impl.views import COMPLETE, REGISTRY, is_view, split
+		"""The Search Strip's steps, once its command ran: type a query, wait for the whole
+		result, grab it. Over the first query's result, Names and Everything then open the
+		options sheet on Size and grab it too; then the next query, if any."""
+		from fman.impl.views import COMPLETE, REGISTRY, is_shown, is_view, split
 		command, query, mode = STRIP_CAPTURES[args._capture]
+		queries = (query,) if isinstance(query, str) else query
+		index = state.setdefault('query_index', 0)
 		widget = context.window.get_panes()[0]._widget
 		strip = widget._search_strip
 		if strip is None:
@@ -710,26 +710,38 @@ def _capture_source_child(args):
 		if state['strip'] == 'typing':
 			if mode is not None:
 				strip.set_state('mode', mode)
-			strip.query.set_text(query)
+			strip.query.set_text(queries[index])
 			# Explicit, as Enter: Contents runs a folder search only then.
 			if not strip.run(explicit=True):
-				raise RuntimeError(f'{args._capture} refused {query!r}: {strip.status.text()}')
+				raise RuntimeError(f'{args._capture} refused {queries[index]!r}: {strip.status.text()}')
 			state.update(strip='searching', settled=0)
 			return
+		def grabbed(output):
+			"""The last image of a query: it ends the capture, or the next query follows."""
+			if index + 1 == len(queries):
+				finish(context.main_window.grab(), output, strip.sheet.hide)
+				return
+			_save_pixmap(context.main_window.grab(), output)
+			strip.sheet.hide()
+			strip.query.setFocus()
+			state.update(strip='typing', settled=0, query_index=index + 1)
 		if state['strip'] == 'searching':
 			location = widget.get_location()
 			view = REGISTRY.get(split(location)[0]) if is_view(location) else None
 			source = widget._model.sourceModel()
-			if view is None or view.run is not None or source._displayed is not view.listing:
+			if view is None or view.run is not None or not is_shown(view, source._displayed) or \
+					view.step.query != queries[index]:
 				state['settled'] = 0
 				return
 			if view.status != COMPLETE or not len(source._visible):
-				raise RuntimeError(f'{args._capture} result is {view.status} with {len(source._visible)} rows')
+				raise RuntimeError(f'{args._capture} result is {view.status} with {len(source._visible)} rows: {view.notes}')
+			if args._capture == 'everything-search':
+				_validate_everything_rows(view.listing.display_names, index)
 			state['settled'] += 1
 			if state['settled'] < 3:
 				return
-			if command == 'search_contents':
-				finish(context.main_window.grab(), outputs[0])
+			if command == 'search_contents' or index:
+				grabbed(outputs[index])
 				return
 			_save_pixmap(context.main_window.grab(), outputs[0])
 			strip.toggle_sheet()
@@ -740,7 +752,7 @@ def _capture_source_child(args):
 			raise RuntimeError('The options sheet did not open on Size')
 		state['settled'] += 1
 		if state['settled'] >= 3:
-			finish(context.main_window.grab(), outputs[1], strip.sheet.hide)
+			grabbed(outputs[-1])
 
 	def check_ready():
 		if state['captured'] or errors:
@@ -1047,43 +1059,6 @@ def _capture_source_child(args):
 				state['started'] = True
 				pane.focus()
 				pane.run_command('search_files_recursively', {'query': 'img'})
-			elif args._capture == 'everything-search':
-				import everything_search
-				if state['captured']:
-					return
-				if not state['started']:
-					state['started'] = True
-					pane.focus()
-					pane.run_command('search_file_by_everything')
-					return
-				dialog = state.get('dialog')
-				if dialog is None or not dialog.isVisible():
-					return
-				service = everything_search._service
-				status = service.manager.snapshot()
-				if status.status == 'error':
-					raise RuntimeError(status.error)
-				if status.status != 'ready':
-					return
-				query_index = state.get('query_index', 0)
-				query = EVERYTHING_QUERIES[query_index]
-				if dialog._query.text() != query:
-					dialog._query.setText(query)
-					state['settled'] = 0
-					return
-				if not any(item.value for item in dialog._curr_items):
-					dialog._update_items(query)
-					state['settled'] = 0
-					return
-				_validate_everything_items(dialog._curr_items, query_index)
-				if dialog._query.fontMetrics().horizontalAdvance(query) > dialog._query.width() - 12:
-					raise RuntimeError('Everything example query does not fit the capture')
-				pixmap = _grab_window_with_dialog(context.main_window, dialog)
-				if query_index == len(EVERYTHING_QUERIES) - 1:
-					finish(pixmap, outputs[query_index], dialog.reject)
-				else:
-					_save_pixmap(pixmap, outputs[query_index])
-					state['query_index'] = query_index + 1
 			elif args._capture == 'everything-folders':
 				import everything_search
 				if not state['started']:

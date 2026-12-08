@@ -317,3 +317,19 @@ class NamesGeneratorTest(TestCase):
 		with patch.object(generator, '_relatives', side_effect=ValueError('Invalid fd result path.')):
 			view = self.search('file')
 		self.assertEqual(('error', ('Invalid fd result path.',)), (view.status, view.notes))
+
+
+class FlatViewTest(TestCase):
+	def test_a_result_below_my_computer_has_no_folder_to_flatten(self):
+		from fman.impl import views
+		from search_names import FlatView
+		from unittest.mock import Mock
+		registry = views.Registry()
+		number = registry.create(views.Step('everything', 'report'), views.Input(views.MY_COMPUTER), views.COMPUTER_URL)
+		pane = Mock()
+		pane.get_path.return_value = views.SCHEME + str(number)
+		with patch.object(views, 'REGISTRY', registry), patch('search_names.show_alert') as alert, \
+				patch('search_names.open_view') as open_view:
+			FlatView(pane)()
+		alert.assert_called_once()
+		open_view.assert_not_called()

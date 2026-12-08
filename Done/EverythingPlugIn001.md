@@ -1,4 +1,4 @@
-# Everything Plug In
+# Everything Plug-In 001
 
 Machine wide file search backed by a bundled, application managed instance of
 [voidtools Everything](https://www.voidtools.com), queried over its `WM_COPYDATA`
@@ -6,7 +6,7 @@ IPC channel and presented in the standard Quicksearch dialog. Status: Implemente
 focused unit, native Qt and live portable-runtime checks passed on 2026_10_03.
 
 Groundwork: the facts and measurements in
-[Find Files 003, "Evaluated Alternative: voidtools Everything as the Engine"](../Plan/FindFiles003.md#evaluated-alternative-voidtools-everything-as-the-engine-2026_09_20)
+[Find Files 003, "Evaluated Alternative: voidtools Everything as the Engine"](FindFiles003.md#evaluated-alternative-voidtools-everything-as-the-engine-2026_09_20)
 and the probe [src/misc/everything_probe.py](../src/misc/everything_probe.py).
 
 ## Task
@@ -31,7 +31,7 @@ invoking pane to the entry (parent folder, cursor on the file).
 maintain the indexed roots.
 
 Motivation: the fuzzy picker (`Ctrl+F`), the Everything-syntax picker planned in
-[Find Files 003](../Plan/FindFiles003.md) and the `fd` panel all search *from the pane's
+[Find Files 003](FindFiles003.md) and the `fd` panel all search *from the pane's
 folder* and walk it first. There is no "find a file anywhere on my indexed
 drives as I type" search. Everything answers that in under a millisecond of real
 work over hundreds of thousands of entries, keeps the index live through change
@@ -85,7 +85,7 @@ lifecycle, `fman.impl.status_bar.format_size` and
 `fman.impl.util.qt.thread.run_in_main_thread`. A lazy Qt signal receiver delivers
 plain immutable worker states. No host implementation or public API changes.
 
-Binding: [Find Files 003](../Plan/FindFiles003.md) originally reserved `Ctrl+E` /
+Binding: [Find Files 003](FindFiles003.md) originally reserved `Ctrl+E` /
 `Ctrl+Shift+E` for its Everything-*syntax* picker over the Python engine. The
 user accepted moving that picker to `Ctrl+Alt+F` / `Ctrl+Alt+Shift+F` (beside the
 fuzzy `Ctrl+F` / `Ctrl+Shift+F`), so `Ctrl+E` belongs to this plug-in, the one

@@ -18,6 +18,13 @@ class ResizeColumnsToContents(UniformRowHeights):
 		self._last_takes_space = True
 		self._apply_column_widths(_lines_widths(
 			self._get_min_col_widths(), self._get_width_excl_scrollbar(), first_share))
+	def fit_folders(self, first_share):
+		"""A search result below My Computer (Done/FindFiles003.md): the first column (Name)
+		gets `first_share` of the width, the second (Folder) the rest and the others their
+		contents. It loads before its rows stream in, so their contents cannot size it."""
+		self._last_takes_space = False
+		self._apply_column_widths(_folders_widths(
+			self._get_min_col_widths(), self._get_width_excl_scrollbar(), first_share))
 	def resizeEvent(self, event):
 		super().resizeEvent(event)
 		num_rows_visible = self._get_num_visible_rows()
@@ -150,6 +157,12 @@ def _lines_widths(min_widths, available_width, first_share):
 	result = list(min_widths)
 	result[0] = int(available_width * first_share)
 	result[-1] = max(0, available_width - sum(result[:-1]))
+	return result
+
+def _folders_widths(min_widths, available_width, first_share):
+	result = list(min_widths)
+	result[0] = int(available_width * first_share)
+	result[1] = max(min_widths[1], available_width - result[0] - sum(result[2:]))
 	return result
 
 def _distribute_evenly(width, proportions):

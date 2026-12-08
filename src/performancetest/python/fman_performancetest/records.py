@@ -13,7 +13,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 CATALOG = ROOT / 'src/performancetest/catalog.yaml'
-WORKLOADS = {'pane', 'refresh', 'filter', 'fuzzy', 'recursive', 'quickview', 'selection', 'copy', 'csv', 'view', 'view-follow'}
+WORKLOADS = {'pane', 'refresh', 'filter', 'fuzzy', 'recursive', 'quickview', 'selection', 'copy', 'csv', 'view', 'view-follow',
+	'view-everything'}
 
 
 def digest(value):
@@ -95,6 +96,8 @@ def load_catalog(path=CATALOG):
 			raise ValueError('Invalid copy definition: ' + identity)
 		if (test['workload'] == 'csv') != (catalog['fixtures'][test['fixture']]['kind'] == 'csv'):
 			raise ValueError('CSV workloads require CSV fixtures: ' + identity)
+		if test['workload'] == 'view-everything' and not positive(test.get('rows')):
+			raise ValueError('Invalid Everything view definition: ' + identity)
 	for workload in ('filter', 'fuzzy', 'recursive'):
 		queries = catalog['queries'][workload]
 		identities = [query['id'] for query in queries]

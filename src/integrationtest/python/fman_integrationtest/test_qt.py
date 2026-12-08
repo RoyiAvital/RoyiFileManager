@@ -5582,7 +5582,7 @@ class EverythingIT(QtIT):
 			for accepted_query in ('*.txt dm:today', 'many'):
 				for cancel in (False, True):
 					pane.reset_mock()
-					commands.SearchFileByEverything(pane)()
+					commands.SearchFileByEverythingDemo(pane)()
 					if cancel:
 						pane.run_command.assert_not_called()
 					else:
@@ -5804,9 +5804,10 @@ class EverythingIT(QtIT):
 				application_registry, pane_registry, bindings, MotherFileSystem(), window)
 			self.assertTrue(plugin.load(), errors.error_messages)
 			import everything_search
+			from fman.impl import views
 			service = everything_search._service
 			try:
-				visible = {'search_file_by_everything', 'add_folder_to_everything_database',
+				visible = {'search_file_by_everything', 'search_file_by_everything_demo', 'add_folder_to_everything_database',
 					'add_favorites_to_everything_database', 'manage_everything_folders'}
 				hidden = {'remove_everything_folders', 'open_everything_folder',
 					'copy_everything_folder_paths', 'add_everything_folders', 'everything_folder_operation_unsupported'}
@@ -5815,6 +5816,12 @@ class EverythingIT(QtIT):
 					if pane_registry.is_command_visible(name, Mock())})
 				self.assertEqual(('Find files (Everything)', 'Search file by Everything'),
 					pane_registry.get_command_aliases('search_file_by_everything'))
+				# The dialog runs from Command Center only: it has no key.
+				self.assertEqual(('Find files (Everything) (UI Demo)',),
+					pane_registry.get_command_aliases('search_file_by_everything_demo'))
+				self.assertNotIn('search_file_by_everything_demo',
+					[binding['command'] for binding in bindings.get_sanitized_bindings()])
+				self.assertIs(everything_search.GENERATOR, views.get_generator('everything'))
 				self.assertEqual(('Add folder to Everything database',),
 					pane_registry.get_command_aliases('add_folder_to_everything_database'))
 				self.assertEqual(('Add favorite folders to Everything database',),
@@ -5830,6 +5837,8 @@ class EverythingIT(QtIT):
 				plugin.unload()
 			self.assertTrue(service.closed)
 			self.assertFalse(service.owner.active)
+			# Without the plug-in there is no generator, so the strip offers no such mode.
+			self.assertIsNone(views.get_generator('everything'))
 			self.assertFalse(errors.error_messages, errors.error_messages)
 		self.run_in_app(check)
 
@@ -11913,7 +11922,8 @@ class SearchStripIT(QtIT):
 		self.filesystem = MotherFileSystem()
 		for backend in (LocalFileSystem(), NullFileSystem(), views.ViewFileSystem(self.registry)):
 			self.filesystem.add_child(backend.scheme, FileSystemWrapper(backend, self.filesystem, self.errors))
-		for column in (Name(), Size(), Modified(), NullColumn(), views.Line(), views.Text()):
+		for column in (Name(), Size(), Modified(), NullColumn(), views.Line(), views.Text(), views.FileName(),
+				views.Folder(), views.Created(), views.Attributes()):
 			self.filesystem.register_column(column.get_qualified_name(), column)
 		styles = Path(__file__).parents[3] / 'main/resources/base/styles.qss'
 		def prepare():
@@ -11999,7 +12009,7 @@ class SearchStripIT(QtIT):
 		return self.run_in_app(read)
 
 	def settled_view(self, widget=None, count=None):
-		from fman.impl.views import COMPLETE, is_view, split
+		from fman.impl.views import COMPLETE, is_shown, is_view, split
 		widget = widget or self.widget
 		def done():
 			location = widget.get_location()
@@ -12007,7 +12017,7 @@ class SearchStripIT(QtIT):
 				return False
 			view = self.registry.get(split(location)[0])
 			source = widget._model.sourceModel()
-			return view.run is None and view.status == COMPLETE and source._displayed is view.listing and \
+			return view.run is None and view.status == COMPLETE and is_shown(view, source._displayed) and \
 				(count is None or len(source._visible) == count)
 		self.wait_until(done, 'The view did not settle')
 		return widget.get_location()
@@ -12108,6 +12118,39 @@ class SearchStripIT(QtIT):
 		self.settled_view(count=3)
 		self.assertEqual(['a.cpp', 'c.txt', 'sub\\d.cpp'], self.labels())
 
+	def test_a_result_published_whole_before_its_run_ended_is_searched_as_finished(self):
+		"""The pane keeps the listing it shows when a reload brings an equal one: after such
+		a run, the rows it shows are the result's, in another object."""
+		from threading import Event
+		from fman.impl import views
+		from fman.url import as_url
+		release = Event()
+		self.addCleanup(release.set)
+		class Slow:
+			kind = 'names'
+			def run(self, request, sink):
+				sink.add_paths(['a.cpp', 'c.txt', 'sub\\d.cpp'])
+				# As a tool that found its last row long before it ended, or one that started late.
+				while not release.wait(.01):
+					sink.check()
+		number = self.registry.create(views.Step('names', 'slow'), views.Input(str(self.root)), as_url(str(self.root)))
+		self.registry.keep(number)
+		self.registry.start(number, generator=Slow())
+		location = views.SCHEME + str(number)
+		self.pane.set_path(location)
+		source = lambda: self.widget._model.sourceModel()
+		self.wait_until(lambda: self.widget.get_location() == location and len(source()._visible) == 3, 'No rows')
+		release.set()
+		view = self.registry.get(number)
+		self.wait_until(lambda: view.run is None, 'Not finished')
+		self.drain_model(self.widget._model)
+		self.assertIsNot(view.listing, self.run_in_app(lambda: source()._displayed))
+		strip = self.strip('contents')
+		self.assertEqual('shown', strip.scope)
+		self.type(strip, 'TODO')
+		self.settled_view(count=3)
+		self.assertEqual(['a.cpp', 'c.txt', 'sub\\d.cpp'], self.labels())
+
 	def test_selected_items_are_read_in_the_pane_order(self):
 		from fman.url import as_url
 		self.run_in_app(self.widget.select, [as_url(str(self.root / name)) for name in ('c.txt', 'a.cpp')])
@@ -12177,6 +12220,12 @@ class SearchStripIT(QtIT):
 		ext, mod, error, reason = self.run_in_app(states)
 		self.assertEqual(('set', 'error', True), (ext, mod, error))
 		self.assertIn('mod:<7y cannot be read', reason)
+		# An Alt key works from a text field too: it switches its toggle and types no letter.
+		def alt(key):
+			field = QApplication.focusWidget()
+			QTest.keyClick(field, key, Qt.AltModifier)
+			return strip.state['hidden'], field.text(), strip.query.text()
+		self.assertEqual((True, '<7y', 'ext:md mod:<7y'), self.run_in_app(alt, Qt.Key_H))
 		# Tab goes round the fields: it never leaves the sheet.
 		self.assertEqual(('links', 'links', True), self.run_in_app(press, Qt.Key_Backtab, 7))
 		self.assertEqual(('mode', 'mode', True), self.run_in_app(press, Qt.Key_Tab))
@@ -12241,6 +12290,264 @@ class SearchStripIT(QtIT):
 		second = self.settled_view(count=1)
 		self.assertNotEqual(first, second)
 		self.assertEqual(['d.cpp'], self.labels())
+
+	def everything(self, database=None, columns=()):
+		"""Register a stand-in for the Everything plug-in's generator (Done/FindFiles003.md):
+		the files below the scope's folder, or below the database's, whose name holds the
+		line's first plain word, added with their metadata as an index gives them."""
+		from everything_search.generator import EverythingGenerator
+		from fman.impl import views
+		test = self
+		class Everything:
+			kind = 'everything'
+			covers = staticmethod(EverythingGenerator.covers)
+			def __init__(self):
+				self.database = tuple(database) if database is not None else (str(test.root),)
+				self.requests, self.added = [], []
+			def folders(self):
+				return self.database
+			def columns(self):
+				return columns
+			def add_folder(self, pane, folder):
+				self.added.append(folder)
+			def run(self, request, sink):
+				options = request.options
+				self.requests.append(options)
+				searched = (options['folder'],) if options['folder'] else self.database
+				sink.within(searched)
+				words = [word for word in options['query'].split() if ':' not in word and not word.startswith('!')]
+				paths = [str(path) for folder in searched for path in sorted(Path(folder).rglob('*'))
+					if path.is_file() and (not words or words[0] in path.name)]
+				sink.add_entries(paths, [False] * len(paths), [path.count('\\') for path in paths], [7] * len(paths),
+					[32] * len(paths), [9] * len(paths) if 'created' in options['columns'] else None)
+		from pathlib import Path
+		generator = Everything()
+		views.register_generator(generator)
+		return generator
+
+	def test_everything_streams_rows_of_any_folder_below_my_computer(self):
+		from fman.impl import views
+		generator = self.everything()
+		strip = self.strip('everything')
+		self.assertEqual(('Everything \u25be', 'in My Computer \u25be', 'Find in the Everything database (Enter: every item)',
+			[('computer', 'My Computer (1 folder of the Everything database)'), ('folder', 'The folder: %s' % self.root),
+			('other', "The other pane's folder: %s" % self.root)]), self.run_in_app(lambda: (strip.kind_button.text(),
+			strip.scope_button.text(), strip.query.placeholderText(), strip.scopes())))
+		self.type(strip, 'cpp')
+		location = self.settled_view(count=3)
+		paths = [str(self.root / name) for name in ('a.cpp', 'b.cpp', 'sub\\d.cpp')]
+		self.assertEqual(paths, self.labels())
+		self.assertEqual(['fman.impl.views.FileName', 'fman.impl.views.Folder', 'core.Size', 'core.Modified'],
+			self.run_in_app(self.widget.get_columns))
+		def shown():
+			model = self.widget._model
+			return [[model.data(model.index(row, column)) for column in range(2)] for row in range(model.rowCount())]
+		# Name and Folder are two columns; sorted by Name, as a folder is.
+		self.assertEqual([['a.cpp', str(self.root)], ['b.cpp', str(self.root)], ['d.cpp', str(self.root / 'sub')]],
+			self.run_in_app(shown))
+		self.assertEqual({'match_case': False, 'whole_words': False, 'match_path': False, 'regex': False, 'query': 'cpp',
+			'folder': '', 'columns': ()}, generator.requests[-1])
+		self.key(strip, Qt.Key_Return)
+		number = int(location.rsplit('/', 1)[-1])
+		view = self.registry.get(number)
+		# A new chain: its parent is My Computer, which is what it searched.
+		self.assertEqual((True, views.COMPUTER_URL, ('', None)), (view.kept, view.parent, view.origin))
+		self.assertEqual('My Computer \u203a es cpp \u00b7 3 items', self.run_in_app(self.widget._location_bar.text))
+		snapshot = self.run_in_app(self.widget.get_status_snapshot)
+		self.assertEqual(('Search result: es cpp', ''), (snapshot.view.title, snapshot.free_space_path))
+
+	def test_everything_takes_its_flags_from_buttons_and_alt_keys_not_from_the_line(self):
+		generator = self.everything()
+		strip = self.strip()
+		# Ctrl+E switches an open strip to it, as Shift+F7 and Alt+F7 switch to the others.
+		self.key(strip, Qt.Key_E, Qt.ControlModifier)
+		self.assertEqual('everything', self.run_in_app(lambda: strip.kind))
+		self.type(strip, 'cpp ext:cpp')
+		self.assertEqual(['ext'], [term.key for term in self.run_in_app(strip.tokens)])
+		for key in (Qt.Key_C, Qt.Key_W, Qt.Key_P):
+			self.key(strip, key, Qt.AltModifier)
+		self.assertEqual(('cpp ext:cpp', [True, True, True, False], [True] * 4, [False, False]), self.run_in_app(lambda: (
+			strip.query.text(), [button.isChecked() for button in strip.flag_buttons.values()],
+			[button.isVisible() for button in strip.flag_buttons.values()],
+			[strip.mode_button.isVisible(), strip.case_button.isVisible()])))
+		self.run_in_app(strip.run, True)
+		self.settled_view(count=3)
+		self.assertEqual((True, True, True, False), tuple(generator.requests[-1][name] for name in
+			('match_case', 'whole_words', 'match_path', 'regex')))
+		# Tab reaches the flags, after the options button; Space presses one.
+		from PyQt5.QtTest import QTest
+		from PyQt5.QtWidgets import QApplication
+		def press(key, count=1):
+			for _ in range(count):
+				QTest.keyClick(QApplication.focusWidget(), key)
+			return QApplication.focusWidget()
+		self.run_in_app(strip.query.setFocus)
+		self.assertIs(strip.flag_buttons['match_case'], self.run_in_app(press, Qt.Key_Tab, 2))
+		self.run_in_app(press, Qt.Key_Space)
+		self.assertFalse(self.run_in_app(lambda: strip.state['match_case']))
+		self.assertIs(strip.query, self.run_in_app(press, Qt.Key_Escape))
+		# With Regex on the line is one expression: no chips.
+		self.key(strip, Qt.Key_R, Qt.AltModifier)
+		self.assertEqual((), self.run_in_app(strip.tokens))
+		self.key(strip, Qt.Key_F7, Qt.ShiftModifier)
+		self.assertEqual(('names', [False] * 4), self.run_in_app(lambda: (strip.kind,
+			[button.isVisible() for button in strip.flag_buttons.values()])))
+
+	def test_an_everything_scope_is_a_folder_of_the_database_and_changes_the_results_parent(self):
+		from fman.url import as_url
+		from tempfile import TemporaryDirectory
+		outside = TemporaryDirectory()
+		self.addCleanup(outside.cleanup)
+		self.navigate(self.panes[1], outside.name)
+		generator = self.everything()
+		strip = self.strip('everything')
+		self.type(strip, 'cpp')
+		whole = self.settled_view(count=3)
+		self.run_in_app(strip.set_scope, 'folder')
+		self.wait_until(lambda: self.widget.get_location() != whole, 'The scope made no new view')
+		scoped = self.settled_view(count=3)
+		view = self.registry.get(int(scoped.rsplit('/', 1)[-1]))
+		self.assertEqual((as_url(str(self.root)), str(self.root), ''), (view.parent, generator.requests[-1]['folder'],
+			view.input.root))
+		# The other pane's folder is outside the database: no scope, but it can be added or searched with fd.
+		other = self.run_in_app(strip._other_root)
+		def entries():
+			strip._fill_scopes()
+			return [(action.text(), action.isEnabled()) for action in strip.scope_button.menu().actions()
+				if not action.isSeparator()]
+		self.assertEqual([('&1  My Computer (1 folder of the Everything database)', True),
+			('&2  The folder: %s' % self.root, True), ("The other pane's folder: %s (not indexed)" % other, False),
+			('Add %s to the Everything database\u2026' % other, True), ('Find in %s with fd (Shift+F7)' % other, True)],
+			self.run_in_app(entries))
+		def trigger(index):
+			[action for action in strip.scope_button.menu().actions() if not action.isSeparator()][index].trigger()
+		self.run_in_app(trigger, 3)
+		self.assertEqual([other], generator.added)
+		self.run_in_app(trigger, 4)
+		self.assertEqual(('names', 'other'), self.run_in_app(lambda: (strip.kind, strip.scope)))
+
+	def test_the_everything_sheet_writes_functions_and_regex_disables_them(self):
+		from fman.impl.search_query import EVERYTHING_TYPES
+		from fman.impl.view.search_strip import REGEX_ON
+		from PyQt5.QtTest import QTest
+		from PyQt5.QtWidgets import QApplication
+		self.everything()
+		strip = self.strip('everything')
+		self.type(strip, 'report !draft <ext:tmp | ext:bak>')
+		self.key(strip, Qt.Key_Space, Qt.ControlModifier)
+		sheet = strip.sheet
+		def edit(name, value):
+			role, field = sheet.fields[name]
+			if role in ('flag', 'check'):
+				field.setChecked(value)
+			elif role in ('kind', 'type'):
+				field.setCurrentIndex(field.findData(value))
+				field.activated.emit(field.currentIndex())
+			else:
+				field.setText(value)
+				field.textEdited.emit(value)
+			return strip.query.text()
+		# Two columns of groups, every function in view: 22 fields, the flags first.
+		self.assertEqual((22, 'match_case', 'draft', ''), self.run_in_app(lambda: (len(sheet.fields), sheet.current,
+			sheet.fields['exclude'][1].text(), sheet.fields['ext'][1].text())))
+		# The user's own group is never rewritten: Extensions appends its term.
+		line = 'report !draft <ext:tmp | ext:bak>'
+		self.assertEqual(line + ' ext:pdf', self.run_in_app(edit, 'ext', 'pdf'))
+		pictures = EVERYTHING_TYPES[4][2]
+		self.assertEqual(line + ' ext:' + pictures, self.run_in_app(edit, 'type', pictures))
+		self.assertEqual(line + ' ext:%s file:' % pictures, self.run_in_app(edit, 'kind', 'file'))
+		self.assertEqual(line + ' ext:%s folder:' % pictures, self.run_in_app(edit, 'kind', 'folder'))
+		self.assertEqual(line + ' ext:%s folder: dupe:' % pictures, self.run_in_app(edit, 'dupe', True))
+		self.assertEqual('report <ext:tmp | ext:bak> ext:%s folder: dupe: !old !tmp' % pictures,
+			self.run_in_app(edit, 'exclude', 'old tmp'))
+		self.assertEqual(('set', 'set', 'folder:', 'set', ''), self.run_in_app(lambda: (sheet.tokens['type'].property('state'),
+			sheet.tokens['ext'].property('state'), sheet.tokens['kind'].text(), sheet.tokens['dupe'].property('state'),
+			sheet.tokens['size'].property('state'))))
+		# The focused field's forms show in the footer.
+		def press(key, count=1):
+			for _ in range(count):
+				QTest.keyClick(QApplication.focusWidget(), key)
+			return sheet.current, sheet.syntax.name, QApplication.focusWidget() is sheet.fields[sheet.current][1]
+		self.assertEqual(('ext', 'ext', True), self.run_in_app(press, Qt.Key_Tab, 4))
+		# Regex: the line is one expression. The function rows are disabled; the focus, which
+		# was in one of them, stays in the sheet. Alt+R goes to that text field, as from a
+		# keyboard: it types no letter there.
+		line = self.run_in_app(strip.query.text)
+		self.run_in_app(lambda: QTest.keyClick(QApplication.focusWidget(), Qt.Key_R, Qt.AltModifier))
+		self.assertEqual((True, [True, False, False], True, True, line), self.run_in_app(lambda: (strip.state['regex'],
+			[sheet.fields[name][1].isEnabled() for name in ('regex', 'ext', 'dupe')],
+			sheet.isAncestorOf(QApplication.focusWidget()), strip.isVisible(), strip.query.text())))
+		# Tab goes round the fields that are left: the four flags.
+		self.assertEqual(('match_case', 'match_case', True), self.run_in_app(press, Qt.Key_Tab))
+		self.assertEqual(('regex', 'regex', True), self.run_in_app(press, Qt.Key_Backtab))
+		self.run_in_app(sheet.focused, sheet.fields['ext'][1])
+		self.assertEqual(REGEX_ON, self.run_in_app(lambda: sheet.syntax.error))
+
+	def test_everything_fields_write_one_term_and_enter_searches_a_word_that_names_a_function(self):
+		from PyQt5.QtTest import QTest
+		from PyQt5.QtWidgets import QApplication
+		generator = self.everything()
+		strip = self.strip('everything')
+		# Key by key into a field, in a line with a `|` the sheet never rewrites: one term, which
+		# follows the field, and goes when it is cleared.
+		self.type(strip, 'alpha | beta')
+		self.key(strip, Qt.Key_Space, Qt.ControlModifier)
+		field = strip.sheet.fields['ext'][1]
+		self.run_in_app(field.setFocus)
+		self.run_in_app(QTest.keyClicks, field, 'pdf')
+		self.assertEqual('alpha | beta ext:pdf', self.run_in_app(strip.query.text))
+		self.run_in_app(QTest.keyClick, field, Qt.Key_Backspace)
+		self.assertEqual('alpha | beta ext:pd', self.run_in_app(strip.query.text))
+		self.run_in_app(field.selectAll)
+		self.run_in_app(QTest.keyClick, field, Qt.Key_Backspace)
+		self.assertEqual('alpha | beta', self.run_in_app(strip.query.text))
+		self.run_in_app(strip.toggle_sheet)
+		# A word is the query: Tab completes it to a function, Enter searches for it.
+		self.type(strip, '')
+		self.run_in_app(QTest.keyClicks, strip.query, 'fil')
+		self.wait_until(strip.completer.isVisible, 'No function offered')
+		self.run_in_app(QTest.keyClick, strip.query, Qt.Key_Tab)
+		self.assertEqual('file:', self.run_in_app(strip.query.text))
+		self.type(strip, '')
+		self.run_in_app(QTest.keyClicks, strip.query, 'file')
+		self.wait_until(strip.completer.isVisible, 'No function offered')
+		self.key(strip, Qt.Key_Return)
+		location = self.settled_view(count=0)
+		self.assertEqual(('file', 'file'), (generator.requests[-1]['query'],
+			self.registry.get(int(location.rsplit('/', 1)[-1])).step.query))
+		# With Regex on the line goes as typed, and nothing offers functions.
+		strip = self.strip('everything')
+		self.key(strip, Qt.Key_R, Qt.AltModifier)
+		self.type(strip, ' foo ')
+		self.run_in_app(strip.run, True)
+		self.wait_until(lambda: generator.requests[-1]['query'] == ' foo ', 'The line was not sent as typed')
+		self.run_in_app(QTest.keyClicks, strip.query, 'ext')
+		self.key(strip, Qt.Key_F1)
+		self.run_in_app(QApplication.processEvents)
+		self.assertFalse(self.run_in_app(strip.completer.isVisible))
+		# A character beyond U+FFFF counts twice in Qt's positions: completion still finds the word.
+		self.key(strip, Qt.Key_R, Qt.AltModifier)
+		self.type(strip, '\U0001F600 ex')
+		self.assertEqual((2, 'ex'), self.run_in_app(strip._word))
+		self.run_in_app(strip._complete, 'ext')
+		self.assertEqual(('\U0001F600 ext:', 6), self.run_in_app(lambda: (strip.query.text(), strip.query.cursor())))
+
+	def test_contents_searches_the_items_of_an_everything_result_by_their_paths(self):
+		self.everything()
+		strip = self.strip('everything')
+		self.type(strip, 'cpp')
+		self.key(strip, Qt.Key_Return)
+		self.settled_view(count=3)
+		# The result has rows to search and no folder: no folder scope, and fd has nothing to walk.
+		strip = self.strip('contents')
+		self.assertEqual(('shown', ['shown', 'other']), self.run_in_app(lambda: (strip.scope,
+			[scope for scope, label in strip.scopes()])))
+		self.type(strip, 'TODO')
+		self.settled_view(count=2)
+		self.assertEqual([str(self.root / 'a.cpp'), str(self.root / 'sub' / 'd.cpp')], self.labels())
+		self.key(strip, Qt.Key_Return)
+		self.assertIn('My Computer \u203a es cpp \u203a rg TODO', self.run_in_app(self.widget._location_bar.text))
+		self.assertEqual(['core.Name', 'fman.impl.views.Line', 'fman.impl.views.Text'], self.run_in_app(self.widget.get_columns))
 
 	def keep(self, kind, query, count):
 		# Enter runs and keeps; Contents on a folder runs only on Enter.

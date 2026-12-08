@@ -10,6 +10,8 @@ from time import monotonic
 
 from everything_search.ipc import Native, SORTS
 
+COLUMNS = ('created', 'attributes')
+
 
 def normalize_folder(path):
 	if not isinstance(path, str) or any(character in path for character in '\0\r\n"'):
@@ -21,10 +23,10 @@ def normalize_folder(path):
 
 
 def contains(parent, child):
-	try:
-		return ntpath.commonpath((parent.casefold(), child.casefold())) == parent.casefold()
-	except ValueError:
-		return False
+	"""Whether `child` is `parent` or inside it, compared as Windows compares names
+	(ntpath.normcase): `D:\\Masse` is not inside `D:\\Maße`, which casefold() would say."""
+	parent, child = ntpath.normcase(parent).rstrip('\\'), ntpath.normcase(child).rstrip('\\')
+	return child == parent or child.startswith(parent + '\\')
 
 
 def normalize_folders(paths):
@@ -48,6 +50,8 @@ class Settings:
 	show_metadata: bool = True
 	exit_with_application: bool = True
 	query_timeout_ms: int = 50
+	# The optional columns of a result (Done/FindFiles003.md): 'created' and 'attributes'.
+	columns: tuple = ()
 
 	@classmethod
 	def load(cls, data):
@@ -58,6 +62,10 @@ class Settings:
 		if not isinstance(folders, (list, tuple)):
 			raise ValueError('Everything folders must be a list.')
 		values['folders'] = normalize_folders(folders)
+		columns = values.get('columns', [])
+		if not isinstance(columns, (list, tuple)) or any(column not in COLUMNS for column in columns):
+			raise ValueError('Everything columns must be a list of created and attributes.')
+		values['columns'] = tuple(column for column in COLUMNS if column in columns)
 		settings = cls(**values)
 		if not isinstance(settings.instance, str) or not re.fullmatch(
 				r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', settings.instance):
@@ -88,7 +96,8 @@ def make_ini(settings, state_directory):
 		'folder_monitor_changes': ','.join('1' for _ in settings.folders),
 		'folder_update_thread_mode_background': 1,
 		'db_location': str(state_directory), 'index_size': 1,
-		'index_date_modified': 1, 'index_date_created': 0, 'index_attributes': 1,
+		# The Created column needs the creation dates in the index.
+		'index_date_modified': 1, 'index_date_created': int('created' in settings.columns), 'index_attributes': 1,
 		'fast_path_sort': 1, 'fast_size_sort': 1, 'fast_date_modified_sort': 1,
 		'http_server_enabled': 0, 'etp_server_enabled': 0,
 		'allow_http_server': 0, 'allow_etp_server': 0,

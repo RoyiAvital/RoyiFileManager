@@ -42,7 +42,7 @@ Shift+F7 (names, `fd`) and Alt+F7 (contents, `rg`) turn the pane's location bar 
     - [search.md](../docs/search.md), [advanced.md](../docs/advanced.md#same-named-files-in-one-batch) (Copy from a view refuses same-name files), the shortcuts page, the plug-ins' READMEs and CHANGELOG.
   - **Excluded**:
     - Move, Rename and Delete from a view, drag and drop, and views following the application's changes through the journal ([FSPaneArch004](../Done/FSPaneArch004.md)'s design): [FSPaneArch006](../Done/FSPaneArch006.md).
-    - Everything as a generator: the [Find Files 003](../Plan/FindFiles003.md) revision.
+    - Everything as a generator: the [Find Files 003](FindFiles003.md) revision.
     - Generators from plug-ins (P7); views in favorites, sessions or across restarts.
     - The advanced Filter Bar and column filters ([Filter Files 003](../Plan/FilterFiles003.md)).
     - `fd` on a view's items: its filters on names, sizes and dates are shapers on columns, for Filter Files 003.

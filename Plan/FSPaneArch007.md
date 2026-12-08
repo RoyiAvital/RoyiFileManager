@@ -28,7 +28,7 @@ In order of implementation:
 5. [Filter Files 002: Native Filter Bar](../Done/FilterFiles002.md): done, released in 0.25.0; the first step of P5. The same Filter Bar, matched natively on the display names in the table.
 6. [FSPaneArch005: Generated Views](../Done/FSPaneArch005.md): the first slice of P6. The Search Strip searches names (`fd`) and contents (`rg`) from the location bar and shows the results as views in the pane; contents search runs on a view's shown or selected items. Opening, viewing and Copy work on the results. Designed 2026-12-07 ([mockup](../Done/FSPaneArch005.html)), reviewed; scope narrowed the same day to presenting results.
 7. [FSPaneArch006: Actions in Generated Views](../Done/FSPaneArch006.md): done (2026-12-08); the second slice of P6. Move, Rename and Delete from a view, a Copy-only drag, and views following those changes through the journal.
-8. [Find Files 003: Find Files (Everything)](FindFiles003.md): the third slice of P6 (operator, 2026-12-08). Everything as a third mode of the Search Strip: its own syntax, an options sheet that writes it, and its results as views.
+8. [Find Files 003: Find Files (Everything)](../Done/FindFiles003.md): done (2026-12-08); the third slice of P6 (operator, 2026-12-08). Everything as a third mode of the Search Strip: its own syntax, an options sheet that writes it, and its results as views.
 9. The rest of P6, then P7 and P8 (operator, 2026-12-05). [Filter Files 003](FilterFiles003.md), the rest of P5's filtering, comes later.
 
 Operator decisions, 2026-12-05:
@@ -48,7 +48,7 @@ Operator decisions, 2026-12-05:
   [Filter Files 003](FilterFiles003.md): two Filter Bar modes (operator,
   2026-12-06). The simple one, opened by typing, keeps today's syntax; the
   advanced one, opened on purpose, filters by columns.
-  [Find Files 003](FindFiles003.md) is no longer the grammar source: it
+  [Find Files 003](../Done/FindFiles003.md) is no longer the grammar source: it
   predates the Everything integration, and the operator expects to revise it
   as a new UI and UX for Everything.
 
@@ -296,7 +296,7 @@ Compatibility:
 - User settings, sessions and key bindings migrate or reset explicitly; no
   silent loss of favorites or history.
 - Subsumes [Flat View](FlatView.md) and the metadata parts of
-  [Find Files 003](FindFiles003.md); both are re-scoped onto this model.
+  [Find Files 003](../Done/FindFiles003.md); both are re-scoped onto this model.
   [CodeReview007](../Done/CodeReview007.md) is the interim setting for rescans during
   file operations; the rescans and [CodeReview008](../Done/CodeReview008.md) F15 are
   resolved here.

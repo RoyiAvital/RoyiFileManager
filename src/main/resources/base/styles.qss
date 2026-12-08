@@ -439,6 +439,13 @@ OptionsSheet * {
 	color: #f92672;
 }
 
+/* A group of the Everything sheet (Done/FindFiles003.html, layout B). */
+#search-sheet-group {
+	color: #f68f33;
+	font-size: 7pt;
+	padding-top: 3px;
+}
+
 #search-sheet-key {
 	color: #f8f8f2;
 	font-family: Consolas;
@@ -463,6 +470,12 @@ OptionsSheet * {
 
 #search-sheet QLineEdit[error="true"] {
 	border-color: #f92672;
+}
+
+/* A function's field while Regex is on (Done/FindFiles003.md): the line is one expression. */
+#search-sheet QLineEdit:disabled {
+	color: #75715e;
+	border-color: #45463f;
 }
 
 #search-completer {

@@ -184,6 +184,9 @@ def child(test, catalog, directory, algorithm, profile_directory, selection_case
 		from fman_performancetest.generated_views import child as generated_view
 		arguments = directory, protocol['viewport'], catalog['fixtures'][test['fixture']]['files']
 		return generated_view(*arguments, follow=True) if workload == 'view-follow' else generated_view(*arguments)
+	if workload == 'view-everything':
+		from fman_performancetest.generated_views import child as generated_view
+		return generated_view(directory, protocol['viewport'], test['rows'], everything=True)
 	from fman_performancetest.quickview import child as quickview
 	return quickview(directory, protocol['viewport'], protocol['navigation_repetitions'])
 

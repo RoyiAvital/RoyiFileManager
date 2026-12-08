@@ -6,7 +6,12 @@ With `follow` (Done/FSPaneArch006.md), after the complete listing: the target ch
 FOLLOW_ROWS rows, then, for each of FOLLOW_MARKS, a Delete of those rows' files as the view
 follows it: their FOLLOW_ROWS removal records, published in one operation with live refresh
 off, to the paint of the view without them. The files stay: the rows are restored between
-the cases."""
+the cases.
+
+With `everything` (Done/FindFiles003.md): Find files (Everything) instead, on a stand-in for
+Everything that answers `expected` rows in pages as the bundled one does. Records Stop while
+the first page is awaited, the first rows after the first reply and completion with its
+longest heartbeat gap."""
 
 import ctypes
 import gc
@@ -26,9 +31,13 @@ FOLLOW_ROWS = 1000
 # The marks while the view follows: none, the removed rows, FOLLOW_ROWS surviving rows spread
 # through the result, every row.
 FOLLOW_MARKS = ('none', 'removed', 'surviving', 'all')
+# The stand-in for Everything: a page's reply (a live page took 1 to 5 ms in the smoke) and
+# how often a waiting request looks at its cancel, as the plug-in's client does (seconds).
+EVERYTHING_REPLY = .002
+EVERYTHING_CANCEL = .05
 
 
-def child(directory, viewport, expected, timeout=60, follow=False):
+def child(directory, viewport, expected, timeout=60, follow=False, everything=False):
 	with TemporaryDirectory(prefix='view-performance-', ignore_cleanup_errors=True) as temporary:
 		settings = Path(temporary) / 'UserSettings'
 		os.environ['ROYIFILEMANAGER_USER_SETTINGS'] = str(settings)
@@ -201,6 +210,93 @@ def child(directory, viewport, expected, timeout=60, follow=False):
 				if samples[-1]['heartbeat_gap_ms']['median'] > 2:
 					raise RuntimeError('The 1 ms heartbeat degraded (%s): keep the window visible' % case)
 			return samples
+		def everything_cases(left, widget, loaded):
+			"""Find files (Everything) on a stand-in for Everything, with the plug-in's generator:
+			Esc while the first page is awaited, then Enter to the paint of every row."""
+			from types import SimpleNamespace
+			from everything_search.generator import EverythingGenerator, PAGE
+			from everything_search.instance import Settings, State
+			from everything_search.ipc import Hit, QueryTimeout, Results
+			state = State(1, 'ready', (1, 1, 'everything.exe'))
+			pages = [Results(expected, tuple(Hit('C:\\Data\\folder%03d\\file%05d.txt' % (index % 500, first + index), False,
+				index, 1700000000000000000, (), None, 32) for index in range(min(PAGE, expected - first))))
+				for first in range(0, expected, PAGE)]
+			held, asked = Event(), Event()
+			def query(instance, identity, text, limit, sort, timeout_ms, *, offset, search_flags, request_flags, cancel):
+				if held.is_set():
+					asked.set()
+					while not cancel.is_set():
+						sleep(EVERYTHING_CANCEL)
+					raise QueryTimeout('The Everything query was stopped.')
+				sleep(EVERYTHING_REPLY)
+				active.setdefault('reply', perf_counter())
+				return pages[offset // PAGE]
+			service = SimpleNamespace(closed=False, client=SimpleNamespace(query=query),
+				manager=SimpleNamespace(snapshot=lambda: state, invalidate=lambda *arguments: None))
+			views.register_generator(EverythingGenerator(lambda: ({}, Settings(folders=('C:\\Data',))), lambda settings: service))
+			def open_strip():
+				strip = widget.open_search_strip('everything', left)
+				strip.query.set_text('file')
+				strip.timer.stop()
+				if strip.scope != 'computer' or any(strip.state.values()):
+					raise RuntimeError('Unexpected Search Strip state')
+				return strip
+			# Windows keeps the 1 ms timer only for a visible window: keep it in front of others.
+			gui(lambda: (window.setWindowFlag(Qt.WindowStaysOnTopHint, True), window.show(), window.raise_()))
+			# Stop: Esc while the first page is awaited, until the run has ended. It also warms the process.
+			held.set()
+			strip = gui(open_strip)
+			gui(lambda: strip.run(explicit=True))
+			number = gui(lambda: strip.pending)
+			if not asked.wait(timeout):
+				raise TimeoutError('The first request')
+			run = views.REGISTRY.get(number).run
+			started = perf_counter()
+			QCoreApplication.postEvent(strip.query, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+			if not run.finished.wait(timeout):
+				raise TimeoutError('Stop')
+			stop_ms = (perf_counter() - started) * 1000
+			if views.REGISTRY.get(number).status != views.STOPPED:
+				raise RuntimeError('Esc did not stop the search')
+			gui(strip.escape)
+			wait_until(loaded, 'The folder after Stop')
+			held.clear()
+			active.clear()
+			# The measured search: Enter keeps the result of every row.
+			strip = gui(open_strip)
+			view = widget._file_view
+			gc.collect()
+			active.update(gaps=[], first_paint=Event(), complete=Event())
+			cpu = process_time()
+			active['start'] = active['last'] = perf_counter()
+			active['view'] = view
+			QCoreApplication.postEvent(strip.query, QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier))
+			if not active['complete'].wait(timeout):
+				raise TimeoutError('Complete listing')
+			start, reply = active['start'], active['reply']
+			def validate():
+				result = views.REGISTRY.get(active['number'])
+				if result.status != views.COMPLETE or len(result.listing) != expected or view.model().rowCount() != expected:
+					raise RuntimeError('The result differs from the stand-in: %s, %d rows' % (result.status, len(result.listing)))
+				if None in result.listing.sizes or any(result.listing.is_dir):
+					raise RuntimeError('The result lacks metadata')
+				return len(result.listing)
+			rows = gui(validate)
+			samples = [dict(action_id='view.stop', wall_ms=stop_ms),
+				dict(action_id='view.first-output', wall_ms=(reply - start) * 1000),
+				dict(action_id='view.first-rows', input_to_paint_ms=(active['first'] - start) * 1000,
+					paint_ms=(active['first'] - reply) * 1000),
+				dict(action_id='view.complete', input_to_paint_ms=(active['end'] - start) * 1000,
+					cpu_ms=(active['cpu_end'] - cpu) * 1000, row_count=rows, heartbeat_gap_ms=distribution(active['gaps']),
+					heartbeat_gaps_over_17_ms=sum(gap > 17 for gap in active['gaps']), **memory())]
+			# As in follow_cases: a degraded heartbeat shows the timer, not stalls.
+			if samples[-1]['heartbeat_gap_ms']['median'] > 2:
+				raise RuntimeError('The 1 ms heartbeat degraded: keep the window visible')
+			return samples
+		def publish():
+			if report['errors']:
+				raise RuntimeError('Application exceptions')
+			print('SUITE_RESULT ' + json.dumps(report), flush=True)
 		def exercise():
 			code = 1
 			try:
@@ -220,6 +316,17 @@ def child(directory, viewport, expected, timeout=60, follow=False):
 				if gui(window.devicePixelRatioF) != 1:
 					raise RuntimeError('Unexpected DPI scale')
 				report['viewport'] = gui(lambda: [window.width(), window.height()])
+				if everything:
+					report['notes'] = 'Fresh process. Find files (Everything) with the plug-in\'s generator on a stand-in ' \
+						'for Everything: %d rows in pages of 1,000, %g ms a page. A first search, stopped with Esc ' \
+						'while its first page is awaited, then Enter in the Search Strip. A 1 ms precise heartbeat ' \
+						'(timeBeginPeriod(1)) runs from Enter to the paint of the complete listing. Paint means ' \
+						'completed Qt paint cycle, not compositor presentation. Row count and metadata are checked ' \
+						'after timing.' % (expected, EVERYTHING_REPLY * 1000)
+					report['samples'] = everything_cases(left, widget, loaded)
+					publish()
+					code = 0
+					return
 				if views.get_generator('names') is None:
 					raise RuntimeError('The Names generator is not installed')
 				names = sys.modules['search_names.generator']
@@ -308,9 +415,7 @@ def child(directory, viewport, expected, timeout=60, follow=False):
 					report['samples'].append(dict(action_id='view.complete', input_to_paint_ms=(active['end'] - start) * 1000,
 						cpu_ms=(active['cpu_end'] - cpu) * 1000, row_count=rows, heartbeat_gap_ms=distribution(active['gaps']),
 						heartbeat_gaps_over_17_ms=sum(gap > 17 for gap in active['gaps']), **memory()))
-				if report['errors']:
-					raise RuntimeError('Application exceptions')
-				print('SUITE_RESULT ' + json.dumps(report), flush=True)
+				publish()
 				code = 0
 			except BaseException:
 				import traceback

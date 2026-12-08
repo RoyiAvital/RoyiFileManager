@@ -38,7 +38,7 @@ Included:
 Excluded:
 
 - New columns, sorting or filtering by date or size (query filters such as
-  `size:` and `dm:` are [Find Files 003](../Plan/FindFiles003.md)).
+  `size:` and `dm:` are [Find Files 003](FindFiles003.md)).
 - Creation time, attributes, owner, or details for hint rows.
 - Any change to `show_quicksearch`, `QuicksearchItem`, the Quicksearch widget,
   other pickers, or the public `fman` API.
@@ -64,7 +64,7 @@ SearchEntry = namedtuple(
 ```
 
 Existing positional constructions in tests and `indexer.py` stay valid.
-[Find Files 003](../Plan/FindFiles003.md) later adds `created_ns` the same way; both
+[Find Files 003](FindFiles003.md) later adds `created_ns` the same way; both
 tasks share this record and the collection point below.
 
 `build_index(..., collect_metadata=False)` in

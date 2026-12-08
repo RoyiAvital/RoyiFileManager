@@ -1,5 +1,5 @@
 from array import array
-from fman.impl.model.listing import ROW_MAP_LIMIT
+from fman.impl.model.listing import ROW_MAP_LIMIT, typed_name_at
 from fman.impl.util.qt import Key_Home, Key_End, \
 	ShiftModifier, Key_Return, Key_Enter, ToolTipRole, connect_once
 from fman.impl.view.drag_and_drop import DragAndDrop
@@ -288,7 +288,7 @@ class FileListView(
 		self.selectionModel().select(selection, QISM.ClearAndSelect)
 		row = row_of(entry) if entry is not None else None
 		if projection.preferred is not None and (row is None or not
-			projection.listing.display_name_at(projection.visible[row]).lower().startswith(projection.prefix)):
+			typed_name_at(projection.listing, projection.visible[row]).lower().startswith(projection.prefix)):
 			row = projection.row_of(projection.preferred)
 		if row is None and self.model().rowCount():
 			row = min(max(old_row, 0), self.model().rowCount() - 1)

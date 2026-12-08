@@ -6,11 +6,14 @@ entries), the targets go as paths relative to the root, in batches of at most
 since a whitelist lets hidden files through (rg still prunes hidden folders),
 the host drops them, and applies `name:` to each matched file's name. Explicit
 files pass the same filters in the host before `rg` gets them, hidden ones too.
+Below My Computer (Done/FindFiles003.md) there is no folder: the items and the
+paths `rg` reports are absolute, and `rg` runs without a working folder.
 """
 
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from fman.impl.search_query import is_sensitive
+from fman.impl.views import MY_COMPUTER
 from itertools import chain
 from search_files.engine import COMMAND_UNITS, data_bytes, glob_to_regex, make_hit, records, resolve_engine
 
@@ -35,16 +38,21 @@ class ContentsGenerator:
 
 	def run(self, request, sink):
 		search = Search(request, sink)
-		if request.items is None:
-			search.walk(['.'])
-		else:
+		if request.items is not None:
 			search.items(request.items)
+		elif search.computer:
+			raise ValueError('A search result of My Computer has no folder: search its shown or selected items.')
+		else:
+			search.walk(['.'])
 
 
 class Search:
 	def __init__(self, request, sink):
 		self.root, self.options, self.sink = request.root, request.options, sink
-		if not os.path.isdir(self.root):
+		# Below My Computer (Done/FindFiles003.md) the items and the paths rg reports are
+		# absolute, and rg has no working folder.
+		self.computer = self.root == MY_COMPUTER
+		if not self.computer and not os.path.isdir(self.root):
 			raise ValueError('The folder is missing or cannot be read: ' + self.root)
 		pattern = self.options.get('pattern', '')
 		if not pattern:
@@ -96,7 +104,7 @@ class Search:
 			(folders if is_dir else files).append((relative, size))
 		# A folder or file inside a chosen folder is searched with that folder, once.
 		folders = _outermost(folder for folder, size in folders)
-		chosen = tuple(folder.lower() + '\\' for folder in folders)
+		chosen = tuple(folder + '\\' for folder in folders)
 		batches = chain(self._batches(self.base + self._walk_arguments() + ['--'], folders),
 			self._batches(self.base + ['--threads', '2', '--max-depth', '0', '--'], self._files(files, chosen), explicit=True))
 		# Each batch starts as soon as it is packed, with at most PARALLEL running.
@@ -116,7 +124,7 @@ class Search:
 		not over MAX_FILE_BYTES. `-` goes as `.\\-`: alone, rg reads it as its input."""
 		for relative, size in files:
 			self.sink.check()
-			if relative.lower().startswith(chosen) or not self._wanted(relative):
+			if relative.startswith(chosen) or not self._wanted(relative):
 				continue
 			if size is None:
 				size = _file_size(os.path.join(self.root, relative))
@@ -133,7 +141,12 @@ class Search:
 		used = base
 		for path in paths:
 			self.sink.check()
-			units = 1 + _units([path])
+			try:
+				units = 1 + _units([path])
+			except UnicodeEncodeError:
+				# An unpaired surrogate: rg could not report this name exactly either.
+				self.sink.skip('unreadable')
+				continue
 			if base + units > COMMAND_UNITS:
 				self.sink.skip('skipped')
 				continue
@@ -174,7 +187,7 @@ class Search:
 			return
 		if _units(arguments) > COMMAND_UNITS:
 			raise ValueError('The search command exceeds 24,000 UTF-16 units.')
-		child = self.sink.spawn(arguments, cwd=self.root)
+		child = self.sink.spawn(arguments, cwd=self.root or None)
 		received = False
 		try:
 			if self.lines:
@@ -187,7 +200,7 @@ class Search:
 				for record in records(child.stdout, b'\x00', 131072):
 					self.sink.check()
 					received = True
-					relative = _relative(record.decode('utf-8', errors='replace'))
+					relative = self._reported(record.decode('utf-8', errors='replace'))
 					if self._readable(relative) and (explicit or self._visible(relative)) and not self.sink.add(relative):
 						raise Full()
 		except Full:
@@ -212,6 +225,11 @@ class Search:
 			return False
 		return True
 
+	def _reported(self, path):
+		"""A path rg reported, as its row's path: relative to the root it ran in; below My
+		Computer absolute, where the sink refuses any other."""
+		return path.replace('/', '\\') if self.computer else _relative(path)
+
 	def _line_record(self, message, pending, explicit=False):
 		kind, data = message['type'], message['data']
 		if kind not in ('begin', 'match', 'end'):
@@ -221,13 +239,15 @@ class Search:
 			pending[path] = []
 		elif kind == 'match':
 			if path in pending:
-				pending[path].append(make_hit(self.root, data))
+				# Below My Computer a hit is checked against its own drive.
+				root = ntpath.splitdrive(os.fsdecode(path))[0] + '\\' if self.computer else self.root
+				pending[path].append(make_hit(root, data))
 		else:
 			hits = pending.pop(path, ())
 			# A binary file's matches end with its binary offset: they are not text lines.
 			if not hits or data.get('binary_offset') is not None:
 				return
-			relative = _relative(hits[0].relative_path)
+			relative = self._reported(hits[0].path if self.computer else hits[0].relative_path)
 			if not self._readable(relative) or not (explicit or self._visible(relative)):
 				return
 			for hit in hits:
@@ -250,16 +270,17 @@ def _units(arguments):
 
 
 def _outermost(folders):
-	"""The folders not inside another of them (ignoring case), each once, in their order."""
+	"""The folders not inside another of them, each once, in their order. Compared as
+	spelled, as Core compares (Done/FSPaneArch006.md): items of one listing spell a folder
+	one way, and lower() would make `K` and the Kelvin sign two spellings of one folder."""
 	folders = [folder.rstrip('\\') for folder in folders]
-	keys = {folder.lower() for folder in folders}
+	keys = set(folders)
 	result, seen = [], set()
 	for folder in folders:
-		key = folder.lower()
-		parts = key.split('\\')
-		if key in seen or any('\\'.join(parts[:depth]) in keys for depth in range(1, len(parts))):
+		parts = folder.split('\\')
+		if folder in seen or any('\\'.join(parts[:depth]) in keys for depth in range(1, len(parts))):
 			continue
-		seen.add(key)
+		seen.add(folder)
 		result.append(folder)
 	return result
 

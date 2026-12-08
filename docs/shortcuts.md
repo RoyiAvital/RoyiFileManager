@@ -106,16 +106,17 @@ Open Command Center with ++ctrl+shift+p++.
 
 ## Find and Search
 
-| Key              | Action                                                      |
-| ---------------- | ----------------------------------------------------------- |
-| ++ctrl+f++       | Find files in current folder                                |
-| ++ctrl+shift+f++ | Find files recursively                                      |
-| ++ctrl+e++       | Find files (Everything): names in the indexed folders       |
-| ++shift+f7++     | Find files (fd): names in the pane (Search Strip)           |
-| ++alt+f7++       | Search files (rg): inside the pane's files (Search Strip)   |
-| ++ctrl+l++       | Edit the search of a search result                          |
+| Key              | Action                                                        |
+| ---------------- | ------------------------------------------------------------- |
+| ++ctrl+f++       | Find files in current folder                                  |
+| ++ctrl+shift+f++ | Find files recursively                                        |
+| ++ctrl+e++       | Find files (Everything): names in its database (Search Strip) |
+| ++shift+f7++     | Find files (fd): names in the pane (Search Strip)             |
+| ++alt+f7++       | Search files (rg): inside the pane's files (Search Strip)     |
+| ++ctrl+l++       | Edit the search of a search result                            |
 
-The **Find files with fd (UI Demo)** and **Search files (UI Demo)** forms, and
+The **Find files with fd (UI Demo)**, **Search files (UI Demo)** and
+**Find files (Everything) (UI Demo)** forms, and
 **Flat view**, run from Command Center. See the [search guide](search.md), the
 [Search Strip keys](search.md#keys) and the [UI Demos](plugins/ui-demos.md).
 

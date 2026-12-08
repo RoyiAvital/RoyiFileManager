@@ -5,7 +5,7 @@ cost on 2026-09-18; no separate fzf mode or window is added.
 This task extends the existing fuzzy search (`Ctrl+F` /
 `Ctrl+Shift+F`) with fzf's extended-search operators. The Everything-style
 grammar with metadata filters is a separate later iteration,
-[Find Files 003](../Plan/FindFiles003.md); both option tables are kept below for
+[Find Files 003](FindFiles003.md); both option tables are kept below for
 reference.
 
 ## Task
@@ -53,7 +53,7 @@ Excluded:
 
 - Smart-case; matching stays case-insensitive as today (see Design).
 - Regular expressions, wildcards, date/size filters and any `xxx:` modifier:
-  those are [Find Files 003](../Plan/FindFiles003.md).
+  those are [Find Files 003](FindFiles003.md).
 - Changes to `regular` mode, to the JSON `mode` default, to command
   identifiers, aliases or bindings, or to `show_quicksearch`,
   `QuicksearchItem`, the Quicksearch widget, the pane filter bar or other
@@ -142,7 +142,7 @@ ranking parity. The implemented design is:
 ### Options Considered
 
 Two grammars were evaluated. Option A is this task; Option B is
-[Find Files 003](../Plan/FindFiles003.md).
+[Find Files 003](FindFiles003.md).
 
 #### Option A: fzf Extended-Search Syntax
 
@@ -191,7 +191,7 @@ Pitfalls:
 
 Its pitfalls (grammar size, semantic divergences from Everything, whole-name
 wildcards, no fuzzy matching, metadata cost) and its design are recorded in
-[Find Files 003](../Plan/FindFiles003.md). Kept here so the two options can be
+[Find Files 003](FindFiles003.md). Kept here so the two options can be
 compared in one place.
 
 ### Decision

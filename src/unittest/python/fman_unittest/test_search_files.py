@@ -518,7 +518,7 @@ class ContentsGeneratorTest(TestCase):
 		patcher.start()
 		self.addCleanup(patcher.stop)
 
-	def search(self, query, items=None, **state):
+	def search(self, query, items=None, root=None, **state):
 		from fman.impl import views
 		from fman.impl.search_query import CONTENTS, parse
 		from search_contents.generator import GENERATOR
@@ -527,7 +527,7 @@ class ContentsGeneratorTest(TestCase):
 		options.update(parsed.options, pattern=parsed.text)
 		rows = views.LINES if options.get('rows', 'lines') == 'lines' else views.FILES
 		number = self.registry.create(views.Step('contents', query, options=tuple(sorted(options.items())), rows=rows),
-			views.Input(str(self.root), items), '')
+			views.Input(str(self.root) if root is None else root, items), '')
 		run = self.registry.start(number, generator=GENERATOR)
 		self.assertTrue(run.finished.wait(10))
 		return self.registry.get(number)
@@ -566,11 +566,19 @@ class ContentsGeneratorTest(TestCase):
 
 	def test_folders_inside_chosen_folders_and_paths_outside_the_root(self):
 		from search_contents.generator import _outermost, _relative
-		self.assertEqual(['src', 'a b', 'a\\x'], _outermost(['src', 'SRC\\inner\\', 'a b', 'a\\x', 'Src']))
+		self.assertEqual(['src', 'a b', 'a\\x'], _outermost(['src', 'src\\inner\\', 'a b', 'a\\x', 'src']))
 		self.assertEqual('a\\b.txt', _relative('./a/b.txt'))
 		for path in ('', '..\\x', 'a\\..\\..\\x', 'C:\\x', 'C:x', '\\\\server\\share\\x', '\\x'):
 			with self.assertRaises(ValueError, msg=path):
 				_relative(path)
+
+	def test_two_folders_that_lower_alike_are_both_searched(self):
+		# `K` and the Kelvin sign are two folders on NTFS; lower() would make them one.
+		for name in ('K', '\u212a'):
+			(self.root / name).mkdir()
+			(self.root / name / 'only.qqq').write_text('TODO\n')
+		view = self.search('TODO', (('K', True, None), ('\u212a', True, None)), rows='files')
+		self.assertEqual(('complete', ['K\\only.qqq', '\u212a\\only.qqq']), (view.status, sorted(view.listing.labels)))
 
 	def test_an_empty_batch_runs_nothing_and_a_bad_pattern_is_an_error(self):
 		view = self.search('TODO', (('src\\a.cpp', False, 18),), ext=('h',), rows='files')
@@ -592,6 +600,23 @@ class ContentsGeneratorTest(TestCase):
 		items = (('-', False, 10), ('chosen.txt', False, 5))
 		self.assertEqual(['-'], sorted(self.search('TODO', items, rows='files').listing.display_names))
 		self.assertEqual(['-'], sorted(self.search('TODO', items).listing.display_names))
+
+	def test_items_below_my_computer_are_searched_by_their_absolute_paths(self):
+		from fman.impl.views import MY_COMPUTER
+		file, folder = str(self.root / 'src' / 'a.cpp'), str(self.root / 'build')
+		inner = str(self.root / 'build' / 'x.cpp')
+		items = ((file, False, 18), (folder, True, None))
+		view = self.search('TODO', items, MY_COMPUTER)
+		self.assertEqual('complete', view.status, view.notes)
+		self.assertEqual([inner, file, file], sorted(view.listing.display_names))
+		self.assertEqual((2, 3), tuple(sorted(view.listing.column('line')))[1:])
+		view = self.search('TODO', items, MY_COMPUTER, rows='files')
+		self.assertEqual([inner, file], sorted(view.listing.display_names))
+		self.assertEqual(['a.cpp', 'x.cpp'], sorted(view.listing.column('file_name')))
+		# It has no folder to walk.
+		view = self.search('TODO', None, MY_COMPUTER)
+		self.assertEqual('error', view.status)
+		self.assertIn('no folder', view.notes[0])
 
 
 class ContentsBatchesTest(TestCase):
@@ -618,6 +643,16 @@ class ContentsBatchesTest(TestCase):
 		self.assertEqual([(arguments, True) for arguments in expected], list(search._batches(prefix, paths, True)))
 		self.assertGreater(len(expected), 2)
 		search.sink.skip.assert_called_once_with('skipped')
+
+	def test_a_path_that_cannot_be_passed_is_skipped_alone(self):
+		from unittest.mock import Mock
+		from search_contents.generator import Search
+		search = Search.__new__(Search)
+		search.sink = Mock()
+		# An unpaired surrogate has no place on a command line.
+		batches = list(search._batches(['rg.exe'], ['a.txt', 'bad-\ud800.txt', 'b.txt'], True))
+		self.assertEqual([(['rg.exe', 'a.txt', 'b.txt'], True)], batches)
+		search.sink.skip.assert_called_once_with('unreadable')
 
 	def test_no_batch_is_packed_once_the_view_is_full(self):
 		from unittest.mock import Mock

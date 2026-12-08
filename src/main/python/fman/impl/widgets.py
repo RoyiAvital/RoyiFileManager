@@ -21,6 +21,7 @@ from PyQt5 import sip
 
 # A search result's lines: the Name column's share of the pane's width when it loads.
 LINES_NAME_SHARE = 0.3
+FOLDERS_NAME_SHARE = 0.3
 
 class Application(QApplication):
 	def __init__(self, *args, **kwargs):
@@ -430,9 +431,14 @@ class DirectoryPaneWidget(QWidget):
 		"""Fit the columns to the rows, then apply the widths remembered from folders. A search
 		result's lines instead give their Text the room (it loads before its rows stream in).
 		Either way, only this location's table changes."""
-		from fman.impl.views import TEXT_COLUMN
-		if self.get_columns()[-1:] == [TEXT_COLUMN]:
+		from fman.impl.views import FILE_NAME_COLUMN, FOLDER_COLUMN, TEXT_COLUMN
+		columns = self.get_columns()
+		if columns[-1:] == [TEXT_COLUMN]:
 			self._file_view.fit_lines(LINES_NAME_SHARE)
+			return
+		if columns[:2] == [FILE_NAME_COLUMN, FOLDER_COLUMN]:
+			# A result below My Computer: a file's name, then its folder, which takes the room.
+			self._file_view.fit_folders(FOLDERS_NAME_SHARE)
 			return
 		self._file_view.resizeColumnsToContents()
 		self._apply_column_widths()

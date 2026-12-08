@@ -195,16 +195,20 @@ Press ++ctrl+shift+f++ to include subfolders.
 
 ## Everything Search
 
-Press ++ctrl+e++ (**Find files (Everything)**) to search your indexed folders,
-independently of either pane.
+Press ++ctrl+e++ (**Find files (Everything)**) to find files and folders by name
+in your indexed folders: the Everything database. The results show in the pane
+at once, from any drive.
 Everything searches names and paths, not file contents, and uses its own syntax
 rather than fuzzy matching.
 
 1. Open Command Center with ++ctrl+shift+p++ and run **Add folder to Everything database**.
   Or run **Add favorite folders to Everything database** to import local favorites in one batch.
-2. Wait for **Everything database is ready**, then press ++ctrl+e++ and enter a query.
-3. Press ++enter++ to enter a folder or select a file in its containing folder.
-   Press ++esc++ to cancel.
+2. Wait for **Everything database is ready**, then press ++ctrl+e++ and type a query.
+3. Press ++enter++ to keep the result, then ++enter++ on a row to open it.
+   Press ++esc++ to return to where you were.
+
+See [Find Files (Everything)](search.md#find-files-everything) for the syntax,
+the options sheet, the results and worked examples.
 
 Folder updates normalize paths, remove duplicates and omit children already
 covered by a parent. Replacing indexed children with a parent asks for confirmation.
@@ -242,46 +246,8 @@ remain Command Center commands. Favorites import has no special row in the manag
 The old **Remove folder from Everything database** command has been removed;
 use the manager's selection and Delete actions instead.
 
-The following captures use a real, isolated Everything index containing only
-`C:\Windows\Web` and `C:\Windows\Fonts`. File names, sizes and dates vary by Windows installation.
-
-### Example: Large Images
-
-```text
-ext:jpg;png size:>100kb !img0
-```
-
-- `ext:jpg;png` accepts either JPEG or PNG extensions.
-- `size:>100kb` requires a file larger than 100 KiB.
-- `!img0` excludes names containing `img0`.
-- Spaces combine these conditions with AND.
-
-<figure class="product-shot" markdown>
-  ![Everything search showing JPEG and PNG files larger than 100 KiB, excluding img0](assets/royifilemanager-everything-images.png)
-  <figcaption>Extension alternatives, a size comparison and an exclusion in one query.</figcaption>
-</figure>
-
-### Example: Font Alternatives
-
-```text
-path:Fonts\ <consola|segoe> ext:ttf !*b.ttf
-```
-
-- `path:Fonts\` requires `Fonts\` in the full path.
-- `<consola|segoe>` groups an OR: the name contains either `consola` or `segoe`.
-- `ext:ttf` keeps TrueType files.
-- `!*b.ttf` excludes names ending in `b.ttf`. This tests the filename, not the font's weight.
-
-<figure class="product-shot" markdown>
-  ![Everything search showing grouped Consolas or Segoe font matches with path and extension filters](assets/royifilemanager-everything-fonts.png)
-  <figcaption>Grouped alternatives combine with path filtering and a wildcard exclusion.</figcaption>
-</figure>
-
-Results include match highlights, modification date and size. The default limit
-is 100; a count row after the results indicates truncation. If the index is starting or busy, wait
-and edit or retry the query; unchanged text does not refresh automatically.
-If Everything exits or its process identity changes, reopen search to retry.
-The retry will not take over a foreign instance.
+If Everything exits or its process identity changes, ++ctrl+r++ on the result
+searches again. The retry will not take over a foreign instance.
 
 Everything starts lazily. Its index and runtime state stay under
 `UserSettings/Local/Everything`; configured roots are saved in User Settings.

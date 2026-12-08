@@ -16,9 +16,11 @@ from fman.listing import Listing
 from fman.impl.model.listing import TableField
 from fman.impl.status_bar import format_size
 from fman.impl.util.qt.thread import run_in_main_thread
+from fman.impl.views import register_generator, unregister_generator
 from fman.url import as_human_readable, as_url
 from PyQt5.QtCore import QCoreApplication, QObject, QThread, Qt, pyqtSignal, pyqtSlot
 
+from everything_search.generator import EverythingGenerator
 from everything_search.instance import Manager, Settings, normalize_folder, normalize_folders
 from everything_search.ipc import IpcClient, IpcError, NotRunning, QueryTimeout
 
@@ -29,7 +31,9 @@ FOLDERS_ROOT = 'everything-folders://'
 
 
 def _folder_key(path):
-	return blake2b(path.casefold().encode('utf-8'), digest_size=16).hexdigest()
+	# Folders compare as Windows compares names (ntpath.normcase), as in the settings:
+	# `D:\Masse` and `D:\Maße` are two rows, which casefold() would make one.
+	return blake2b(ntpath.normcase(path).encode('utf-8', 'surrogatepass'), digest_size=16).hexdigest()
 
 
 class EverythingFolders(FileSystem):
@@ -123,6 +127,9 @@ class EverythingService(PluginService):
 		self._quit_connected = False
 		self._cleanup_thread = None
 		_service = self
+		# Find files (Everything) in the Search Strip (Done/FindFiles003.md); Everything itself
+		# starts with the mode's first query.
+		register_generator(GENERATOR)
 
 	def ensure(self, settings, force=False):
 		return _on_qt(self._ensure, settings, force)
@@ -152,6 +159,7 @@ class EverythingService(PluginService):
 		if self.closed:
 			return
 		self.closed = True
+		unregister_generator(GENERATOR)
 		if self.client is not None:
 			self.client.close(wait=False)
 		if self.manager is not None:
@@ -205,6 +213,10 @@ def _service_active(service):
 	return service is not None and service is _service and not service.closed and service.owner.active
 
 
+GENERATOR = EverythingGenerator(_read_settings, _get_service,
+	lambda message: _on_qt(show_status_message, message, 4))
+
+
 def _hint(title):
 	return [QuicksearchItem('', title=title)]
 
@@ -253,8 +265,20 @@ def search_items(service, settings, query):
 
 
 class SearchFileByEverything(DirectoryPaneCommand):
+	"""Find files (Everything) in the Search Strip (Done/FindFiles003.md): the results
+	stream into the pane as a search result."""
 	category = 'Search'
 	aliases = ('Find files (Everything)', 'Search file by Everything')
+
+	def __call__(self):
+		self.pane._widget.open_search_strip('everything', self.pane)
+
+
+class SearchFileByEverythingDemo(DirectoryPaneCommand):
+	"""The dialog this plug-in began with, kept as a demonstration of the Quicksearch
+	window on the public API: one request of at most 1,000 rows."""
+	category = 'Search'
+	aliases = ('Find files (Everything) (UI Demo)',)
 
 	def __call__(self):
 		try:
@@ -297,12 +321,12 @@ class AddFolderToEverythingDatabase(DirectoryPaneCommand):
 	category = 'Search'
 	aliases = ('Add folder to Everything database',)
 
-	def __call__(self):
+	def __call__(self, folder=None):
 		service = _service
 		try:
 			if not _service_active(service):
 				return
-			path, accepted = show_prompt('Add folder to Everything database:', _default_folder(self.pane))
+			path, accepted = show_prompt('Add folder to Everything database:', folder or _default_folder(self.pane))
 			if not accepted:
 				return
 			path = _validate_new_folder(path)

@@ -1,3 +1,4 @@
+from concurrent.futures import Future
 import ctypes
 from dataclasses import replace
 import hashlib
@@ -5,14 +6,15 @@ import json
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
-from threading import Event, get_ident
+from threading import Event, Timer, get_ident
 from time import monotonic
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from everything_search.ipc import CopyData, Hit, IpcClient, ProtocolError, \
-	REQUEST_FLAGS, encode_query, parse_highlight, parse_reply
+from everything_search.ipc import CopyData, Hit, IpcClient, IpcError, ProtocolError, \
+	REQUEST_FLAGS, _Request, encode_query, parse_highlight, parse_reply
+from everything_search.ipc import DATE_CREATED, MATCH_CASE, REGEX, VIEW_FLAGS
 from everything_search.instance import Manager, ProcessRuntime, Settings, \
 	State, contains, make_ini, normalize_folder, normalize_folders
 from everything_search.ipc import NotRunning, Results, QueryTimeout
@@ -26,6 +28,22 @@ def reply_fixture(path='C:\\Data\\sample.txt', marked='C:\\Data\\*sample*.txt',
 		return struct.pack('<I', len(encoded) // 2) + encoded + b'\0\0'
 	return struct.pack('<7I', 1, 1, 0, REQUEST_FLAGS, 1, flags, 28) + \
 		text(path) + struct.pack('<qQI', size, modified, 0) + text(marked)
+
+
+def view_reply(paths, offset=0, total=None, created=False):
+	"""A reply to a view's query: no highlighted path; sizes 0, 1, ...; modified 2,000 ns
+	and created 1,000 ns after 1970."""
+	def text(value):
+		encoded = value.encode('utf-16-le', 'surrogatepass')
+		return struct.pack('<I', len(encoded) // 2) + encoded + b'\0\0'
+	epoch = 116444736000000000
+	items, body = b'', b''
+	for index, path in enumerate(paths):
+		items += struct.pack('<2I', 0, 20 + 8 * len(paths) + len(body))
+		body += text(path) + struct.pack('<q', index) + (struct.pack('<Q', epoch + 10) if created else b'') + \
+			struct.pack('<QI', epoch + 20, 32)
+	return struct.pack('<5I', len(paths) if total is None else total, len(paths), offset,
+		VIEW_FLAGS | (DATE_CREATED if created else 0), 3) + items + body
 
 
 class EverythingIpcTest(TestCase):
@@ -122,7 +140,7 @@ class EverythingIpcTest(TestCase):
 		with self.assertRaises(QueryTimeout):
 			client.query('Private', (42, 1, 'exe'), 'query', timeout_ms=10)
 		self.assertLess(monotonic() - started, 0.5)
-		self.assertTrue(client._queue.get_nowait()[-1].cancelled())
+		self.assertTrue(client._queue.get_nowait().future.cancelled())
 		client.close()
 
 	def test_result_superseded_during_parsing_is_rejected(self):
@@ -143,8 +161,111 @@ class EverythingIpcTest(TestCase):
 			client._execute(1, (1, 'Private', (42, 1, 'exe'), 'query', 100, 'name',
 				monotonic() + 1, Mock()))
 
+	def test_a_views_query_carries_its_offset_and_flags(self):
+		data = encode_query(1, 7, 'abc', 1000, 'path', 2000, MATCH_CASE | REGEX, VIEW_FLAGS | DATE_CREATED)
+		self.assertEqual((1, 7, 9, 2000, 1000, 0x174, 3), struct.unpack_from('<7I', data))
+		for offset, search, request in ((-1, 0, VIEW_FLAGS), (0, 16, VIEW_FLAGS), (0, 0, 0x4), (0, 0, VIEW_FLAGS | 0x80)):
+			with self.subTest(offset=offset, search=search, request=request), self.assertRaises(ValueError):
+				encode_query(1, 1, 'x', 100, 'path', offset, search, request)
+
+	def test_a_views_reply_has_the_fields_its_flags_ask_for(self):
+		# A name with an unpaired surrogate is read as Windows holds it, beside its neighbour.
+		paths = ('C:\\Data\\one.txt', 'C:\\Data\\bad-\ud800.txt')
+		result = parse_reply(view_reply(paths, 1000, 1002), 1000, 1000, VIEW_FLAGS)
+		self.assertEqual((1002, paths), (result.total, tuple(hit.path for hit in result.hits)))
+		self.assertEqual(Hit(paths[0], False, 0, 2000, (), None, 32), result.hits[0])
+		hit = parse_reply(view_reply(paths[:1], created=True), 1000, 0, VIEW_FLAGS | DATE_CREATED).hits[0]
+		self.assertEqual((1000, 2000, 32), (hit.created_ns, hit.modified_ns, hit.attributes))
+		# A reply with another offset or other flags is not this request's.
+		for offset, flags in ((0, VIEW_FLAGS), (1000, VIEW_FLAGS | DATE_CREATED), (1000, REQUEST_FLAGS)):
+			with self.subTest(offset=offset, flags=flags), self.assertRaises(ProtocolError):
+				parse_reply(view_reply(paths, 1000, 1002), 1000, offset, flags)
+
+	def test_a_views_request_ends_by_its_reply_or_its_cancel_not_by_the_dialogs_next_one(self):
+		client = IpcClient()
+		client._latest = 5
+		client._native = Mock()
+		client._native.find_instance.return_value = 42
+		client._native.identity.return_value = (42, 1, 'exe')
+		cancel, sent = Event(), []
+		def send(*args):
+			sent.append(args[5])
+			ctypes.cast(args[-1], ctypes.POINTER(ctypes.c_size_t)).contents.value = 1
+			return 1
+		client._native.send.side_effect = send
+		client._native.pump.side_effect = lambda wake, timeout: cancel.set()
+		request = (9, 'Private', (42, 1, 'exe'), 'query', 1000, 'path', monotonic() + 30, Mock(), 0, 0, VIEW_FLAGS, cancel)
+		with self.assertRaises(QueryTimeout):
+			client._execute(1, request)
+		client._native.pump.assert_called_once()
+		# Handing the query over is bounded apart from its deadline.
+		self.assertEqual([500], sent)
+		cancel.clear()
+		def answer(*args):
+			send(*args)
+			client._reply = view_reply(('C:\\a.txt',))
+			return 1
+		client._native.send.side_effect = answer
+		self.assertEqual('C:\\a.txt', client._execute(1, request).hits[0].path)
+
+	def test_a_cancelled_view_query_returns_at_once_and_wakes_the_worker(self):
+		client = IpcClient()
+		client._thread = Mock()
+		client._ready.set()
+		cancel = Event()
+		cancel.set()
+		started = monotonic()
+		with patch.object(client, 'wake') as wake, self.assertRaises(QueryTimeout):
+			client.query('Private', (42, 1, 'exe'), 'query', 1000, 'path', 60000, request_flags=VIEW_FLAGS, cancel=cancel)
+		self.assertLess(monotonic() - started, 1)
+		wake.assert_called_once()
+		# It is not the dialog's latest request: the dialog's next one supersedes nothing of it.
+		self.assertEqual((1, 0), (client._ids, client._latest))
+		client.close()
+
+	def test_closing_fails_waiting_and_queued_requests_at_once(self):
+		# A view waiting on its request sees the client close, not its minute's deadline.
+		client = IpcClient()
+		client._thread = Mock()
+		client._ready.set()
+		Timer(.1, client.close).start()
+		started = monotonic()
+		with self.assertRaises(NotRunning):
+			client.query('Private', (42, 1, 'exe'), 'query', 1000, 'path', 60000, request_flags=VIEW_FLAGS, cancel=Event())
+		self.assertLess(monotonic() - started, 1)
+		# A request still queued when the worker ends fails with it: no one answers it.
+		client = IpcClient()
+		future = Future()
+		client._queue.put(_Request(1, 'Private', (42, 1, 'exe'), 'query', 1000, 'path', monotonic() + 60, future))
+		with patch('everything_search.ipc.Native', side_effect=OSError('No window')), self.assertRaises(IpcError):
+			client.start()
+		with self.assertRaises(NotRunning):
+			future.result(timeout=1)
+
+	def test_a_creation_date_outside_64_bit_nanoseconds_is_unknown(self):
+		from everything_search.ipc import _filetime_ns
+		# 1601 and 3000: a provider column holds 1677 to 2262.
+		self.assertEqual((None, None, 0), (_filetime_ns(1), _filetime_ns(0x5000000000000000), _filetime_ns(116444736000000000)))
+
 
 class EverythingInstanceTest(TestCase):
+	def test_membership_follows_windows_names_not_case_folding(self):
+		self.assertTrue(contains('D:\\Docs', 'd:\\DOCS\\a'))
+		self.assertTrue(contains('D:\\', 'D:\\x'))
+		self.assertTrue(contains('D:\\Docs', 'D:\\Docs'))
+		self.assertFalse(contains('D:\\a', 'D:\\ab'))
+		self.assertFalse(contains('D:\\Ma\u00dfe', 'D:\\Masse\\file'))
+		self.assertEqual(('D:\\Ma\u00dfe', 'D:\\Masse'), normalize_folders(['D:\\Ma\u00dfe', 'D:\\Masse']))
+
+	def test_the_columns_setting_and_the_index_of_creation_dates(self):
+		settings = Settings.load({'columns': ['attributes', 'created']})
+		self.assertEqual(('created', 'attributes'), settings.columns)
+		self.assertIn('index_date_created=1\n', make_ini(settings, 'X'))
+		self.assertIn('index_date_created=0\n', make_ini(Settings.load({'columns': ['attributes']}), 'X'))
+		for value in ('created', ['size'], [1]):
+			with self.subTest(value=value), self.assertRaises(ValueError):
+				Settings.load({'columns': value})
+
 	def test_ready_still_rejects_admin_and_appdata_storage(self):
 		with patch('everything_search.instance.Native') as native:
 			runtime = ProcessRuntime('unused', 'unused')
@@ -378,6 +499,136 @@ def _activate_service(test):
 	test.addCleanup(patcher.stop)
 
 
+class EverythingGeneratorTest(TestCase):
+	"""Find files (Everything) into a generated view (Done/FindFiles003.md), with a client
+	that answers pages of an index of `total` files in C:\\Data."""
+
+	def setUp(self):
+		from everything_search.generator import EverythingGenerator
+		from fman.impl import views
+		self.views = views
+		self.settings = Settings(folders=('C:\\Data', 'D:\\Docs'))
+		self.state = State(1, 'ready', (42, 1, 'everything.exe'))
+		self.service = Mock(closed=False)
+		self.service.manager.snapshot.return_value = self.state
+		self.service.client.query.side_effect = self.query
+		self.calls, self.notices, self.total = [], [], 0
+		self.generator = EverythingGenerator(lambda: ({}, self.settings), lambda settings: self.service, self.notices.append)
+		self.registry = views.Registry()
+
+	def query(self, instance, identity, text, limit, sort, timeout, *, offset, search_flags, request_flags, cancel):
+		self.calls.append((text, limit, sort, offset, search_flags, request_flags))
+		count = max(0, min(limit, self.total - offset))
+		return Results(self.total, tuple(Hit('C:\\Data\\f%05d.txt' % (offset + index), False, offset + index, 7, (), 9, 32)
+			for index in range(count)))
+
+	def search(self, query='report', **options):
+		views = self.views
+		options['query'] = query
+		step = views.Step('everything', query, 'computer', tuple(sorted(options.items())))
+		number = self.registry.create(step, views.Input(views.MY_COMPUTER), views.COMPUTER_URL)
+		run = self.registry.start(number, generator=self.generator)
+		self.assertTrue(run.finished.wait(10))
+		return self.registry.get(number)
+
+	def test_pages_follow_the_rows_returned_and_a_short_last_page_ends_them(self):
+		self.total = 2500
+		view = self.search(match_case=True, regex=True)
+		self.assertEqual(('complete', 2500, ()), (view.status, len(view.listing), view.notes))
+		self.assertEqual([('report', 1000, 'path', offset, MATCH_CASE | REGEX, VIEW_FLAGS) for offset in (0, 1000, 2000)],
+			self.calls)
+		listing = view.listing
+		self.assertEqual(('C:\\Data\\f00000.txt', 'f00000.txt', 'C:\\Data', 0, 7, 32), (listing.display_name_at(0),
+			listing.column_at('file_name', 0), listing.column_at('folder', 0), listing.size_at(0), listing.mtime_ns_at(0),
+			listing.attributes_at(0)))
+		# The database's folders are what it searched: a row moved out of them leaves.
+		self.assertEqual(self.views.searched_prefixes(self.settings.folders), view.within)
+
+	def test_more_than_ten_thousand_matches_say_limited_with_the_total(self):
+		self.total = 52310
+		view = self.search()
+		self.assertEqual(('limited', 10000), (view.status, len(view.listing)))
+		self.assertEqual(('10,000 of 52,310',), view.notes)
+		self.assertEqual(10, len(self.calls))
+
+	def test_a_page_that_fails_ends_the_run_as_an_error_with_the_rows_it_has(self):
+		self.total = 2500
+		def failing(*args, offset, **options):
+			if offset:
+				raise QueryTimeout('Everything did not answer in time.')
+			return self.query(*args, offset=offset, **options)
+		self.service.client.query.side_effect = failing
+		view = self.search()
+		self.assertEqual(('error', 1000, ('Everything did not answer in time.',)), (view.status, len(view.listing), view.notes))
+		# Everything restarted between two pages: the rows may be of another index.
+		self.service.client.query.side_effect = self.query
+		self.service.manager.snapshot.side_effect = [self.state, self.state, State(2, 'starting')]
+		view = self.search()
+		self.assertEqual(('error', 1000), (view.status, len(view.listing)))
+		self.assertIn('Ctrl+R', view.notes[0])
+
+	def test_stop_while_waiting_for_a_reply_ends_the_run_as_stopped(self):
+		def stopped(*args, cancel, **options):
+			self.registry.stop(1)
+			self.assertTrue(cancel.is_set())
+			raise QueryTimeout('The Everything query was stopped.')
+		self.service.client.query.side_effect = stopped
+		self.assertEqual('stopped', self.search().status)
+
+	def test_a_folder_scope_adds_its_term_and_admits_only_rows_inside_it(self):
+		from everything_search.generator import query_text
+		self.total = 3
+		outside = Hit('C:\\Data2\\x.txt', False, 1, 7, ())
+		self.service.client.query.side_effect = lambda *args, **options: Results(4,
+			self.query(*args, **options).hits + (outside,))
+		view = self.search(folder='C:\\Data\\', whole_words=True)
+		self.assertEqual('diacritics:nocase:noww:"C:\\Data\\" report', self.calls[0][0])
+		self.assertEqual((3, ('1 items skipped',)), (len(view.listing), view.notes))
+		self.assertEqual(('c:\\data\\',), view.within)
+		# With Regex on the line is one expression beside the term, without the flag.
+		options = {'regex': True, 'match_case': True}
+		self.assertEqual(('diacritics:nocase:noww:"D:\\" regex:"^a|b$"', MATCH_CASE), query_text('^a|b$', 'D:\\', options))
+		self.assertEqual(('^a|b$', MATCH_CASE | REGEX), query_text('^a|b$', '', options))
+		self.assertEqual(('diacritics:nocase:noww:"D:\\x\\"', 0), query_text('', 'D:\\x', {'regex': True}))
+		with self.assertRaisesRegex(ValueError, 'x22'):
+			query_text('a"b', 'D:\\x', options)
+
+	def test_it_waits_for_everything_and_reports_why_it_cannot_search(self):
+		self.total = 1
+		self.service.manager.snapshot.side_effect = [State(1, 'starting'), State(1, 'starting'), self.state, self.state]
+		view = self.search()
+		self.assertEqual(('complete', 1), (view.status, len(view.listing)))
+		self.assertEqual(['Starting Everything\u2026'], self.notices)
+		self.service.manager.snapshot.side_effect = [State(1, 'error', error='Everything exited.')]
+		self.assertEqual(('error', ('Everything exited.',)), (lambda view: (view.status, view.notes))(self.search()))
+		self.settings = Settings()
+		view = self.search()
+		self.assertEqual('error', view.status)
+		self.assertIn('No folders in the Everything database', view.notes[0])
+
+	def test_the_created_column_asks_everything_for_creation_dates(self):
+		self.total = 2
+		view = self.search(columns=('created',))
+		self.assertEqual(VIEW_FLAGS | DATE_CREATED, self.calls[0][5])
+		self.assertEqual((9, 9), view.listing.column('created'))
+		# A creation date the column cannot hold is unknown: the search completes.
+		from everything_search.ipc import _filetime_ns
+		self.service.client.query.side_effect = lambda *args, **options: Results(2, tuple(
+			Hit('C:\\Data\\%d.txt' % index, False, 1, 7, (), _filetime_ns(value), 32)
+			for index, value in enumerate((1, 0x5000000000000000))))
+		view = self.search(columns=('created',))
+		self.assertEqual(('complete', (None, None)), (view.status, view.listing.column('created')))
+
+	def test_the_limit_note_counts_the_rows_shown(self):
+		# A repeated row, and one Windows cannot address (`paired.txt.` would reach `paired.txt`).
+		hits = tuple(Hit(path, False, 1, 7, (), 9, 32) for path in ('C:\\Data\\a.txt', 'C:\\Data\\a.txt', 'C:\\Data\\paired.txt.'))
+		pages = [Results(4, hits), Results(4, ())]
+		self.service.client.query.side_effect = lambda *args, **options: pages.pop(0)
+		view = self.search()
+		self.assertEqual(('limited', ('C:\\Data\\a.txt',)), (view.status, view.listing.display_names))
+		self.assertEqual(('1 of 4', '1 items skipped'), view.notes)
+
+
 class EverythingCommandsTest(TestCase):
 	def setUp(self):
 		_activate_service(self)
@@ -417,14 +668,22 @@ class EverythingCommandsTest(TestCase):
 		with patch.object(commands, '_read_settings', return_value=({}, self.settings)), \
 				patch.object(commands, '_get_service', return_value=self.service), \
 				patch.object(commands, 'show_quicksearch', return_value=('x', 'file://C:/Data/x.txt')):
-			commands.SearchFileByEverything(pane)()
+			commands.SearchFileByEverythingDemo(pane)()
 		pane.run_command.assert_called_once_with('open_directory', {'url': 'file://C:/Data/x.txt'})
 		pane.reset_mock()
 		with patch.object(commands, '_read_settings', return_value=({}, self.settings)), \
 				patch.object(commands, '_get_service', return_value=self.service), \
 				patch.object(commands, 'show_quicksearch', return_value=('x', '')):
-			commands.SearchFileByEverything(pane)()
+			commands.SearchFileByEverythingDemo(pane)()
 		pane.run_command.assert_not_called()
+
+	def test_find_files_opens_the_strip_and_starts_nothing(self):
+		pane = Mock()
+		with patch.object(commands, '_get_service') as get_service, patch.object(commands, 'show_quicksearch') as dialog:
+			commands.SearchFileByEverything(pane)()
+		pane._widget.open_search_strip.assert_called_once_with('everything', pane)
+		get_service.assert_not_called()
+		dialog.assert_not_called()
 
 	def test_parent_replacement_requires_confirmation(self):
 		data = {'folders': ['C:\\Data\\Child'], 'unrelated': 'keep'}
@@ -655,6 +914,19 @@ class EverythingFoldersTest(TestCase):
 		with patch.object(commands, 'load_json', return_value={'folders': ['C:\\Data']}):
 			with self.assertRaises(InterruptedError):
 				commands.EverythingFolders().scan('', Mock(side_effect=InterruptedError))
+
+	def test_folders_that_differ_as_windows_names_have_their_own_rows(self):
+		# casefold() reads Maße as Masse; Windows and the settings hold two folders.
+		folders = ['D:\\Masse', 'D:\\Ma\u00dfe']
+		provider = commands.EverythingFolders()
+		with patch.object(commands, 'load_json', return_value={'folders': folders}):
+			listing = provider.scan('', lambda: None)
+			rows = dict(zip(listing.column('path'), listing.names))
+			self.assertEqual(set(folders), set(rows))
+			for folder, key in rows.items():
+				with self.subTest(folder):
+					self.assertEqual(folder, provider.folder_path(key))
+					self.assertEqual((folder,), commands._paths_for_rows([commands.FOLDERS_ROOT + key], tuple(folders)))
 
 
 class EverythingFavoritesTest(TestCase):

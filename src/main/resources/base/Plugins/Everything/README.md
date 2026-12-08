@@ -3,22 +3,30 @@
 1. Run **Add folder to Everything database** from Command Center. The prompt
    defaults to the folder under the cursor, otherwise the current local folder.
    Or run **Add favorite folders to Everything database** to import saved local favorites.
-2. Press **Ctrl+E**, or run **Find files (Everything)**. Enter an
+2. Press **Ctrl+E**, or run **Find files (Everything)**: the Search Strip opens in
+   its Everything mode. Type an
    [Everything query](https://www.voidtools.com/support/everything/searching),
-   such as `*.pdf dm:thisweek`, `ext:txt`, or `folder: reports`.
-3. Press **Enter** to enter a result folder or navigate to and highlight a file.
-   **Escape** cancels. Results include match highlights, modification date and size.
+   such as `*.pdf dm:thisweek`, `ext:txt` or `folder: reports`.
+3. The rows stream into the pane as a search result with **Name**, **Folder**,
+   **Size** and **Modified** columns. **Enter** keeps it; **Escape** returns to
+   where you were.
 
-Search covers the shared indexed-root list, independently of either pane.
-It searches names and paths, not file contents. Results are capped at 100 by
-default; a count row after the results reports truncation. During startup or a busy query, wait
-for the ready status and edit or retry the query. Quicksearch does not refresh
-automatically while its text remains unchanged.
-If the managed process exits or its identity changes, reopen search to retry.
+Search covers the shared indexed-root list, shown as **My Computer**, or one of
+the panes' folders inside it. It searches names and paths, not file contents.
+A result holds up to 10,000 rows, asked for in pages of 1,000; beyond them it
+says `limited` with the total. It is static: it follows the application's own
+changes, and **Ctrl+R** asks Everything again. A row leaves when its file moves
+out of the folders that were searched.
+The first search starts the managed process and waits for it.
+If the process exits or its identity changes, **Ctrl+R** on the result retries.
 A foreign process using the same instance name is never stopped or adopted.
 
-See [worked syntax examples with screenshots](../../../../../../docs/tools.md#everything-search)
-for extension lists, size filters, exclusions and grouped alternatives.
+**Find files (Everything) (UI Demo)** is the dialog of earlier versions: one
+request of `max_results` rows in a Quicksearch window, with match highlights.
+It has no default key.
+
+See [Find Files (Everything)](../../../../../../docs/search.md#find-files-everything)
+for the syntax, the options sheet, the results and worked examples.
 
 ## Indexed Folders
 
@@ -77,11 +85,16 @@ Edit `UserSettings/Plugins/User/Settings/Everything.json`; omitted keys use defa
 | `folders`               | `[]`                | Shared absolute local indexed roots                                    |
 | `executable`            | `""`                | Bundled binary, or an absolute compatible 1.4 portable executable path |
 | `instance`              | `"RoyiFileManager"` | Nonempty private name; letters, digits, `_`, `.`, `-`                  |
-| `max_results`           | `100`               | Result limit, 1-1000                                                   |
-| `sort`                  | `"name"`            | Name/path ascending, or `date_modified`/`size` descending              |
-| `show_metadata`         | `true`              | Show modification date and file size                                   |
+| `columns`               | `[]`                | Optional columns of a search result: `"created"`, `"attributes"`       |
 | `exit_with_application` | `true`              | Stop the managed process on quit or plug-in unload                     |
-| `query_timeout_ms`      | `50`                | Total synchronous query deadline, 1-500 ms                             |
+| `max_results`           | `100`               | UI Demo: result limit, 1-1000                                          |
+| `sort`                  | `"name"`            | UI Demo: name/path ascending, or `date_modified`/`size` descending     |
+| `show_metadata`         | `true`              | UI Demo: show modification date and file size                          |
+| `query_timeout_ms`      | `50`                | UI Demo: total synchronous query deadline, 1-500 ms                    |
+
+`"created"` also makes Everything index creation dates, which makes `dc:` fast:
+the managed process restarts once to apply it. A page of a search result has a
+deadline of 60 seconds; Stop ends it at once.
 
 Everything starts lazily only when configured roots are used. Its INI, database,
 lock and process identity live under `UserSettings/Local/Everything`. No volume

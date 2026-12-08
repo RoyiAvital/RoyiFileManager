@@ -634,7 +634,7 @@ Everything 1.5 moved the HTTP server into a plugin, so use a 1.4 build. Everythi
 prints nothing to a console and opens its options window on an unknown switch. The
 `--collision` check verifies that a user's own unnamed Everything instance keeps
 running untouched beside ours. Findings are recorded in
-[Find Files 003](Plan/FindFiles003.md).
+[Find Files 003](Done/FindFiles003.md).
 
 ## Troubleshooting
 

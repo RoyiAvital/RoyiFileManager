@@ -88,7 +88,7 @@ stable names, not list positions. A query/action is identified by the pair
 semantics or measurement boundaries. Change fixture IDs when changing contents.
 
 `tests` defines the regular suite; `full_tests` contains the six optional medium
-definitions, the five Copy cases and `view.fd.follow`. Records store the effective mode's definitions. Regular runs
+definitions, the five Copy cases, `view.fd.follow` and `view.everything`. Records store the effective mode's definitions. Regular runs
 do not create, verify or scan medium or Copy fixtures. Explicit diagnostic `--test` patterns
 can match either list, independently of `--full`.
 
@@ -251,6 +251,24 @@ search, untimed:
   the cases. The remaining marks are checked after timing. A case whose median heartbeat
   gap exceeds 2 ms fails: Windows stopped honouring the 1 ms timer, so the gaps would show
   the timer, not stalls. The window stays in front during the cases.
+
+`view.everything` (in `full_tests`) measures Find files (Everything)
+([FindFiles003](../../Done/FindFiles003.md)) with the plug-in's generator on a stand-in
+for Everything: `rows` (10,000) in pages of 1,000, a page 2 ms after its request. It
+measures the application's path from a reply to the paint, not Everything. The fixture is
+only the pane's folder. A first search is stopped with Esc while its first page is awaited;
+then Enter on the line `file`:
+
+- `view.stop.wall_ms`: Esc until the run has ended. A waiting request looks at its cancel
+  every 50 ms, as the plug-in's client does.
+- `view.first-output.wall_ms`: Enter to the first reply.
+- `view.first-rows`: `input_to_paint_ms` from Enter and `paint_ms` from the first reply,
+  to the first paint with rows.
+- `view.complete.heartbeat_gap_ms.max` (headline) and `input_to_paint_ms`, as for
+  `view.fd.large`, to the paint of all the rows. A run whose median heartbeat gap exceeds
+  2 ms fails, as above; the window stays in front.
+
+Row count, status and metadata are checked after timing. No `Everything.exe` runs.
 
 ### Shared Settings
 
