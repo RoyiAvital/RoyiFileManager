@@ -396,6 +396,7 @@ assert not context.main_window.isVisible(), 'Capture left its main window open'
 			'royifilemanager-fuzzy-find-recursive.png',
 			'royifilemanager-everything-images.png',
 			'royifilemanager-everything-fonts.png',
+			'royifilemanager-everything-options.png',
 			'royifilemanager-everything-folders.png',
 			'royifilemanager-search-files.png',
 			'royifilemanager-search-files-panel.png',
@@ -522,7 +523,8 @@ assert not context.main_window.isVisible(), 'Capture left its main window open'
 				patch.object(screenshots.subprocess, 'run') as run:
 			outputs = screenshots._run_source(args)
 			restricted.assert_not_called()
-			self.assertEqual(2, len(outputs))
+			# Its two results and the options sheet (Done/FindFiles003.md).
+			self.assertEqual(3, len(outputs))
 			self.assertEqual(2, run.call_count)
 			self.assertEqual([screenshots.sys.executable, '-c', 'import build; build._ensure_everything()'],
 				run.call_args_list[0].args[0])
@@ -530,27 +532,22 @@ assert not context.main_window.isVisible(), 'Capture left its main window open'
 			self.assertIn('everything-search', run.call_args_list[1].args[0])
 
 	def test_everything_example_validation_rejects_empty_and_wrong_results(self):
-		from fman import QuicksearchItem
-		from fman.url import as_url
+		# The rows of a Search Strip result: absolute paths below My Computer.
 		with resolved_temporary_directory() as temporary_directory, \
 				patch.object(screenshots, '_public_paths', return_value=(Path('C:\\'), Path(temporary_directory))):
 			windows = Path(temporary_directory)
 			image = windows / 'Web' / 'img19.jpg'
 			image.parent.mkdir()
 			image.write_bytes(b'X' * (100 * 1024 + 1))
-			item = QuicksearchItem(as_url(image), title=str(image), description='2026-10-03, 101 KB')
-			screenshots._validate_everything_items([item], 0)
+			screenshots._validate_everything_rows([str(image)], 0)
 			with self.assertRaises(RuntimeError):
-				screenshots._validate_everything_items([], 0)
+				screenshots._validate_everything_rows([], 0)
 			with self.assertRaises(RuntimeError):
-				screenshots._validate_everything_items([item], 1)
+				screenshots._validate_everything_rows([str(image)], 1)
 			font = windows / 'Fonts' / 'segoeui.ttf'
-			item = QuicksearchItem(as_url(font), title=str(font), description='2026-10-03, 1 MB', highlight=[(0, 5)])
-			screenshots._validate_everything_items([item], 1)
-			bold = font.with_name('segoeuib.ttf')
+			screenshots._validate_everything_rows([str(font)], 1)
 			with self.assertRaises(RuntimeError):
-				screenshots._validate_everything_items([
-					QuicksearchItem(as_url(bold), title=str(bold), description='1 MB', highlight=[(0, 5)])], 1)
+				screenshots._validate_everything_rows([str(font.with_name('segoeuib.ttf'))], 1)
 
 	def test_other_captures_use_default_settings(self):
 		with resolved_temporary_directory() as temporary_directory, \

@@ -1,7 +1,7 @@
 from fman.ui import matchers
 from fman import DirectoryPaneCommand, NO, QuicksearchItem, YES, load_json, \
 	save_json, show_alert, show_prompt, show_quicksearch, show_status_message
-from fman.impl import views
+from fman.fs import query
 from fman.url import as_human_readable, normalize
 from itertools import chain
 
@@ -10,6 +10,8 @@ from favorites.ui import FavoritesController, settings_resource, show_manager
 
 
 _SETTINGS_NAME = 'Favorites.json'
+# A search result's location; the file system it is in gives its address (query 'address').
+_RESULT = 'view://'
 _MATCHERS = (
 	matchers.path_starts_with, matchers.basename_starts_with,
 	matchers.contains_substring, matchers.contains_chars
@@ -30,11 +32,12 @@ class AddCurrentFolderToFavorites(DirectoryPaneCommand):
 				'The empty pane cannot be added to favorites.', timeout_secs=3
 			)
 			return
-		if views.is_view(url):
+		if url.startswith(_RESULT):
 			# A search result is kept as its address, which runs its search again.
-			url = views.address_of(url)
-			if url is None:
-				show_status_message(views.NO_ADDRESS, timeout_secs=5)
+			try:
+				url = query(url, 'address')
+			except ValueError as no_address:
+				show_status_message(str(no_address), timeout_secs=5)
 				return
 		confirmed_eviction = False
 		while True:
@@ -86,7 +89,7 @@ class RemoveFromFavorites(DirectoryPaneCommand):
 			show_status_message('No favorites saved.', timeout_secs=3)
 			return
 		location = self.pane.get_path()
-		current_url = views.address_of(location) if views.is_view(location) else normalize(location)
+		current_url = _address(location) if location.startswith(_RESULT) else normalize(location)
 		favorite = _find_favorite(favorites, current_url) if current_url else None
 		if favorite is None:
 			favorite = _choose_favorite(favorites)
@@ -201,6 +204,14 @@ def _find_favorite(favorites, url):
 	for favorite in favorites:
 		if FavoritesStore.key(favorite.url) == key:
 			return favorite
+
+
+def _address(url):
+	"""A search result's address, else None."""
+	try:
+		return query(url, 'address')
+	except ValueError:
+		return None
 
 
 def _snapshot():

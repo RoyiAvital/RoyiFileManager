@@ -268,12 +268,14 @@ class FavoriteCommandTest(TestCase):
 	def test_a_search_result_is_added_as_its_address(self, load_json_mock, save_json_mock, status):
 		pane = Mock()
 		pane.get_path.return_value = 'view://5'
-		for address in ('search://C:\\src > fd *.cpp', None):
-			with self.subTest(address=address), patch('favorites.views.address_of', return_value=address):
+		for address in ('search://C:\\src > fd *.cpp', ValueError('This search result has no address: ...')):
+			with self.subTest(address=address), patch('favorites.query', side_effect=[address]) as query:
 				save_json_mock.reset_mock()
 				status.reset_mock()
 				AddCurrentFolderToFavorites(pane)()
-				if address:
+				# Through the public file system API: the view file system's `address`.
+				query.assert_called_once_with('view://5', 'address')
+				if isinstance(address, str):
 					self.assertEqual(address, save_json_mock.call_args.args[1]['favorites'][0]['url'])
 				else:
 					save_json_mock.assert_not_called()

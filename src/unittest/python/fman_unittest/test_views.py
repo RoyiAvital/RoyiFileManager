@@ -444,6 +444,10 @@ class ViewsTest(TestCase):
 		number = self.registry.create(Step('contents', 'TODO', 'selected'), selected, 'view://%d' % parent)
 		self.assertIsNone(views.address_of('view://%d' % number))
 		self.assertIn('[1 selected] rg TODO', views.describe('view://%d' % number))
+		# Plug-ins read it through fman.fs.query(url, 'address'): the reason when there is none.
+		self.assertEqual(views.address_of('view://%d' % folder), self.fs.address(str(folder)))
+		with self.assertRaisesRegex(ValueError, 'no address'):
+			self.fs.address(str(number))
 		number, run = self.view(Generator(('b.txt',)))
 		self.assertIsNone(views.address_of('view://%d' % number))
 

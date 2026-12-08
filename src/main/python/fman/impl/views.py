@@ -2311,6 +2311,15 @@ class ViewFileSystem(FileSystem):
 		number, key = split(path)
 		return self._registry.get(number), key
 
+	def address(self, path):
+		"""The address of view `path`, for fman.fs.query(url, 'address'): a search:// URL that
+		runs its search again (Done/FSPaneArch007.md, part 3). ValueError, saying why, for a
+		result that has none."""
+		result = address_of(SCHEME + str(split(path)[0]))
+		if result is None:
+			raise ValueError(NO_ADDRESS)
+		return result
+
 	def get_default_columns(self, path):
 		view, key = self._view(path)
 		if view.step.rows == LINES:
