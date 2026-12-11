@@ -63,10 +63,10 @@ xychart-beta
     bar [771.1, 771.3, 165.6, 167.4, 160.3, 145.5, 138.1]
 ```
 
-First populated paint dropped from **8,949 ms** (`0.8.0`) to **583 ms** (`0.9.0`), **112 ms** (`0.13.1`), and **52 ms** (`0.22.0`). See [Architecture](architecture.md) for how the native Rust enumerator and snapshot model achieve this.
+First populated paint dropped from **8,949 ms** (`0.8.0`) to **583 ms** (`0.9.0`), **112 ms** (`0.13.1`) and **52 ms** (`0.22.0`). See [Architecture](architecture.md) for how the native Rust enumerator and snapshot model achieve this.
 
 !!! note "Architecture Milestones"
-    - **0.22.0**: Replaced the C directory parser with a native Rust enumerator (`fsenum`) that reads, keys and sorts NTFS/ReFS folders on its own threads, reuses unchanged listings on refresh, and loads 1,000,000 files in ~0.2 s while keeping the UI responsive.
+    - **0.22.0**: Replaced the C directory parser with a native Rust enumerator (`fsenum`) that reads, keys and sorts NTFS/ReFS folders on its own threads, reuses unchanged listings on refresh and loads 1,000,000 files in ~0.2 s while keeping the UI responsive.
     - **0.13.1**: Added native C natural sort keys and an unchanged-refresh fast path without re-sorting or table resets.
     - **0.13.0**: Added a native C directory parser and a validation-free snapshot fast path for NTFS/ReFS folders.
     - **0.10.x**: Optimized existing paths and removed slower legacy code.

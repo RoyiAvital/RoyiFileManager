@@ -118,7 +118,7 @@ The top row holds the table controls:
 After loading, the boxes show the detected values. Changing one reloads the file.
 Options apply to the current file only.
 
-The bottom row shows the record count, filter and sort state, and:
+The bottom row shows the record count, filter and sort state and:
 
 - **Text View**: show the file as text. Only for files up to 2 MiB; Text View has a **Table View** button to return.
 - **Inspect**: show the complete selected cell in a panel under the table. The panel
@@ -129,7 +129,7 @@ Mouse and menus:
 
 - Click a column header to sort ascending, descending, then back to file order.
 - Click the header funnel for a **Fuzzy** or **Contains** column filter, **Clear Filter**,
-  **Clear All Filters**, and the sort orders. Column filters combine with **Filter all columns**.
+  **Clear All Filters** and the sort orders. Column filters combine with **Filter all columns**.
 - Right-click a header to hide or show columns.
 - Right-click a cell for **Copy**, **Copy with headers**, **Copy rows**, **Select column**,
   **Inspect cell**, **Find…** and **Freeze first column**.
@@ -152,7 +152,7 @@ column and **Match case** makes it case sensitive. Copy is limited to 8 MiB.
 The first rows appear while the whole file is still being checked. Faulty files are
 never repaired: a file up to 2 MiB switches to Text View, and a larger one shows
 the reason. Choose a delimiter, encoding or header option, then press **Retry**.
-Table View reads UTF-8, UTF-16 LE with a byte order mark, and Latin-1. Windows
+Table View reads UTF-8, UTF-16 LE with a byte order mark and Latin-1. Windows
 "ANSI" files are refused rather than shown with wrong characters.
 
 Table View uses [DuckDB](https://duckdb.org)'s strict CSV rules (as in RFC 4180)
@@ -373,7 +373,7 @@ See [Favorites usage](https://github.com/RoyiAvital/RoyiFileManager/blob/main/sr
 
 ## Batch File Renamer
 
-Select files in one local folder, open Command Center with ++ctrl+shift+p++, and
+Select files in one local folder, open Command Center with ++ctrl+shift+p++ and
 run **Batch File Renamer**. With no selection, it uses the file under the cursor.
 
 Type a template, then review **New Name** and **Valid Name**. Sort or filter the
@@ -415,7 +415,7 @@ Keep `{ext}` to retain the extension; leaving it out removes the extension.
 
 ### Template Examples
 
-These examples use `report.txt`, visible index **0**, folder index **2**, and a
+These examples use `report.txt`, visible index **0**, folder index **2** and a
 file modified on **2026-03-15 at 10:30:00**. The session date is **2026-10-14**.
 Random characters in the examples are illustrative.
 
@@ -440,7 +440,7 @@ Random characters in the examples are illustrative.
   Plain values and `:d` are also supported; widths may be 1-32 and never truncate.
 - **Dates:** the default is `YYYY-MM-DD`. Supported codes are `%Y` (four-digit
   year), `%y` (two-digit year), `%m` (month), `%d` (day), `%H` (24-hour hour),
-  `%M` (minute), `%S` (second), and `%%` (literal percent). Use hyphens instead of
+  `%M` (minute), `%S` (second) and `%%` (literal percent). Use hyphens instead of
   colons in times, because Windows filenames cannot contain `:`.
 - **Random text:** repeat `{c}` or `{d}` for more characters. Each occurrence is
   a separate draw, so characters can repeat. The sequences stay with each file
@@ -538,7 +538,7 @@ network transfers. It provides an alternative to ++F5++/++F6++ which is optimize
 Robocopy is an alternative, not a guarantee of greater speed. Native skips can
 leave Move sources behind, and interruption can leave partial output.
 
-Select files or folders, open Command Center with ++ctrl+shift+p++, and run
+Select files or folders, open Command Center with ++ctrl+shift+p++ and run
 **Copy with robocopy** or **Move with robocopy**. Choose the destination folder.
 
 <figure class="product-shot" markdown>

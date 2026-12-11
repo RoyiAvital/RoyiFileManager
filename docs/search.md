@@ -691,7 +691,7 @@ Copy, Move, Rename and Delete act on the files the rows show, as in a folder:
   files, each once; move them with ++f6++. A result takes no drop.
 
 The result follows these changes without searching again: deleted files leave,
-a renamed file keeps its row (and its mark) with the new name, and a file moved
+a renamed file keeps its row (and its mark) with the new name and a file moved
 within the folder the search ran in shows its new path. A file moved out of that
 folder leaves the result. Each change shows at once; during one long operation,
 the result updates about once a second.

@@ -99,7 +99,7 @@ Every change to an archive is refused with one message:
 Archives are read-only. Unpack the archive, change the files and pack them again.
 ```
 
-This covers copy or move into an archive, move out of it, and Rename, Delete
+This covers copy or move into an archive, move out of it and Rename, Delete
 and New folder inside it. To change an archive:
 
 1. **Unpack** it.

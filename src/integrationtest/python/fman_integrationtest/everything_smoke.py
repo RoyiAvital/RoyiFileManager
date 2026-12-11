@@ -138,7 +138,7 @@ def view_checks(pages, manager, client, settings, activate):
 			('ext:dat size:<=100kb', recent + ['old.dat', 'week.dat', 'yesterday.dat']),
 			('ext:dat size:tiny', ['hidden.dat', 'old.dat', 'small.dat', 'week.dat', 'yesterday.dat']),
 			('ext:dat dm:today', recent), ('ext:dat dm:yesterday', ['yesterday.dat']),
-			('ext:dat dm:lastweek', ['week.dat']), ('ext:dat dm:last7days', recent + ['yesterday.dat']),
+			('ext:dat dm:last7days', recent + ['yesterday.dat']),
 			('ext:dat dm:last2weeks', recent + ['old.dat', 'week.dat', 'yesterday.dat']),
 			('startwith:draft', ['draft-report.rpt']), ('endwith:report.rpt', ['draft-report.rpt', 'final-report.rpt']),
 			('ext:rpt len:>15', ['draft-report.rpt', 'final-report.rpt']), ('ext:rpt len:10..15', []),
@@ -153,6 +153,14 @@ def view_checks(pages, manager, client, settings, activate):
 			# A name with an unpaired surrogate arrives as Windows holds it, beside its neighbour.
 			('ext:uzq', ['legal-two.uzq', 'legal-\ud800.uzq'])):
 		assert names(query) == sorted(expected), (query, names(query))
+	# `lastweek` is the previous calendar week, which starts on Sunday or Monday by locale: which fixtures it
+	# holds depends on today's weekday. No fixed ages fit every weekday beside `last7days` and `last2weeks`.
+	def last_week(first_day):
+		from datetime import date, timedelta
+		start = date.today() - timedelta(days=(date.today().weekday() - first_day) % 7)
+		return sorted(name for name in recent + ['old.dat', 'week.dat', 'yesterday.dat']
+			if start - timedelta(days=7) <= date.fromtimestamp((pages / 'forms' / name).stat().st_mtime) < start)
+	assert names('ext:dat dm:lastweek') in (last_week(0), last_week(6)), (names('ext:dat dm:lastweek'), last_week(0))
 	# Stop ends a run at once, and the next search is served.
 	view, run = search('ext:pqr', wait=False)
 	registry.stop(view.number)

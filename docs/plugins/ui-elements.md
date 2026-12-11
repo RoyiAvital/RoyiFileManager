@@ -142,7 +142,7 @@ ListItem(id, title, hint='', metadata={})
 `ListItem` is a frozen record. IDs and titles hold up to 512 characters;
 `hint` is the second line, up to 2048 characters. `metadata` maps up to 8 labels
 to values shown on a third line: a string, an `int` or finite `float`,
-`(sort_key, text)`, or `()` for empty. Every item lists the same labels in the
+`(sort_key, text)` or `()` for empty. Every item lists the same labels in the
 same order; an item without a value still lists the label, with `()`. Labels
 are up to 32 characters; texts up to 128.
 
@@ -284,8 +284,8 @@ The indicator colors come from the `.quickchecklist-state`,
 ## QuickBoard
 
 <figure class="product-shot" markdown>
-  ![QuickBoard with title Compose a file-name prefix, input Archive_, summary 3 captured names; preview only, and three preview rows](../assets/royifilemanager-ui-quickboard.png)
-  <figcaption><code>title</code> is the draggable header, <code>text</code> initializes the composition field, and <code>summary</code> provides the line above it.</figcaption>
+  ![QuickBoard with title Compose a file-name prefix, input Archive_, summary 3 captured names; preview only and three preview rows](../assets/royifilemanager-ui-quickboard.png)
+  <figcaption><code>title</code> is the draggable header, <code>text</code> initializes the composition field and <code>summary</code> provides the line above it.</figcaption>
 </figure>
 
 A modal, frameless, buttonless string-composition dialog with the same table,
@@ -344,7 +344,7 @@ to do with an accepted string.
   focus the table; Tab/Shift+Tab move between them. ++alt+down++ opens the current
   column filter, whose Enter/Escape keys remain local to the menu.
 - Copy uses displayed cell text. There is no Go To, pane, mutable public handle,
-  row result, or operation button.
+  row result or operation button.
 - A text edit or arriving preview closes an open column filter editor, discarding
   its unapplied draft; committed filters remain active.
 

@@ -33,7 +33,7 @@ Minimal interface. Fast navigation. Powerful search. Commands are always close.
 - **File and Folder Comparators** - Configure external comparison tools with predefined presets for [Beyond Compare](https://www.scootersoftware.com), [Meld](https://meldmerge.org), [Royi Text Merger](https://github.com/RoyiAvital/RoyiTextMerger), [SmartSynchronize](https://www.syntevo.com/smartsynchronize) and [WinMerge](https://github.com/winmerge/winmerge).
 - **Archive Handling** - Utilizing `7Zip` library for a feature reach and _safe_ experience with archives.
 
-[Learn the basics](basics.md), try [Everyday Workflows](workflows.md), or
+[Learn the basics](basics.md), try [Everyday Workflows](workflows.md) or
 [explore every feature and its availability](features.md).
 
 ## Development Guidelines
@@ -47,7 +47,7 @@ Minimal interface. Fast navigation. Powerful search. Commands are always close.
 
 ## Focus in Practice
 
-A file date could be formatted by detecting the OS locale, translating the date, and handling regional edge cases. Date filters and search results instead use ISO dates (`YYYY-MM-DD`): one predictable format with less conversion code. The pane's Modified column still follows the OS locale.
+A file date could be formatted by detecting the OS locale, translating the date and handling regional edge cases. Date filters and search results instead use ISO dates (`YYYY-MM-DD`): one predictable format with less conversion code. The pane's Modified column still follows the OS locale.
 
 Performance wise, the gain of skipping the locale is small. About 1.97 [µs] per row.  
 Still, every microsecond counts. The bigger benefit of ISO dates in filters and search is simpler, predictable behavior.

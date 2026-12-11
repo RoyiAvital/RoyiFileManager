@@ -83,7 +83,7 @@ Commands are grouped by category, for example **File: Copy** or
 **Settings: Edit settings**. Type a category name such as `view` to list its
 commands, or type the command name directly.
 
-Try **Bookmarks** for Favorites, **Extract archive** for Unpack, or **Preview**
+Try **Bookmarks** for Favorites, **Extract archive** for Unpack or **Preview**
 for QuickView. These are alternate names for the same commands.
 
 <figure class="product-shot" markdown>
