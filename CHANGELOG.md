@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-This version extends the _QuickView_ capabilities and adds support for playing video files.
-
 ## [0.30.0] - 2026-12-11
+
+This version extends the _QuickView_ capabilities and adds support for playing video files.
 
 ### Added
 
