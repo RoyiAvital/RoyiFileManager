@@ -36,13 +36,13 @@
 - [x] CHANGE: Rename the command "Show processes" to "Show OS' processes".
 - [x] FEATURE: Add _synonyms_to commands in _Command Palette_ for better search. For example, searching "Bookmarks" should give the "Favorites" result.
 - [ ] FEATURE: _Folder Diff_ based on names, dates and hash.
-- [ ] FEATURE: Evaluate [Editpad](https://github.com/imluyg/editpad) for a text viewer / editor preset.
-- [ ] FEATURE: Evaluate [Dan](https://github.com/dfallman/dan) for a text viewer / editor preset.
-- [ ] FEATURE: Evaluate [FastPad](https://github.com/coccor/Fastpad) for a text viewer / editor preset.
+- [x] FEATURE: Add support for [FastPad](https://github.com/coccor/Fastpad) for a text viewer / editor preset. Use the flag `--new-window --read-only` for view mode and `--new-window` for edit.
 - [x] FEATURE: Add support for [Nano Anvil](https://github.com/danpozmanter/lite-anvil) as a text editor / viewer. Use the flag `--read-only` for view mode.
 - [x] FEATURE: Add support for [Slate](https://github.com/jamesccupps/Slate) as a text editor / viewer. Use the flag `--read-only` for view mode.
-- [ ] FEATURE: Evaluate [Noter](https://github.com/blisspixel/noter) for a text viewer / editor preset.
 - [x] FEATURE: Add support for [Token](https://github.com/HelgeSverre/token) as a text editor / viewer. Use the flags `--new-window --single-file --read-only` for view mode and `--new-window --single-file` for edit mode.
+- [ ] FEATURE: Evaluate [Dan](https://github.com/dfallman/dan) for a text viewer / editor preset. The flag `--gui` should be used.
+- [ ] FEATURE: Evaluate [Editpad](https://github.com/imluyg/editpad) for a text viewer / editor preset.
+- [ ] FEATURE: Evaluate [Noter](https://github.com/blisspixel/noter) for a text viewer / editor preset.
 - [x] FEATURE: Add support for [Fulgur](https://github.com/fulgur-app/Fulgur) as a text editor / viewer. Use the flag `--read-only` for view mode.
 - [x] CHANGE: Remove the extended status bar for 2 panes. Leave only the option for a single pane (Active pane).
 - [x] BUG: Resetting the geometry of the application does not make it move to the default position on next run.

@@ -29,12 +29,14 @@ Assessment on this codebase (2026_09_15; performance revised 2026_10_04):
 - Maintenance: open-source Qt 5.15 is end of life; Qt 6 receives the Windows
   font, IME, DPI and dark-mode fixes. Real but not urgent while conda-forge
   ships `pyqt 5.15` for the pinned Python.
-- **QuickLook (the trigger):** the TODO items `Quick View`/`QuickLook-Win`
-  need PDF, video and Markdown previews. PyQt6 bundles `QtPdf` and
-  `QtPdfWidgets` (6.4+) and a FFmpeg-backed `QtMultimedia` with working
-  Windows video playback; PyQt5 offers neither in a usable form, so a Qt 5
-  QuickLook would need external viewers or extra native dependencies.
-  `QTextDocument.setMarkdown` exists in both (Qt 5.14+).
+- **QuickLook (the original trigger):** the TODO items `Quick View`/`QuickLook-Win`
+  needed PDF, video and Markdown previews. They no longer need Qt 6: PDF ships
+  on Qt 5 through PDFium in a helper process ([QuickView004](../Done/QuickView004.md)),
+  Markdown through `QTextDocument.setMarkdown` (Qt 5.14+), and video plays
+  on Qt 5 through Windows Media Foundation ([QuickView006](../Done/QuickView006.md)),
+  whose codecs are those Windows has. What Qt 6 still adds is a FFmpeg-backed
+  `QtMultimedia` with its own decoders ([QuickView008](QuickView008.md)) and
+  `QtPdf`, which would replace the PDFium helper.
 
 Recommendation (accepted by the user): do not migrate for its own sake. Start
 this task only when the QuickLook plan is approved and depends on `QtPdf` or
@@ -42,8 +44,10 @@ this task only when the QuickLook plan is approved and depends on `QtPdf` or
 binding switch is validated before the viewer code is written. Other triggers
 that would also justify starting it: a Python upgrade without a conda-forge
 PyQt5 build, or a Windows rendering defect fixed only in Qt 6. Until then the
-plan stays as the ready procedure. Video preview,
-[QuickView006](QuickView006.md), waits for this migration.
+plan stays as the ready procedure. Video preview ships first on Qt 5, through
+Windows Media Foundation ([QuickView006](../Done/QuickView006.md));
+[QuickView008](QuickView008.md) moves it to Qt 6's FFmpeg backend after this
+migration.
 
 ## Scope
 
@@ -56,8 +60,8 @@ Included:
 - [environment.yml](../environment.yml), `conda-lock.yml`,
   [application.spec](../application.spec), [build.py](../build.py)
   checks, README, PlugIn.md and CHANGELOG.
-- Removal of dead non-Windows Qt code that has no Qt 6 binding
-  (`QtMacExtras` in [mac_clipboard_fix.py](../src/main/python/fman/impl/mac_clipboard_fix.py)).
+- Removal of dead non-Windows Qt code that has no Qt 6 binding: none left;
+  `mac_clipboard_fix.py`, the `QtMacExtras` user, was removed in 0.10.1.
 
 Excluded:
 
@@ -85,14 +89,14 @@ compatibility note, not an API break of the fman contract.
 | Unscoped enums (`Qt.Key_*`, `Qt.AlignLeft`, `QMessageBox.Yes`, `QStyle.SP_*`, `QAbstractItemView.MoveUp`, ...) | ~150+ host, many in tests | most of `fman/impl`, `fman/__init__.py`, plug-ins                                                                                                                                                                                           |
 | `exec_()`                                                                                                      | 4                         | [application_context.py](../src/main/python/fman/impl/application_context.py), [qt_runner.py](../src/integrationtest/python/fman_integrationtest/qt_runner.py), [test_qt.py](../src/integrationtest/python/fman_integrationtest/test_qt.py) |
 | `import sip` / `from PyQt5 import sip`                                                                         | 6                         | [model/__init__.py](../src/main/python/fman/impl/model/__init__.py), [model/drag_and_drop.py](../src/main/python/fman/impl/model/drag_and_drop.py), test_qt.py                                                                              |
-| `QVariant()` return values                                                                                     | 7                         | [model/table.py](../src/main/python/fman/impl/model/table.py), [quicksearch.py](../src/main/python/fman/impl/quicksearch.py), [uniform_row_heights.py](../src/main/python/fman/impl/view/uniform_row_heights.py)                            |
+| `QVariant()` return values                                                                                     | 4                         | [quicksearch.py](../src/main/python/fman/impl/quicksearch.py), [uniform_row_heights.py](../src/main/python/fman/impl/view/uniform_row_heights.py)                                                                                           |
 | `QAction`, `QShortcut` from `QtWidgets` (moved to `QtGui`)                                                     | 6                         | widgets.py, view/__init__.py, ui/panel.py, ui/table.py, Favorites `ui.py`                                                                                                                                                                   |
 | `event.pos()` / `event.globalPos()` on mouse/context events                                                    | 7                         | view/__init__.py, view/drag_and_drop.py, ui/table.py                                                                                                                                                                                        |
 | `Qt.CTRL + shortcut` (enum arithmetic)                                                                         | 1 (mac only)              | [widgets.py](../src/main/python/fman/impl/widgets.py)                                                                                                                                                                                       |
 | `QKeySequence(modifiers \| key)` with `int` key, `int(modifiers)`                                              | 2                         | [key_event.py](../src/main/python/fman/impl/util/qt/key_event.py)                                                                                                                                                                           |
 | `event.reason() == event.Keyboard`                                                                             | 1                         | ui/table.py                                                                                                                                                                                                                                 |
 | `QFontDatabase.FixedFont`, `QFont.Bold`, `QPainter.CompositionMode_*`, `QPalette.Inactive`                     | several                   | ui/output.py, ui/facade.py, quicklist.py, table.py, application_context.py                                                                                                                                                                  |
-| `QtMacExtras`                                                                                                  | 1                         | mac_clipboard_fix.py (never imported on Windows)                                                                                                                                                                                            |
+| `QtMacExtras`                                                                                                  | 0                         | None: `mac_clipboard_fix.py` was removed in 0.10.1                                                                                                                                                                                          |
 | Public button constants exposed to plug-ins                                                                    | 7                         | [fman/__init__.py](../src/main/python/fman/__init__.py)                                                                                                                                                                                     |
 | Packaging                                                                                                      | 3                         | environment.yml (`pyqt=5.15.*`), spec (`PyQt5.QtSvg`), README                                                                                                                                                                               |
 
@@ -143,7 +147,7 @@ were inspected), [updateThreshold](https://doc.qt.io/qt-6/qabstractitemview.html
 and [Qt Quick rendering](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html).
 
 Decision: retain the deferred migration and its accepted triggers. Prioritize
-the pipeline candidates in [FSPaneArch002](FSPaneArch002.md).
+the pipeline candidates in [FSPaneArch002](../Done/FSPaneArch002.md).
 Evaluate role batching separately after the mechanical binding switch;
 retain it only with role parity and a measured rendering-time improvement.
 Do not promise a speedup percentage or include Qt Quick in this task.
@@ -330,8 +334,7 @@ pin until the dependency, startup and requested packaging checks pass.
 ### Removals
 
 - `mac_clipboard_fix.py` and its `cached_property` in
-  `application_context.py`: `QtMacExtras` has no Qt 6 binding. The app is
-  Windows-only; deleting it removes an unreachable import.
+  `application_context.py`: already removed in 0.10.1; nothing to do.
 - `disable_window_animations_mac` and other `is_mac()` branches stay; they are
   Python-only and harmless.
 
@@ -381,7 +384,8 @@ pin until the dependency, startup and requested packaging checks pass.
   costs; no application memory or elapsed-time reduction is established.
 - Cancellation / disabled path: not applicable; the binding change has no
   feature toggle.
-- Removed code (`mac_clipboard_fix`) only reduces import surface.
+- No code is removed by the migration itself; `mac_clipboard_fix` already went
+  in 0.10.1.
 
 ## Tests
 
@@ -406,7 +410,7 @@ New unit tests (`fman_unittest/test_qt_binding.py`):
   and `(YES | NO) & YES` is truthy, `(YES | NO) & CANCEL` is falsy.
 - `compat.key_sequence(Qt.KeyboardModifier.ControlModifier, Qt.Key.Key_S)`
   matches `QKeySequence('Ctrl+S')` exactly; numpad `Enter` aliasing and
-  `Num+Down` bindings from [Key Bindings.json](../src/main/resources/base/Plugins/Core/Key%20Bindings.json)
+  `Num+Down` bindings from [Key Bindings.yaml](../src/main/resources/base/Plugins/Core/Key%20Bindings.yaml)
   still match through `QtKeyEvent.matches`.
 - Probe assertions for the enum bases recorded during design (fail loudly if a
   future PyQt6 minor changes them).
@@ -489,7 +493,7 @@ compare a pinned Qt 6 build only when available, recording exact versions.
    `standard_button` in `show_alert`), plug-ins (Core, Favorites,
    CalculateFileHash, SearchFileFuzzy) and tests/smoke scripts to scoped enums.
    Run the focused set; the suite must stay green on PyQt5.
-4. Delete `mac_clipboard_fix.py` and its context property.
+4. Confirm no `QtMacExtras` user is left (`mac_clipboard_fix.py` was removed in 0.10.1).
 5. Ask the user to create/update the conda environment with `pyqt=6.*`
    (no package installation by the agent). Run the enum probe and record
   results; adjust `compat` and role arithmetic accordingly. Recheck package

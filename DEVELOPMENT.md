@@ -38,6 +38,7 @@ Repository-wide contribution and task-lifecycle requirements are defined in
 python build.py doc
 python build.py test
 python build.py test-docs
+python build.py test-video
 python build.py freeze
 python build.py smoke-everything
 python build.py package
@@ -58,6 +59,16 @@ workflow runs it before capturing, and `test` does not. Benchmark harnesses,
 synthetic performance fixtures, report generation and standalone PoCs are outside
 normal discovery and CI. Their optional [development-tool checks](src/performancetest/README.md#development-tool-checks)
 run separately; they are not release validation.
+
+`test-video` runs QuickView's video suite in `src/videotest` against real clips.
+It first downloads ten clips, about 3.2 MB, into `target/video-fixtures` and checks
+each by SHA-256; the recipe is in
+[`video_fixtures.py`](src/videotest/python/video_fixtures.py). Verified clips are
+reused offline and are never committed. Neither `test` nor the GitHub workflows run
+it: run it after changing video code. Cases whose clip needs a Microsoft Store
+extension (HEVC, VP9, AV1, Opus) skip when Windows lacks the decoder. Set
+`VIDEO_TEST_RECYCLE_BIN=1` to include two cases that send test files to the Recycle
+Bin.
 
 `test` prints each test name as it runs. Each discovery group emits Python
 thread stacks every two minutes while still running and has a ten-minute timeout.

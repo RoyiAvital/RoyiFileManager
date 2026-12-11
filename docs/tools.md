@@ -9,12 +9,13 @@ Both folder locations stay unchanged.
 
 ### Supported Formats and Limits
 
-| Preview Type        | Formats                                            | Size / Scope Limit                 | Fallback / Notes                                    |
-| ------------------- | -------------------------------------------------- | ---------------------------------- | --------------------------------------------------- |
-| Images & Animations | JPG, PNG, BMP, GIF, ICO, TIFF, WebP, APNG          | 64 MiB, 128 MP (16 MP animations)  | Animations above 16 MP show the first frame         |
-| PDF Documents       | `.pdf`                                             | 64 MiB, 2,000 pages                | Bundled helper process; no text selection or forms  |
-| Text, Code, Markdown | Plain text, source code, `.md`                    | Read 2 MiB; format/highlight 512 KiB | Larger files up to 2 MiB fall back to plain text   |
-| CSV / TSV Tables    | `.csv`, `.tsv`                                     | 512 / 1,024 / 2,048 MB preset      | Switch to Text View (≤ 2 MiB) on demand or on error |
+| Preview Type         | Formats                                     | Size / Scope Limit                   | Fallback / Notes                                    |
+| -------------------- | ------------------------------------------- | ------------------------------------ | --------------------------------------------------- |
+| Images & Animations  | JPG, PNG, BMP, GIF, ICO, TIFF, WebP, APNG   | 64 MiB, 128 MP (16 MP animations)    | Animations above 16 MP show the first frame         |
+| PDF Documents        | `.pdf`                                      | 64 MiB, 2,000 pages                  | Bundled helper process; no text selection or forms  |
+| Text, Code, Markdown | Plain text, source code, `.md`              | Read 2 MiB; format/highlight 512 KiB | Larger files up to 2 MiB fall back to plain text    |
+| CSV / TSV Tables     | `.csv`, `.tsv`                              | 512 / 1,024 / 2,048 MB preset        | Switch to Text View (≤ 2 MiB) on demand or on error |
+| Videos               | MP4, MOV, MKV, WebM, AVI, WMV, TS and more  | None                                 | Decoded by Windows; some codecs need extensions     |
 
 Unsupported, empty, oversized or inaccessible files display an inline status
 message instead of launching an external program.
@@ -176,6 +177,42 @@ A lower preset uses less memory and is usually quicker, but accepts smaller file
 Engine memory is not the application's total memory use. Larger files show the
 limit instead of a table. See [QuickView Table Limit](configuration.md#quickview-table-limit)
 for the setting and the temporary cache.
+
+### QuickView for Videos
+
+A video opens paused on its first frame, muted. Press ++space++ to play it.
+
+- Formats: `.mp4`, `.m4v`, `.mov`, `.3gp`, `.mkv`, `.webm`, `.avi`, `.wmv`, `.asf`,
+  `.ts`, `.m2ts`, `.mts`, `.mpg` and `.mpeg`. A `.ts` or `.mts` file that is
+  TypeScript, not a video, shows as code.
+- Windows decodes the video, so what plays depends on its codecs. Windows includes
+  H.264, AAC, MP3, WMV, WMA and MJPEG. HEVC, VP9, AV1 and MPEG-2 need the video
+  extensions from the Microsoft Store. A file whose video or audio codec is missing
+  shows a message instead.
+- A phone video recorded sideways is shown upright.
+- The line under the video shows the container, the frame size, the frame rate and
+  any rotation, for example `MP4  1280 x 720  |  29.97 fps`.
+- Rotating turns the view only. The file is never changed.
+
+| Key or Control          | Action                                              |
+| ----------------------- | --------------------------------------------------- |
+| ++space++ or Play/Pause | Play or pause; at the end, play from the start      |
+| ++m++ or Mute           | Mute or unmute; each video starts muted             |
+| ++r++ or ↻              | Rotate 90° clockwise                                |
+| ++l++ or ↺              | Rotate 90° counterclockwise                         |
+| Slider                  | Click or drag to seek                               |
+| ++tab++ or ++esc++      | Return to the file pane                             |
+
+Hiding QuickView pauses the video. Showing a video takes a moment: Windows opens it
+while the window waits, for up to about 0.2 s.
+
+!!! note "File Operations on a Shown Video"
+    Renaming, moving, overwriting or deleting the shown video, or its folder, works
+    as usual: QuickView releases the file first and its playback stops. While the
+    video is still shown, Play continues from the same position. Other programs,
+    such as File Explorer, cannot rename or delete the video or its folder while
+    QuickView shows it, as with Explorer's own preview pane. Neither can **Move
+    with Robocopy**: it copies the video and reports that it could not remove it.
 
 ## Fuzzy Find
 

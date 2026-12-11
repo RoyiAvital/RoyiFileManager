@@ -198,6 +198,8 @@ Press ++tab++ from the file pane to focus QuickView; press ++tab++ or ++esc++ to
 | Text / Code | ++ctrl+f++, ++f3++ / ++shift+f3++                       | Find, next match, previous match                |
 | CSV / TSV   | ++ctrl+f++, ++alt+down++                                | Filter all columns / open current column filter |
 | CSV / TSV   | ++ctrl+c++ / ++ctrl+shift+c++                           | Copy selected cells as TSV / with headers       |
+| Videos      | ++space++ / ++m++                                       | Play or pause / mute or unmute                  |
+| Videos      | ++r++ / ++l++                                           | Rotate 90° clockwise / counterclockwise         |
 
 See [QuickView](tools.md#quickview) for full details.
 

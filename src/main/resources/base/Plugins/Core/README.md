@@ -125,8 +125,8 @@ free-space queries. Mounted folders report the volume containing that folder.
 
 On Windows, `Ctrl+Q` / **Toggle QuickView** previews the file under the source
 cursor over the other pane, including its address bar. Marked files do not choose
-the preview. Images, PDFs, CSV/TSV tables, plain text, Markdown and source code are
-supported; loading errors appear inline. QuickView starts off at every launch and does no preview
+the preview. Images, PDFs, CSV/TSV tables, videos, plain text, Markdown and source
+code are supported; loading errors appear inline. QuickView starts off at every launch and does no preview
 work while off.
 
 | Control                                | Action                                                    |
@@ -141,6 +141,13 @@ work while off.
 | Drag, wheel / `Shift+wheel`            | Pan with mouse, vertically / horizontally                 |
 | Copy Image button                      | Copy the loaded image to the clipboard at full resolution |
 | Play/Pause button / `Space`            | Pause or resume an animation (shown only for animations)  |
+| Video Play/Pause / `Space`             | Play or pause a video; it opens paused and muted          |
+| Video Mute / `M`                       | Mute or unmute the video                                  |
+| Video ↻ / `R`, ↺ / `L`                 | Rotate the view 90° clockwise / counterclockwise          |
+
+Videos are decoded by Windows Media Foundation, so the codecs are those Windows has;
+nothing is bundled. Before the application renames, moves, overwrites or deletes the
+shown video or a folder above it, QuickView closes the file.
 
 Copy Image copies decoded pixels, not the file or zoomed viewport. For an
 animation it copies the frame on screen. It replaces
@@ -573,7 +580,7 @@ password".
 	is required; an up-to-date template is left unchanged.
 
 Press `Ctrl+Shift+P` and run **Set text editor** or **Set text viewer**.
-Choose Notepad++, CudaText, Notepad 4, EmEditor, Ecode, Royi Text Editor, Nano Anvil, Token, Fulgur, Slate or **Manual configuration**.
+Choose Notepad++, CudaText, Notepad 4, EmEditor, Ecode, Royi Text Editor, Nano Anvil, Token, Fulgur, Slate, FastPad or **Manual configuration**.
 Browse to the program's `.exe`, or type/paste its path in the file picker.
 Presets need only the executable; Manual also asks for arguments, which may be
 empty. Cancel leaves settings unchanged. If a role is unset, F3/F4 only display
@@ -604,10 +611,11 @@ are literal; launches do not use a shell.
 | Token            | `--new-window --single-file`      | `--new-window --single-file --read-only` |
 | Fulgur           | None                              | `--read-only`                            |
 | Slate            | None                              | `--read-only`                            |
+| FastPad          | `--new-window`                    | `--new-window --read-only`               |
 
 These are convenience defaults, **not a read-only guarantee**.
-Minimum versions for these arguments: Fulgur 0.15.0, Nano Anvil (Lite Anvil)
-2.18.0, Slate 0.13.0 and Token 0.7.1.
+Minimum versions for these arguments: FastPad 0.5.0, Fulgur 0.15.0, Nano Anvil
+(Lite Anvil) 2.18.0, Slate 0.13.0 and Token 0.7.1.
 The user is responsible for the chosen program's behavior. Use Manual configuration to
 customize the arguments for any program. No detection or installation occurs.
 Saved configurations are not updated automatically; select the preset again in

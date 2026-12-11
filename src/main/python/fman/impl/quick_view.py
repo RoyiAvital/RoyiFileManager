@@ -234,6 +234,7 @@ class QuickViewOverlay(QWidget):
 		self.animation_note = ''
 		self.pdf_view = None
 		self.csv_view = None
+		self.video_view = None
 		self.setAutoFillBackground(True)
 		self.setAcceptDrops(False)
 		self.setObjectName('QuickView')
@@ -308,8 +309,37 @@ class QuickViewOverlay(QWidget):
 			self.csv_view.view.setFocus()
 		elif self.text_view is not None and self.content.currentWidget() is self.text_view:
 			self.text_view.browser.setFocus()
+		elif self.video_view is not None and self.content.currentWidget() is self.video_view:
+			self.video_view.canvas.setFocus()
 		else:
 			self.canvas.setFocus()
+
+	def show_video(self, files):
+		"""`files`: the MotherFileSystem, which asks the view to release a file before changing it."""
+		if self.video_view is None:
+			from fman.impl.quick_view_video import VideoPreview
+			self.video_view = VideoPreview(self.source, self, files)
+			self.content.addWidget(self.video_view)
+		focused = self.isAncestorOf(QApplication.focusWidget())
+		self.content.setCurrentWidget(self.video_view)
+		for widget in (*self.buttons.values(), self.metadata, self.play):
+			widget.hide()
+		if focused:
+			self.video_view.canvas.setFocus()
+		return self.video_view
+
+	def clear_video(self):
+		"""Closes the player, and with it the file, even when another view is already current."""
+		if self.video_view is None:
+			return
+		self.video_view.clear()
+		if self.content.currentWidget() is self.video_view:
+			focused = self.video_view.isAncestorOf(QApplication.focusWidget())
+			self.content.setCurrentWidget(self.canvas)
+			if focused:
+				self.canvas.setFocus()
+			for widget in (*self.buttons.values(), self.metadata):
+				widget.show()
 
 	def show_csv(self):
 		if self.csv_view is None:
@@ -469,6 +499,8 @@ class QuickViewOverlay(QWidget):
 			self.csv_view.clear()
 		if self.pdf_view is not None:
 			self.pdf_view.canvas.clear()
+		if self.video_view is not None:
+			self.video_view.clear()
 		self.hide()
 		self.deleteLater()
 
@@ -552,6 +584,7 @@ class QuickViewSession(QObject):
 		self._connect(self.overlay.canvas.image_action, self.image_action)
 		self._connect(self.overlay.text_mode_requested, self.text_mode)
 		self._connect(self.overlay.visibility_changed, self._animation_visibility)
+		self._connect(self.overlay.visibility_changed, self._video_visibility)
 		self._connect(source._file_view.selectionModel().currentChanged, self.cursor_changed)
 		self._connect(source._model.modelAboutToBeReset, self._model_resetting)
 		self._connect(source._model.snapshot_committed, self._snapshot_committed)
@@ -600,6 +633,7 @@ class QuickViewSession(QObject):
 		self.timer.stop()
 		self.generation = self.bridge.loader.invalidate()
 		self._stop_animation()
+		self.overlay.clear_video()
 		self._text_content = None
 		self._clear_pdf()
 		self._clear_csv()
@@ -672,6 +706,8 @@ class QuickViewSession(QObject):
 
 	def show_result(self, result):
 		self._stop_animation()
+		if result.kind != 'video':
+			self.overlay.clear_video()
 		if result.kind == 'csv':
 			self._clear_pdf()
 			self._show_csv(result)
@@ -682,6 +718,12 @@ class QuickViewSession(QObject):
 			self._show_pdf(result.path)
 			return
 		self._clear_pdf()
+		if result.kind == 'video':
+			self._text_content = None
+			self.overlay.clear_text()
+			self.overlay.canvas.set_image(None)
+			self.overlay.show_video(self.window._fs).open(self._url, result)
+			return
 		if result.kind == 'text':
 			self._text_content = result.content
 			self.overlay.canvas.set_image(None)
@@ -761,6 +803,11 @@ class QuickViewSession(QObject):
 		elif visible and movie.state() == QMovie.Paused:
 			movie.setPaused(False)
 		self.overlay.set_playing(movie.state() == QMovie.Running)
+
+	def _video_visibility(self, visible):
+		# Hidden playback pauses and stays paused when shown again.
+		if not visible and self.overlay.video_view is not None:
+			self.overlay.video_view.pause()
 
 	# -- CSV/TSV Table View -----------------------------------------------------------------
 

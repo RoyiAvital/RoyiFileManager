@@ -14,6 +14,11 @@ MAX_EDGE = 65536
 MAX_PIXELS = 128000000
 MAX_IMAGE_BYTES = MAX_PIXELS * 4
 FORMATS = frozenset((b'jpeg', b'jpg', b'png', b'bmp', b'gif', b'ico', b'tiff', b'tif', b'webp'))
+VIDEO_SUFFIXES = frozenset((
+	'.mp4', '.m4v', '.mov', '.3gp', '.mkv', '.webm', '.avi', '.wmv', '.asf', '.ts', '.m2ts', '.mts', '.mpg', '.mpeg'
+))
+# TypeScript uses these too: they are videos only when they hold MPEG transport stream packets.
+TRANSPORT_STREAM_SUFFIXES = frozenset(('.ts', '.mts'))
 
 
 @dataclass(frozen=True)
@@ -36,6 +41,8 @@ class ImageResult:
 	path: str = ''
 	frames: int = 0
 	animation: object = None
+	rotation: int = 0
+	frame_rate: float = 0.0
 
 
 def load_preview(request, canceled, resolve=None):
@@ -61,6 +68,8 @@ def load_preview(request, canceled, resolve=None):
 			return ImageResult(kind='pdf', path=as_human_readable(url))
 		except (OSError, ValueError) as error:
 			return ImageResult(message='Cannot preview PDF: ' + str(error), kind='error')
+	if PureWindowsPath(request.url).suffix.lower() in VIDEO_SUFFIXES:
+		return load_video(request, canceled, resolve)
 	if PureWindowsPath(request.url).suffix.lower() in (
 		'.jpg', '.jpeg', '.png', '.apng', '.bmp', '.gif', '.ico', '.tif', '.tiff', '.webp', '.avif', '.heic'
 	):
@@ -155,6 +164,85 @@ def load_image(request, canceled, resolve=None):
 		return None
 	except (OSError, ValueError) as error:
 		return ImageResult(message='Cannot preview file: ' + str(error), kind='error')
+
+
+def load_video(request, canceled, resolve=None):
+	"""The video's native path and Windows' rotation and frame rate; the player opens the file
+	(Done/QuickView006.md). A `.ts` or `.mts` file without transport stream packets is text."""
+	def check():
+		if canceled():
+			raise InterruptedError()
+	try:
+		check()
+		if splitscheme(request.url)[0] != 'file://':
+			return ImageResult(message='Only local files can be previewed', kind='error')
+		if resolve is None:
+			from fman.fs import resolve
+		url = resolve(request.url)
+		check()
+		if splitscheme(url)[0] != 'file://':
+			return ImageResult(message='Only local files can be previewed', kind='error')
+		path = as_human_readable(url)
+		info = os.stat(path)
+		check()
+		if stat.S_ISDIR(info.st_mode):
+			return ImageResult(message='Folder', kind='error')
+		if not stat.S_ISREG(info.st_mode):
+			return ImageResult(message='Not a regular file', kind='error')
+		# From the pane's name, as routed: a link's target may have another suffix or none.
+		suffix = PureWindowsPath(request.url).suffix.lower()
+		if suffix in TRANSPORT_STREAM_SUFFIXES:
+			with open(path, 'rb') as stream:
+				head = stream.read(389)
+			if not is_transport_stream(head):
+				from fman.impl.quick_view_text import load_text
+				return load_text(request, canceled, resolve)
+		if not info.st_size:
+			return ImageResult(message='Empty file', kind='error')
+		check()
+		rotation, frame_rate = video_properties(path)
+		check()
+		return ImageResult(kind='video', path=path, format=suffix[1:].upper(), rotation=rotation, frame_rate=frame_rate)
+	except InterruptedError:
+		return None
+	except (OSError, ValueError) as error:
+		return ImageResult(message='Cannot preview video: ' + str(error), kind='error')
+
+
+def is_transport_stream(head):
+	"""Sync byte 0x47 opens three packets of 188 bytes, or of 192 after a 4-byte time code (M2TS)."""
+	return any(len(head) > start + size * 2 and all(head[start + size * index] == 0x47 for index in range(3))
+		for start, size in ((0, 188), (4, 192)))
+
+
+def video_properties(path):
+	"""(Clockwise rotation in degrees, frames per second) from Windows' property system; 0 when unknown.
+	Runs on the loader's thread, which may have no COM apartment yet."""
+	import pythoncom
+	from win32com.propsys import propsys
+	try:
+		pythoncom.CoInitialize()
+	except pythoncom.com_error:
+		# The thread is already in another apartment; it serves as is.
+		initialized = False
+	else:
+		initialized = True
+	try:
+		store = propsys.SHGetPropertyStoreFromParsingName(path)
+		try:
+			key = propsys.PSGetPropertyKeyFromName
+			rotation = store.GetValue(key('System.Video.Orientation')).GetValue()
+			rate = store.GetValue(key('System.Video.FrameRate')).GetValue()
+		finally:
+			# Release the store, and the file it holds, before COM is uninitialized.
+			store = None
+	except pythoncom.com_error:
+		return 0, 0.0
+	finally:
+		if initialized:
+			pythoncom.CoUninitialize()
+	# FrameRate counts frames per 1,000 seconds: 29970 is 29.97 fps.
+	return (rotation if rotation in (90, 180, 270) else 0), (rate / 1000 if isinstance(rate, int) and rate > 0 else 0.0)
 
 
 def _animation(reader, device, image_format, size):

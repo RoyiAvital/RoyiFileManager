@@ -102,7 +102,7 @@ class TextEditorWizardTest(TestCase):
 
 	def test_all_presets_for_both_independent_roles(self):
 		self.assertEqual(['Notepad++', 'CudaText', 'Notepad 4', 'EmEditor', 'Ecode', 'Royi Text Editor', 'Nano Anvil',
-			'Token', 'Fulgur', 'Slate'], [preset[0] for preset in PRESETS])
+			'Token', 'Fulgur', 'Slate', 'FastPad'], [preset[0] for preset in PRESETS])
 		self.assertIn(('Notepad++', ('-multiInst', '-nosession', '-notabbar'),
 			('-multiInst', '-nosession', '-notabbar', '-ro')), PRESETS)
 		self.assertIn(('CudaText', ('-n', '-ns', '-nh'), ('-r', '-n', '-ns', '-nh')), PRESETS)
@@ -115,6 +115,7 @@ class TextEditorWizardTest(TestCase):
 			PRESETS)
 		self.assertIn(('Fulgur', (), ('--read-only',)), PRESETS)
 		self.assertIn(('Slate', (), ('--read-only',)), PRESETS)
+		self.assertIn(('FastPad', ('--new-window',), ('--new-window', '--read-only')), PRESETS)
 		for role in ('editor', 'viewer'):
 			for name, editor_args, viewer_args in PRESETS:
 				with self.subTest(role=role, preset=name):

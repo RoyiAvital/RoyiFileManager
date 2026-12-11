@@ -3,7 +3,7 @@
 ## Task
 
 Play animated GIF, WebP and APNG files in the QuickView image viewport. Today they
-show only their first frame. Videos moved to [QuickView006](../Plan/QuickView006.md) on
+show only their first frame. Videos moved to [QuickView006](QuickView006.md) on
 2026_10_27 and wait for the PyQt6 migration.
 
 Status: Implemented 2026_10_27; implementation review recorded below, with

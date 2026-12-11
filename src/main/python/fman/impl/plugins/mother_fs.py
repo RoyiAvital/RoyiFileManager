@@ -12,6 +12,8 @@ class MotherFileSystem:
 		self.journal = Journal()
 		self._children = {}
 		self._columns = {}
+		# (lower-cased URL, release) of a file a preview holds open, or None (Done/QuickView006.md).
+		self._open_file = None
 	def add_child(self, scheme, child):
 		previous = self._children.get(scheme)
 		if previous is not None and previous is not child:
@@ -23,6 +25,10 @@ class MotherFileSystem:
 		child._attach(None)
 		# Panes in the scheme leave it.
 		self.journal.publish(REMOVED, scheme)
+	def set_open_file(self, url, release):
+		"""Host-internal: `release()` runs before a change to `url` or, for a removal or rename,
+		to a folder above it. QuickView holds a shown video open this way; None clears it."""
+		self._open_file = None if url is None else (url.rstrip('/').lower(), release)
 	def watch(self, url):
 		"""A handle that keeps the provider watching `url` until released; bound to the
 		provider instance, so a provider registered later for the scheme is unaffected."""
@@ -94,7 +100,7 @@ class MotherFileSystem:
 		:param dst_url: must be the final destination url, not just the parent
 		                directory.
 		"""
-		src_fs, src_path = self._writable(src_url)
+		src_fs, src_path = self._writable(src_url, removes=True)
 		dst_fs, dst_path = self._writable(dst_url)
 		try:
 			src_fs.move(src_url, dst_url)
@@ -105,7 +111,7 @@ class MotherFileSystem:
 				# Maybe the destination FS can handle the operation:
 				dst_fs.move(src_url, dst_url)
 	def prepare_move(self, src_url, dst_url):
-		src_fs, src_path = self._writable(src_url)
+		src_fs, src_path = self._writable(src_url, removes=True)
 		dst_fs, dst_path = self._writable(dst_url)
 		try:
 			return src_fs.prepare_move(src_url, dst_url)
@@ -121,7 +127,7 @@ class MotherFileSystem:
 					raise e from None
 	def rename_no_replace(self, source_url, destination_url):
 		from fman.fs import RenameResult
-		source_fs, source_path = self._writable(source_url)
+		source_fs, source_path = self._writable(source_url, removes=True)
 		destination_fs, destination_path = self._writable(destination_url)
 		if source_fs is not destination_fs or dirname(source_url) != dirname(destination_url):
 			raise UnsupportedOperation('Rename requires the same filesystem and parent folder.')
@@ -138,16 +144,16 @@ class MotherFileSystem:
 		warnings.extend(failures[:16 - len(warnings)])
 		return RenameResult(result.source_url, result.destination_url, True, tuple(warnings))
 	def move_to_trash(self, url):
-		child, path = self._writable(url)
+		child, path = self._writable(url, removes=True)
 		child.move_to_trash(path)
 	def prepare_trash(self, url):
-		child, path = self._writable(url)
+		child, path = self._writable(url, removes=True)
 		return child.prepare_trash(path)
 	def delete(self, url):
-		child, path = self._writable(url)
+		child, path = self._writable(url, removes=True)
 		child.delete(path)
 	def prepare_delete(self, url):
-		child, path = self._writable(url)
+		child, path = self._writable(url, removes=True)
 		return child.prepare_delete(path)
 	def resolve(self, url):
 		child, path = self._split(url)
@@ -211,12 +217,18 @@ class MotherFileSystem:
 		except KeyError:
 			raise filenotfounderror(url)
 		return child, path
-	def _writable(self, url):
-		"""Like _split(...), but refuses a read-only file system before any provider runs."""
+	def _writable(self, url, removes=False):
+		"""Like _split(...), but refuses a read-only file system before any provider runs.
+		`removes`: `url` is renamed, moved or deleted, so a file open below it is released too."""
 		child, path = self._split(url)
 		message = getattr(child, 'read_only_message', '')
 		if message and isinstance(message, str):
 			raise UnsupportedOperation(message)
+		held = self._open_file
+		if held is not None:
+			changed = url.rstrip('/').lower()
+			if held[0] == changed or (removes and held[0].startswith(changed + '/')):
+				held[1]()
 		return child, path
 
 class _Watch:

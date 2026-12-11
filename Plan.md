@@ -9,7 +9,8 @@
 - [Filesystem Link Operation Policy](Plan/LinkOperationPolicy.md)
 - [Find Files 004: Natural-Language Search (concept)](Plan/FindFiles004.md)
 - [PyQt6 Migration](Plan/PyQt6Migration.md)
-- [QuickView 006: Videos (after PyQt6 Migration)](Plan/QuickView006.md)
+- [QuickView 007: Audio Files](Plan/QuickView007.md)
+- [QuickView 008: Videos and Audio on Qt 6 (after PyQt6 Migration)](Plan/QuickView008.md)
 - [Roadmap 002: Before 1.0.000](Plan/Roadmap002.md)
 - [UI Design 001: Application Theme](Plan/UIDesign001.md)
 
@@ -75,6 +76,7 @@
 - [QuickView 003: Text-Based Files](Done/QuickView003.md)
 - [QuickView 004: PDF Preview](Done/QuickView004.md)
 - [QuickView 005: CSV and TSV Tables](Done/QuickView005.md)
+- [QuickView 006: Videos (Windows Media Foundation)](Done/QuickView006.md)
 - [Recent Commands in Command Palette](Done/RecentCommandsInPalette.md)
 - [Release Workflow Hardening](Done/ReleaseWorkflowHardening.md)
 - [Roadmap 001: Tweaks and Tricks (Approved Items)](Done/Roadmap001.md)

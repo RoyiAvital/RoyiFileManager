@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+This version extends the _QuickView_ capabilities and adds support for playing video files.
+
+## [0.30.0] - 2026-12-11
+
+### Added
+
+- QuickView previews videos (`.mp4`, `.mov`, `.mkv`, `.webm`, `.avi`, `.wmv`, `.ts` and more) with the codecs
+  Windows provides: Play/Pause, seek, Mute and 90° rotation (`Space`, `M`, `R`, `L`). A video opens paused and
+  muted, phone videos show upright and the info line shows the frame size and frame rate. The application's
+  file operations on the shown video or its folders release it first.
+  See [QuickView for Videos](docs/tools.md#quickview-for-videos).
+- Text editor/viewer setup includes a [FastPad](https://github.com/coccor/Fastpad) preset: `--new-window` for
+  editing and `--new-window --read-only` for viewing (FastPad 0.5.0 or later).
+
 ## [0.29.1] - 2026-12-08
 
 ### Added

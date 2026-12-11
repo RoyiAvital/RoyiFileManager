@@ -90,6 +90,8 @@ hidden_imports = [
 	'fman.impl.quick_view_animation',
 	'fman.impl.quick_view_pdf', 'fman.impl.quick_view_pdf_view', '_quick_view_pdf_worker',
 	'fman.impl.quick_view_csv', '_quick_view_csv_worker',
+	# Videos (Done/QuickView006.md): imported with the first video.
+	'fman.impl.quick_view_video', 'PyQt5.QtMultimedia', 'win32com.propsys.propsys',
 	'PyQt5.QtSvg'
 ] + send2trash_imports + pdfium_imports + pdfium_raw_imports + duckdb_imports
 

@@ -389,6 +389,24 @@ def test_docs():
 	_run_test_directory(ROOT / 'src' / 'docstest' / 'python', _test_environment())
 
 
+def test_video():
+	"""QuickView's video suite (Done/QuickView006.md). It downloads its clips first, so neither `test`
+	nor the GitHub workflows run it."""
+	_require_windows()
+	_ensure_video_fixtures()
+	_run_test_directory(ROOT / 'src' / 'videotest' / 'python', _test_environment())
+
+
+def _ensure_video_fixtures():
+	"""Each clip of the recipe, verified by SHA-256; verified files are reused offline."""
+	from src.videotest.python.video_fixtures import DIRECTORY, RECIPE
+	DIRECTORY.mkdir(parents=True, exist_ok=True)
+	for name, folder, digest, needs in RECIPE:
+		if _sha256(DIRECTORY / name) != digest:
+			print(f'Downloading {name}', flush=True)
+			_download([folder + name], DIRECTORY / name, digest)
+
+
 def _test_environment():
 	environment = _environment()
 	environment.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -532,6 +550,7 @@ def package():
 	_verify_bundled_plugins()
 	_verify_pdf_helper_packaged()
 	_verify_csv_helper_packaged()
+	_verify_video_packaged()
 	_copy_dependency_manifests()
 	version = BUILD_SETTINGS['version']
 	archive = TARGET_DIR / f'{APP_NAME}-{version}-windows-x86_64.zip'
@@ -558,6 +577,19 @@ def _verify_native_items_packaged():
 	expected = _sha256(NATIVE_ITEMS_BINARY)
 	if expected is None or _sha256(packaged) != expected:
 		raise SystemExit(f'{packaged} is missing or differs from {NATIVE_ITEMS_BINARY}.')
+
+
+def _verify_video_packaged():
+	"""QuickView's videos need Qt's multimedia module with its Media Foundation and audio plug-ins, and
+	Windows' property system (Done/QuickView006.md). Nothing is played or downloaded."""
+	internal = DIST_DIR / '_internal'
+	plugins = 'PyQt5/Qt5/plugins/'
+	required = ('PyQt5/QtMultimedia.pyd', 'Qt5Multimedia*.dll', plugins + 'mediaservice/wmfengine.dll',
+		plugins + 'audio/qtaudio_wasapi.dll', plugins + 'audio/qtaudio_windows.dll', 'win32com/propsys/propsys.pyd')
+	missing = [pattern for pattern in required if not any(internal.glob(pattern))]
+	if missing:
+		raise SystemExit('The frozen build lacks files QuickView needs for videos: %s. '
+			'Check the hidden imports in application.spec.' % ', '.join(missing))
 
 
 def _verify_bundled_plugins():
@@ -699,7 +731,8 @@ COMMANDS = {
 	'run': run,
 	'smoke-everything': smoke_everything,
 	'test': test,
-	'test-docs': test_docs
+	'test-docs': test_docs,
+	'test-video': test_video
 }
 
 

@@ -22,6 +22,7 @@ PRESETS = (
 	('Token', ('--new-window', '--single-file'), ('--new-window', '--single-file', '--read-only')),
 	('Fulgur', (), ('--read-only',)),
 	('Slate', (), ('--read-only',)),
+	('FastPad', ('--new-window',), ('--new-window', '--read-only')),
 )
 SETTINGS = 'AppSettings.yaml'
 MANUAL = 'Manual configuration'
