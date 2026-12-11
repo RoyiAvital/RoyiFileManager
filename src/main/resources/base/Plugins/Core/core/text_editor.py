@@ -23,6 +23,7 @@ PRESETS = (
 	('Fulgur', (), ('--read-only',)),
 	('Slate', (), ('--read-only',)),
 	('FastPad', ('--new-window',), ('--new-window', '--read-only')),
+	('Editpad', ('--new-instance', '--single-file'), ('--new-instance', '--single-file', '--read-only')),
 )
 SETTINGS = 'AppSettings.yaml'
 MANUAL = 'Manual configuration'

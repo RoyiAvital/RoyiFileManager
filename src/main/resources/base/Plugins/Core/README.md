@@ -580,7 +580,7 @@ password".
 	is required; an up-to-date template is left unchanged.
 
 Press `Ctrl+Shift+P` and run **Set text editor** or **Set text viewer**.
-Choose Notepad++, CudaText, Notepad 4, EmEditor, Ecode, Royi Text Editor, Nano Anvil, Token, Fulgur, Slate, FastPad or **Manual configuration**.
+Choose Notepad++, CudaText, Notepad 4, EmEditor, Ecode, Royi Text Editor, Nano Anvil, Token, Fulgur, Slate, FastPad, Editpad or **Manual configuration**.
 Browse to the program's `.exe`, or type/paste its path in the file picker.
 Presets need only the executable; Manual also asks for arguments, which may be
 empty. Cancel leaves settings unchanged. If a role is unset, F3/F4 only display
@@ -599,23 +599,24 @@ placeholder: the selected file's full path is appended automatically as one
 argument. `""` passes an empty argument. Braces, `%VARIABLE%` and shell operators
 are literal; launches do not use a shell.
 
-| Preset           | Editor arguments                  | Viewer arguments                         |
-| ---------------- | --------------------------------- | ---------------------------------------- |
-| Notepad++        | `-multiInst -nosession -notabbar` | `-multiInst -nosession -notabbar -ro`    |
-| CudaText         | `-n -ns -nh`                      | `-r -n -ns -nh`                          |
-| Notepad 4        | `-ns`                             | `-ro -ns`                                |
-| EmEditor         | `-nr -sp`                         | `-nr -sp -r`                             |
-| Ecode            | `--zen-mode`                      | `--zen-mode --read-only`                 |
-| Royi Text Editor | None                              | `--read-only`                            |
-| Nano Anvil       | None                              | `--read-only`                            |
-| Token            | `--new-window --single-file`      | `--new-window --single-file --read-only` |
-| Fulgur           | None                              | `--read-only`                            |
-| Slate            | None                              | `--read-only`                            |
-| FastPad          | `--new-window`                    | `--new-window --read-only`               |
+| Preset           | Editor arguments                  | Viewer arguments                           |
+| ---------------- | --------------------------------- | ------------------------------------------ |
+| Notepad++        | `-multiInst -nosession -notabbar` | `-multiInst -nosession -notabbar -ro`      |
+| CudaText         | `-n -ns -nh`                      | `-r -n -ns -nh`                            |
+| Notepad 4        | `-ns`                             | `-ro -ns`                                  |
+| EmEditor         | `-nr -sp`                         | `-nr -sp -r`                               |
+| Ecode            | `--zen-mode`                      | `--zen-mode --read-only`                   |
+| Royi Text Editor | None                              | `--read-only`                              |
+| Nano Anvil       | None                              | `--read-only`                              |
+| Token            | `--new-window --single-file`      | `--new-window --single-file --read-only`   |
+| Fulgur           | None                              | `--read-only`                              |
+| Slate            | None                              | `--read-only`                              |
+| FastPad          | `--new-window`                    | `--new-window --read-only`                 |
+| Editpad          | `--new-instance --single-file`    | `--new-instance --single-file --read-only` |
 
 These are convenience defaults, **not a read-only guarantee**.
-Minimum versions for these arguments: FastPad 0.5.0, Fulgur 0.15.0, Nano Anvil
-(Lite Anvil) 2.18.0, Slate 0.13.0 and Token 0.7.1.
+Minimum versions for these arguments: Editpad 0.1.5, FastPad 0.5.0, Fulgur 0.15.0,
+Nano Anvil (Lite Anvil) 2.18.0, Slate 0.13.0 and Token 0.7.1.
 The user is responsible for the chosen program's behavior. Use Manual configuration to
 customize the arguments for any program. No detection or installation occurs.
 Saved configurations are not updated automatically; select the preset again in

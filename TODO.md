@@ -41,7 +41,7 @@
 - [x] FEATURE: Add support for [Slate](https://github.com/jamesccupps/Slate) as a text editor / viewer. Use the flag `--read-only` for view mode.
 - [x] FEATURE: Add support for [Token](https://github.com/HelgeSverre/token) as a text editor / viewer. Use the flags `--new-window --single-file --read-only` for view mode and `--new-window --single-file` for edit mode.
 - [ ] FEATURE: Evaluate [Dan](https://github.com/dfallman/dan) for a text viewer / editor preset. The flag `--gui` should be used.
-- [ ] FEATURE: Evaluate [Editpad](https://github.com/imluyg/editpad) for a text viewer / editor preset.
+- [x] FEATURE: Add support for [Editpad](https://github.com/imluyg/editpad) for a text viewer / editor preset. Use `--new-instance --single-file` for edit and `--new-instance --single-file --read-only` for view.
 - [ ] FEATURE: Evaluate [Noter](https://github.com/blisspixel/noter) for a text viewer / editor preset.
 - [x] FEATURE: Add support for [Fulgur](https://github.com/fulgur-app/Fulgur) as a text editor / viewer. Use the flag `--read-only` for view mode.
 - [x] CHANGE: Remove the extended status bar for 2 panes. Leave only the option for a single pane (Active pane).

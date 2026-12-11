@@ -20,6 +20,9 @@ This version extends the _QuickView_ capabilities and adds support for playing v
   See [QuickView for Videos](docs/tools.md#quickview-for-videos).
 - Text editor/viewer setup includes a [FastPad](https://github.com/coccor/Fastpad) preset: `--new-window` for
   editing and `--new-window --read-only` for viewing (FastPad 0.5.0 or later).
+- Text editor/viewer setup includes an [Editpad](https://github.com/imluyg/editpad) preset:
+  `--new-instance --single-file` for editing and `--new-instance --single-file --read-only` for viewing
+  (Editpad 0.1.5 or later).
 
 ## [0.29.1] - 2026-12-08
 
