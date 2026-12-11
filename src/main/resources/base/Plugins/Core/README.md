@@ -580,7 +580,7 @@ password".
 	is required; an up-to-date template is left unchanged.
 
 Press `Ctrl+Shift+P` and run **Set text editor** or **Set text viewer**.
-Choose Notepad++, CudaText, Notepad 4, EmEditor, Ecode, Royi Text Editor, Nano Anvil, Token, Fulgur, Slate, FastPad, Editpad or **Manual configuration**.
+Choose [CudaText](https://github.com/Alexey-T/CudaText), [Ecode](https://github.com/SpartanJ/ecode), [Editpad](https://github.com/imluyg/editpad), [EmEditor](https://www.emeditor.com), [FastPad](https://github.com/coccor/Fastpad), [Fulgur](https://github.com/fulgur-app/Fulgur), [Nano Anvil](https://github.com/danpozmanter/lite-anvil), [Notepad 4](https://github.com/zufuliu/notepad4), [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus), [Royi Text Editor](https://github.com/RoyiAvital/RoyiTextEditor), [Slate](https://github.com/jamesccupps/Slate), [Token](https://github.com/HelgeSverre/token) or **Manual configuration**.
 Browse to the program's `.exe`, or type/paste its path in the file picker.
 Presets need only the executable; Manual also asks for arguments, which may be
 empty. Cancel leaves settings unchanged. If a role is unset, F3/F4 only display
@@ -599,20 +599,20 @@ placeholder: the selected file's full path is appended automatically as one
 argument. `""` passes an empty argument. Braces, `%VARIABLE%` and shell operators
 are literal; launches do not use a shell.
 
-| Preset           | Editor arguments                  | Viewer arguments                           |
-| ---------------- | --------------------------------- | ------------------------------------------ |
-| Notepad++        | `-multiInst -nosession -notabbar` | `-multiInst -nosession -notabbar -ro`      |
-| CudaText         | `-n -ns -nh`                      | `-r -n -ns -nh`                            |
-| Notepad 4        | `-ns`                             | `-ro -ns`                                  |
-| EmEditor         | `-nr -sp`                         | `-nr -sp -r`                               |
-| Ecode            | `--zen-mode`                      | `--zen-mode --read-only`                   |
-| Royi Text Editor | None                              | `--read-only`                              |
-| Nano Anvil       | None                              | `--read-only`                              |
-| Token            | `--new-window --single-file`      | `--new-window --single-file --read-only`   |
-| Fulgur           | None                              | `--read-only`                              |
-| Slate            | None                              | `--read-only`                              |
-| FastPad          | `--new-window`                    | `--new-window --read-only`                 |
-| Editpad          | `--new-instance --single-file`    | `--new-instance --single-file --read-only` |
+| Preset                                                              | Editor arguments                  | Viewer arguments                           |
+| ------------------------------------------------------------------- | --------------------------------- | ------------------------------------------ |
+| [CudaText](https://github.com/Alexey-T/CudaText)                    | `-n -ns -nh`                      | `-r -n -ns -nh`                            |
+| [Ecode](https://github.com/SpartanJ/ecode)                          | `--zen-mode`                      | `--zen-mode --read-only`                   |
+| [Editpad](https://github.com/imluyg/editpad)                        | `--new-instance --single-file`    | `--new-instance --single-file --read-only` |
+| [EmEditor](https://www.emeditor.com)                                | `-nr -sp`                         | `-nr -sp -r`                               |
+| [FastPad](https://github.com/coccor/Fastpad)                        | `--new-window`                    | `--new-window --read-only`                 |
+| [Fulgur](https://github.com/fulgur-app/Fulgur)                      | None                              | `--read-only`                              |
+| [Nano Anvil](https://github.com/danpozmanter/lite-anvil)            | None                              | `--read-only`                              |
+| [Notepad 4](https://github.com/zufuliu/notepad4)                    | `-ns`                             | `-ro -ns`                                  |
+| [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus) | `-multiInst -nosession -notabbar` | `-multiInst -nosession -notabbar -ro`      |
+| [Royi Text Editor](https://github.com/RoyiAvital/RoyiTextEditor)    | None                              | `--read-only`                              |
+| [Slate](https://github.com/jamesccupps/Slate)                       | None                              | `--read-only`                              |
+| [Token](https://github.com/HelgeSverre/token)                       | `--new-window --single-file`      | `--new-window --single-file --read-only`   |
 
 These are convenience defaults, **not a read-only guarantee**.
 Minimum versions for these arguments: Editpad 0.1.5, FastPad 0.5.0, Fulgur 0.15.0,
@@ -631,18 +631,18 @@ independent.
 ## File and Folder Comparators
 
 Use **Set file comparator** and **Set folder comparator** in Command Center
-(`Ctrl+Shift+P`). Choose Meld, Beyond Compare, WinMerge, SmartSynchronize or
+(`Ctrl+Shift+P`). Choose [Beyond Compare](https://www.scootersoftware.com), [Meld](https://meldmerge.org), [SmartSynchronize](https://www.syntevo.com/smartsynchronize), [WinMerge](https://github.com/winmerge/winmerge) or
 **Manual configuration**, then select the installed `.exe`. The two roles are
 independent; no tool is installed or detected automatically. Manual setup also
 asks for Windows-quoted arguments. Do not include path placeholders: two absolute
 paths are appended as separate arguments, without a shell or variable expansion.
 
-| Preset           | File arguments | Folder arguments | Window behavior                                                   |
-| ---------------- | -------------- | ---------------- | ----------------------------------------------------------------- |
-| Meld             | None           | None             | Uses default new-window behavior; no `--newtab`.                  |
-| Beyond Compare   | `/solo`        | `/solo`          | Requests a separate instance.                                     |
-| WinMerge         | `/s- /u`       | `/s- /u /r`      | Requests a separate instance; folders recurse.                    |
-| SmartSynchronize | None           | None             | Uses two-path invocation; separate-window behavior is unverified. |
+| Preset                                                       | File arguments | Folder arguments | Window behavior                                                   |
+| ------------------------------------------------------------ | -------------- | ---------------- | ----------------------------------------------------------------- |
+| [Beyond Compare](https://www.scootersoftware.com)            | `/solo`        | `/solo`          | Requests a separate instance.                                     |
+| [Meld](https://meldmerge.org)                                | None           | None             | Uses default new-window behavior; no `--newtab`.                  |
+| [SmartSynchronize](https://www.syntevo.com/smartsynchronize) | None           | None             | Uses two-path invocation; separate-window behavior is unverified. |
+| [WinMerge](https://github.com/winmerge/winmerge)             | `/s- /u`       | `/s- /u /r`      | Requests a separate instance; folders recurse.                    |
 
 **Compare files** chooses operands as follows:
 

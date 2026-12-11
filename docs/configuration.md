@@ -278,7 +278,7 @@ Run **Reload plugins** in the Command Center to apply changes.
 
 Press ++ctrl+shift+p++ and run **Set text editor** or **Set text viewer**.
 
-1. Choose [CudaText](https://github.com/Alexey-T/CudaText), [Ecode](https://github.com/SpartanJ/ecode), [Editpad](https://github.com/imluyg/editpad), [EmEditor](https://www.emeditor.com), [FastPad](https://github.com/coccor/Fastpad), [Fulgur](https://github.com/fulgur-app/Fulgur), [Nano Anvil](https://github.com/danpozmanter/lite-anvil), [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus), [Notepad 4](https://github.com/zufuliu/notepad4), [Royi Text Editor](https://github.com/RoyiAvital/RoyiTextEditor), [Slate](https://github.com/jamesccupps/Slate), [Token](https://github.com/HelgeSverre/token) or **Manual configuration**.
+1. Choose [CudaText](https://github.com/Alexey-T/CudaText), [Ecode](https://github.com/SpartanJ/ecode), [Editpad](https://github.com/imluyg/editpad), [EmEditor](https://www.emeditor.com), [FastPad](https://github.com/coccor/Fastpad), [Fulgur](https://github.com/fulgur-app/Fulgur), [Nano Anvil](https://github.com/danpozmanter/lite-anvil), [Notepad 4](https://github.com/zufuliu/notepad4), [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus), [Royi Text Editor](https://github.com/RoyiAvital/RoyiTextEditor), [Slate](https://github.com/jamesccupps/Slate), [Token](https://github.com/HelgeSverre/token) or **Manual configuration**.
 2. Select the program's `.exe` file.
 3. Enter arguments when using Manual configuration.
 
