@@ -125,6 +125,7 @@
   (`src|a.cpp`, `C:|Users|...`) and does not search inside its folder rows; `Ctrl+F` falls back to those keys when a
   row is a link, and drops hidden rows by the pane's `Ctrl+.` although the result chose its own. Part of
   [FSPaneArch007](Done/FSPaneArch007.md#modules).
+- [ ] FEATURE: Add indication of a file / folder being a junction / symbolic links / etc...
 
 
 ## Performance
