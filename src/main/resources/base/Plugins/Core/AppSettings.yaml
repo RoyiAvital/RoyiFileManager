@@ -49,3 +49,8 @@ quickview_table_max_file_mb: 2048
 # true: panes update while Copy, Move and Delete run.
 # false: panes refresh once when the operation ends (faster).
 live_refresh_during_file_operations: true
+
+# true: symbolic links, junctions, broken links, cloud placeholders and sparse
+# files each show a distinct trailing indicator in the Name column. false:
+# symlinks and junctions share one link arrow indicator.
+distinct_entry_badges: true

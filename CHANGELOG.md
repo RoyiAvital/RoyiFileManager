@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-31
+
+### Added
+
+- **Entry badges and link targets**: the Name column shows a monochrome trailing indicator for symbolic links (`↗`),
+  directory junctions (`⇄`), broken links (`✕`), cloud-only placeholders (`☁`, never hydrated) and local sparse
+  files (`⬚`) without adding a column or altering file names. Resting the cursor on a symbolic link or directory
+  junction displays its kind and target path in the status bar. Set `distinct_entry_badges: false` in
+  `AppSettings.yaml` to share one link arrow for symbolic links and junctions.
+  See [Entry Badges and Link Targets](docs/basics.md#entry-badges-and-link-targets).
+- **Show pane history** (`Ctrl+Alt+P`, alias **Recent locations**): lists the active pane's visited locations in
+  reverse chronological order inside QuickSearch with the previous location preselected, keeping entries across
+  Back/Forward branches and persisting them per pane in `Session.json` on exit with zero navigation I/O.
+  See [Pane History](docs/basics.md#pane-history).
+
 ## [0.30.0] - 2026-12-11
 
 This version extends the _QuickView_ capabilities and adds support for playing video files.

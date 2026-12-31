@@ -9,6 +9,8 @@ from PyQt5.QtCore import QObject, Qt, pyqtSignal
 from PyQt5.QtGui import QIcon, QImage, QPixmap
 from PyQt5.QtWidgets import QApplication, QStyle
 
+from fman.impl.model.entry_badges import CLOUD_ATTRIBUTES, FILE_ATTRIBUTE_REPARSE_POINT, location_prefix
+
 
 def extract_icon(path, attributes, generic, size=32):
 	class ShellInfo(ctypes.Structure):
@@ -93,17 +95,7 @@ class ListingIcons(QObject):
 		location = listing.location
 		if self._last_place[0] == location:
 			return self._last_place[1]
-		if location.startswith('file://'):
-			folder = (location[7:].rstrip('/').replace('/', '\\') + '\\', False)
-		elif location.startswith('view://'):
-			from fman.impl import views
-			try:
-				root = views.REGISTRY.get(views.split(location)[0]).input.root
-			except FileNotFoundError:
-				return None
-			folder = (root.rstrip('\\') + '\\' if root else '', True)
-		else:
-			folder = None
+		folder = location_prefix(listing)
 		self._last_place = (location, folder)
 		return folder
 
@@ -123,7 +115,7 @@ class ListingIcons(QObject):
 		attributes = listing.attributes_at(index)
 		fallback = self._folder if listing.is_dir_at(index) else self._file
 		folder = self._place(listing)
-		if folder is None or attributes & (0x400 | 0x1000 | 0x400000):
+		if folder is None or attributes & (FILE_ATTRIBUTE_REPARSE_POINT | CLOUD_ATTRIBUTES):
 			return fallback
 		if key is None:
 			key = self.key(listing, index)

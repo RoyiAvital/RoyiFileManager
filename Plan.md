@@ -4,10 +4,12 @@
 
 - [Code Review 099: Deferred Work and Release Gates](Plan/CodeReview099.md)
 - [Date Format: Locale or ISO](Plan/DateFormat.md)
+- [Entry Badges and Link Target Status Bar](Plan/EntryBadges.md)
 - [Everything Plug-In 002: Everything 1.5](Plan/EverythingPlugIn002.md)
 - [Filter Files 003: Simple and Advanced Filter Bar Modes](Plan/FilterFiles003.md)
 - [Filesystem Link Operation Policy](Plan/LinkOperationPolicy.md)
 - [Find Files 004: Natural-Language Search (concept)](Plan/FindFiles004.md)
+- [Pane History: Per-Pane Chronological Address List](Plan/PaneHistory.md)
 - [PyQt6 Migration](Plan/PyQt6Migration.md)
 - [QuickView 007: Audio Files](Plan/QuickView007.md)
 - [QuickView 008: Videos and Audio on Qt 6 (after PyQt6 Migration)](Plan/QuickView008.md)

@@ -428,6 +428,8 @@ assert not context.main_window.isVisible(), 'Capture left its main window open'
 			'royifilemanager-select-extension.png',
 			'royifilemanager-duplicate-file.png',
 			'royifilemanager-free-space.png',
+			'royifilemanager-entry-badges.png',
+			'royifilemanager-pane-history.png',
 		), outputs)
 
 	def test_checksum_capture_generates_a_verifiable_sample(self):

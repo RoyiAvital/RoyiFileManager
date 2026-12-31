@@ -157,6 +157,33 @@ class SessionManagerWindowTest(TestCase):
 			settings = manager._read_pane_settings(pane)
 		self.assertEqual(('file://C:/src', 'search://C:\\src > fd x'), (settings['location'], settings['address']))
 
+	def test_pane_history_restores_on_qt_show_and_saves_only_on_close(self):
+		saved_urls = ['file://C:/Work/B', 'file://C:/Work/A']
+		settings = {
+			'panes': [
+				{'location': 'file://C:/Work/B', 'history': saved_urls},
+				{'location': 'file://C:/Work', 'history': 'bad'},
+			]
+		}
+		manager = SessionManager(settings, Mock(), Mock(), 'test')
+		window = Mock()
+		panes = [Mock(), Mock()]
+		window.add_pane.side_effect = panes
+		with patch('fman.impl.session.Thread'):
+			manager.show_main_window(window)
+		panes[0]._widget.set_restored_history.assert_called_once_with(saved_urls)
+		panes[1]._widget.set_restored_history.assert_not_called()
+		# Saving serializes a nonempty list and omits empty/missing history.
+		pane_widget = Mock()
+		pane_widget.get_location.return_value = 'file://C:/Work/B'
+		pane_widget.get_default_column_widths.return_value = [200]
+		pane_widget.get_column_widths_by_name.return_value = {'core.Name': 200}
+		pane_widget.get_session_history.return_value = saved_urls
+		saved = manager._read_pane_settings(pane_widget)
+		self.assertEqual(saved_urls, saved['history'])
+		pane_widget.get_session_history.return_value = []
+		self.assertNotIn('history', manager._read_pane_settings(pane_widget))
+
 	def test_startup_version_messages_and_persistence(self):
 		version = '0.3.0'
 		for key, previous_version in (

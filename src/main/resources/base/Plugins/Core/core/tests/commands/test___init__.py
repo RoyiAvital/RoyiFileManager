@@ -2426,6 +2426,46 @@ class HistoryTest(TestCase):
 		self._history.path_changed('c')
 		self.assertEqual(['a', 'c'], self._history._paths)
 		self.assertEqual('a', self._go_back())
+	def test_recent_preserves_reverse_chronological_order_across_branches_and_dedups(self):
+		self._go_to('file://C:/Alpha', 'file://C:/Beta', 'file://C:/Gamma')
+		self.assertEqual(
+			('file://C:/Gamma', 'file://C:/Beta', 'file://C:/Alpha'),
+			self._history.get_recent()
+		)
+		# Branching after Back keeps Gamma in chronological history.
+		self._go_back()
+		self._go_to('file://C:/Delta')
+		self.assertEqual(
+			('file://C:/Delta', 'file://C:/Beta', 'file://C:/Gamma', 'file://C:/Alpha'),
+			self._history.get_recent()
+		)
+		# Re-visiting with different Windows casing moves to top without duplicating.
+		self._go_to('file://c:/alpha')
+		self.assertEqual(
+			('file://c:/alpha', 'file://C:/Delta', 'file://C:/Beta', 'file://C:/Gamma'),
+			self._history.get_recent()
+		)
+	def test_recent_caps_at_max_and_restores_cleanly(self):
+		urls = ['file://C:/Dir%03d' % i for i in range(History.MAX_RECENT + 20)]
+		corrupt = [
+			'null://', 'not-a-url', None, 42, 'view://1', 'file://', '://',
+			'search://not a search', 'file://C:/Bad\nPath'
+		]
+		self._history.restore_recent(corrupt + ['drives://'] + urls)
+		recent = self._history.get_recent()
+		self.assertEqual(History.MAX_RECENT, len(recent))
+		self.assertEqual('drives://', recent[0])
+		self.assertEqual('file://C:/Dir000', recent[1])
+		# Live navigations stay ahead of restored entries.
+		fresh = History()
+		fresh.path_changed('file://C:/Live')
+		fresh.restore_recent([
+			'file://C:/Saved1', 'file://C:/Live', 'search://C:\\Work > fd *.py', 'file://C:/Saved2'
+		])
+		self.assertEqual(
+			('file://C:/Live', 'file://C:/Saved1', 'search://C:\\Work > fd *.py', 'file://C:/Saved2'),
+			fresh.get_recent()
+		)
 	def setUp(self):
 		super().setUp()
 		self._history = History()
@@ -2440,3 +2480,129 @@ class HistoryTest(TestCase):
 	def _go_to(self, *paths):
 		for path in paths:
 			self._history.path_changed(path)
+
+
+class ShowPaneHistoryTest(TestCase):
+	def test_orders_most_recent_first_preselects_previous_and_preserves_order_when_filtering(self):
+		from core.commands import HistoryListener, ShowPaneHistory
+		from unittest.mock import Mock, patch
+		pane = Mock()
+		pane._widget = None
+		listener = HistoryListener(pane)
+		self.addCleanup(lambda: HistoryListener.INSTANCES.pop(pane, None))
+		for url in ('file://C:/Work/Alpha', 'file://C:/Work/Beta', 'file://C:/Work/AlphaTwo'):
+			pane.get_path.return_value = url
+			listener.on_path_changed()
+		captured = {}
+		def fake_quicksearch(get_items, item=0):
+			captured['initial_item'] = item
+			captured['all'] = list(get_items(''))
+			captured['filtered'] = list(get_items('alpha'))
+			return ('', captured['all'][1].value)
+		with patch('core.commands.show_quicksearch', side_effect=fake_quicksearch), \
+				patch('core.commands.os.path.exists', return_value=True):
+			ShowPaneHistory(pane)()
+		self.assertEqual(1, captured['initial_item'])
+		self.assertEqual(
+			['file://C:/Work/AlphaTwo', 'file://C:/Work/Beta', 'file://C:/Work/Alpha'],
+			[entry.value for entry in captured['all']]
+		)
+		self.assertEqual('Current', captured['all'][0].hint)
+		self.assertEqual('', captured['all'][1].hint)
+		# Filtered matches keep chronological order (AlphaTwo before Alpha).
+		self.assertEqual(
+			['file://C:/Work/AlphaTwo', 'file://C:/Work/Alpha'],
+			[entry.value for entry in captured['filtered']]
+		)
+		pane.run_command.assert_called_once_with('open_directory', {'url': 'file://C:/Work/Beta'})
+
+	def test_parent_selection_uses_go_up_and_session_history_serializes_views(self):
+		from core.commands import HistoryListener, ShowPaneHistory
+		from fman.impl import views
+		from unittest.mock import Mock, patch
+		pane = Mock()
+		pane._widget = None
+		listener = HistoryListener(pane)
+		self.addCleanup(lambda: HistoryListener.INSTANCES.pop(pane, None))
+		for url in ('file://C:/Work', 'view://42', 'view://99', 'file://C:/Work/Sub'):
+			pane.get_path.return_value = url
+			with patch.object(views, 'is_pending', return_value=False), \
+					patch.object(views, 'address_of', side_effect=lambda u: 'search://C:\\Work > fd *.py' if u == 'view://42' else None):
+				listener.on_path_changed()
+		with patch.object(views, 'address_of', side_effect=lambda u: 'search://C:\\Work > fd *.py' if u == 'view://42' else None):
+			saved = listener.get_session_history()
+		self.assertEqual(['file://C:/Work/Sub', 'search://C:\\Work > fd *.py', 'file://C:/Work'], saved)
+		with patch('core.commands.show_quicksearch', return_value=('', 'file://C:/Work')), \
+				patch('core.commands.os.path.exists', return_value=True), \
+				patch('core.commands.go_up') as mocked_go_up:
+			ShowPaneHistory(pane)()
+		mocked_go_up.assert_called_once_with(pane)
+
+	def test_search_dedups_against_saved_address_matches_full_home_path_and_prunes_missing(self):
+		from core.commands import HistoryListener, ShowPaneHistory, _format_history_entry
+		from fman.impl import views
+		from fman.url import as_url
+		from pathlib import Path
+		from tempfile import TemporaryDirectory
+		from types import SimpleNamespace
+		from unittest.mock import Mock, patch
+		pane = Mock()
+		pane._widget = None
+		listener = HistoryListener(pane)
+		self.addCleanup(lambda: HistoryListener.INSTANCES.pop(pane, None))
+		# 1. Restored search address deduplicates with its live view://1 so previous folder is row 1.
+		addr = 'search://C:\\Work > fd *.py'
+		listener._history.restore_recent([addr, 'file://C:/Work'])
+		with patch.object(views, 'address_of', side_effect=lambda u: addr if u in ('view://1', 'view://2') else None), \
+				patch.object(views, 'is_pending', return_value=False):
+			pane.get_path.return_value = 'view://1'
+			listener.on_path_changed()
+			# Re-running the same search replaces view://1 instead of taking a second slot.
+			pane.get_path.return_value = 'view://2'
+			listener.on_path_changed()
+			self.assertEqual(('view://2', 'file://C:/Work'), listener.get_recent())
+			captured = {}
+			def grab(get_items, item=0):
+				captured['item'] = item
+				captured['entries'] = list(get_items(''))
+				return None
+			with patch('core.commands.show_quicksearch', side_effect=grab):
+				ShowPaneHistory(pane)()
+		self.assertEqual(1, captured['item'])
+		self.assertEqual(['view://2', 'file://C:/Work'], [e.value for e in captured['entries']])
+		self.assertIn('Current', captured['entries'][0].hint)
+		# 2. Expired unaddressable view is omitted.
+		with patch.object(views, 'address_of', return_value=None), \
+				patch.object(views.REGISTRY, 'get', return_value=SimpleNamespace(status=views.EXPIRED)):
+			self.assertIsNone(_format_history_entry('view://77'))
+		# 3. Full home path query matches ~-shortened entries.
+		home_sub = os.path.join(os.path.expanduser('~'), 'Documents')
+		home_url = as_url(home_sub)
+		listener._history.record_recent(home_url)
+		pane.get_path.return_value = 'file://C:/Other'
+		listener._history.record_recent('file://C:/Other')
+		matched = {}
+		def probe_home(get_items, item=0):
+			matched['tilde'] = list(get_items(''))
+			matched['full'] = list(get_items(home_sub[:len(home_sub) - 2]))
+			return None
+		with patch('core.commands.show_quicksearch', side_effect=probe_home):
+			ShowPaneHistory(pane)()
+		self.assertTrue(any(e.title.startswith('~') for e in matched['tilde']))
+		self.assertEqual([home_url], [e.value for e in matched['full']])
+		# 4. Choosing a deleted local folder prunes it and reports status instead of opening.
+		with TemporaryDirectory() as directory:
+			gone = Path(directory, 'Vanished')
+			gone.mkdir()
+			gone_url = as_url(str(gone))
+			listener._history.record_recent(gone_url)
+			listener._history.record_recent('file://C:/Other')
+			pane.get_path.return_value = 'file://C:/Other'
+			gone.rmdir()
+			with patch('core.commands.show_quicksearch', return_value=('', gone_url)), \
+					patch('core.commands.show_status_message') as status:
+				ShowPaneHistory(pane)()
+			status.assert_called_once()
+			self.assertIn('no longer exists', status.call_args.args[0])
+			pane.run_command.assert_not_called()
+			self.assertNotIn(gone_url, listener.get_recent())

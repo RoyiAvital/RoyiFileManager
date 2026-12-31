@@ -2,6 +2,10 @@ from fman import OK
 from array import array
 from fman.impl.filter_pattern import compile_filter, MAX_FILTER_LENGTH, selection_pattern, selection_preview
 from fman.impl.model import SortedFileSystemModel
+from fman.impl.model.entry_badges import (
+	CLOUD_ATTRIBUTES, FILE_ATTRIBUTE_REPARSE_POINT, read_link_target, row_path
+)
+from fman.impl.model.listing import LatestJobs
 from fman.impl.product import APP_NAME
 from fman.impl.quicksearch import Quicksearch
 from fman.impl.status_bar import ACTIVE_PANE, DISABLED, \
@@ -51,6 +55,7 @@ class DirectoryPaneWidget(QWidget):
 	location_changed = pyqtSignal(QWidget)
 	location_bar_clicked = pyqtSignal(QWidget)
 	status_changed = pyqtSignal()
+	cursor_changed = pyqtSignal()
 	filter_changed = pyqtSignal(str, int, int)
 	filter_cleared = pyqtSignal()
 	# Host-private: the pane committed a listing (Directory Size reads a finished result's).
@@ -67,6 +72,7 @@ class DirectoryPaneWidget(QWidget):
 			self, lambda *args: controller.on_context_menu(self, *args)
 		)
 		self._file_view.setModel(self._model)
+		self._file_view.selectionModel().currentRowChanged.connect(self._on_cursor_changed)
 		self._file_view.doubleClicked.connect(self._on_doubleclicked)
 		self._file_view.key_press_event_filter = self._on_key_pressed
 		self.setLayout(Layout(self._location_bar, self._file_view))
@@ -77,6 +83,7 @@ class DirectoryPaneWidget(QWidget):
 		self._model.location_loaded.connect(self._on_location_loaded)
 		# A view's status (running, stopped, ...) changes with its publications.
 		self._model.all_rows_loaded.connect(self._on_rows_loaded)
+		self._model.all_rows_loaded.connect(self._on_cursor_changed)
 		self._location_bar.clicked.connect(
 			lambda: self.location_bar_clicked.emit(self)
 		)
@@ -87,6 +94,44 @@ class DirectoryPaneWidget(QWidget):
 		self._status_tracking = False
 		self._column_widths_by_name = {}
 		self._search_strip = None
+		self._restored_history = None
+		self._history_provider = None
+		self._history_restore = None
+	def set_restored_history(self, urls):
+		cleaned = list(urls) if isinstance(urls, list) else None
+		if cleaned is None:
+			return
+		if self._history_restore is not None:
+			self._history_restore(cleaned)
+		else:
+			self._restored_history = cleaned
+	def set_session_history_hooks(self, provider, restore):
+		self._history_provider = provider
+		self._history_restore = restore
+		if self._restored_history is not None:
+			pending, self._restored_history = self._restored_history, None
+			restore(pending)
+	def get_session_history(self):
+		if self._history_provider is not None:
+			return self._history_provider()
+		return list(self._restored_history) if self._restored_history else []
+	def _on_cursor_changed(self, *_):
+		self.cursor_changed.emit()
+	def get_cursor_reparse_path(self):
+		"""Native path of the current row when it is a non-cloud reparse point, else None (zero I/O)."""
+		index = self._file_view.currentIndex()
+		if not index.isValid():
+			return None
+		source = self._model.sourceModel()
+		listing = getattr(source, '_displayed', None)
+		visible = getattr(source, '_visible', None)
+		if listing is None or visible is None or not 0 <= index.row() < len(visible):
+			return None
+		entry = visible[index.row()]
+		attributes = listing.attributes_at(entry)
+		if not (attributes & FILE_ATTRIBUTE_REPARSE_POINT) or (attributes & CLOUD_ATTRIBUTES):
+			return None
+		return row_path(listing, entry)
 	def resizeEvent(self, e):
 		super().resizeEvent(e)
 		self._filter_bar.reposition()
@@ -690,6 +735,7 @@ class MainWindow(QMainWindow):
 	shown = pyqtSignal()
 	closed = pyqtSignal()
 	before_dialog = pyqtSignal(QDialog)
+	_link_target_ready = pyqtSignal(int, object)
 
 	def __init__(
 		self, app, theme, progress_bar_palette, fs,
@@ -724,8 +770,18 @@ class MainWindow(QMainWindow):
 		self._status_bar.setSizeGripEnabled(False)
 		self.setStatusBar(self._status_bar)
 		self._timer = QTimer(self)
-		self._timer.timeout.connect(self.clear_status_message)
+		self._timer.timeout.connect(self._on_status_timeout)
 		self._timer.setSingleShot(True)
+		self._status_owner = 'ready'
+		self._link_target_generation = 0
+		self._link_target_pending_path = None
+		self._link_target_full_text = ''
+		self._link_target_jobs = LatestJobs(capacity=1)
+		self._link_target_closed = False
+		self._link_target_timer = QTimer(self)
+		self._link_target_timer.setSingleShot(True)
+		self._link_target_timer.timeout.connect(self._dispatch_link_target)
+		self._link_target_ready.connect(self._on_link_target_ready, Qt.QueuedConnection)
 		self._shown_timer = QTimer(self)
 		self._shown_timer.setSingleShot(True)
 		self._shown_timer.timeout.connect(self.shown)
@@ -817,6 +873,9 @@ class MainWindow(QMainWindow):
 			dialog.deleteLater()
 	@run_in_main_thread
 	def show_status_message(self, text, timeout_secs=None):
+		self._status_owner = 'message'
+		self._link_target_full_text = ''
+		self._status_bar_text.setToolTip('')
 		self._status_bar_text.setTextFormat(Qt.AutoText)
 		self._status_bar_text.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
 		self._status_bar_text.setWordWrap(False)
@@ -827,7 +886,79 @@ class MainWindow(QMainWindow):
 			self._timer.stop()
 	@run_in_main_thread
 	def clear_status_message(self):
-		self.show_status_message('Ready.')
+		self._reset_to_ready()
+		self._schedule_link_target_update()
+	def _reset_to_ready(self):
+		self._status_owner = 'ready'
+		self._link_target_full_text = ''
+		self._timer.stop()
+		self._status_bar_text.setToolTip('')
+		self._status_bar_text.setTextFormat(Qt.AutoText)
+		self._status_bar_text.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+		self._status_bar_text.setWordWrap(False)
+		self._status_bar_text.setText('Ready.')
+	def _on_status_timeout(self):
+		self._reset_to_ready()
+		self._schedule_link_target_update()
+	def _on_pane_cursor_changed(self):
+		if self.sender() is self._active_pane:
+			self._schedule_link_target_update()
+	def _schedule_link_target_update(self):
+		self._link_target_generation += 1
+		self._link_target_timer.stop()
+		self._link_target_jobs.cancel()
+		self._link_target_pending_path = None
+		if self._status_owner == 'link':
+			self._reset_to_ready()
+		pane = self._active_pane
+		if self._link_target_closed or pane is None or pane.is_filtering() or self._status_owner != 'ready':
+			return
+		path = pane.get_cursor_reparse_path()
+		if path is None:
+			return
+		self._link_target_pending_path = path
+		self._link_target_timer.start(40)
+	def _dispatch_link_target(self):
+		path = self._link_target_pending_path
+		if self._link_target_closed or path is None or self._status_owner != 'ready':
+			return
+		generation = self._link_target_generation
+		def work(check):
+			check()
+			return read_link_target(path)
+		def deliver(text, error):
+			if not self._link_target_closed:
+				try:
+					self._link_target_ready.emit(generation, None if error is not None else text)
+				except RuntimeError:
+					pass
+		self._link_target_jobs.submit(work, deliver)
+	def _apply_elided_link_target(self):
+		text = self._link_target_full_text
+		if not text:
+			return
+		available = self._status_bar_text.contentsRect().width()
+		if available <= 0:
+			available = max(120, self._status_bar.width() - 24)
+		elided = self._status_bar_text.fontMetrics().elidedText(text, Qt.ElideMiddle, available)
+		self._status_bar_text.setText(elided)
+	def _on_link_target_ready(self, generation, text):
+		if self._link_target_closed or generation != self._link_target_generation:
+			return
+		if self._active_pane is None or self._active_pane.is_filtering() or self._status_owner != 'ready':
+			return
+		if text:
+			self._status_owner = 'link'
+			self._link_target_full_text = text
+			self._status_bar_text.setTextFormat(Qt.PlainText)
+			self._status_bar_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+			self._status_bar_text.setWordWrap(False)
+			self._status_bar_text.setToolTip(text)
+			self._apply_elided_link_target()
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		if self._status_owner == 'link':
+			self._apply_elided_link_target()
 	@run_in_main_thread
 	def add_pane(self):
 		result = DirectoryPaneWidget(
@@ -837,6 +968,7 @@ class MainWindow(QMainWindow):
 		self._splitter.addWidget(result)
 		result.filter_changed.connect(self._on_filter_changed)
 		result.filter_cleared.connect(self._on_filter_cleared)
+		result.cursor_changed.connect(self._on_pane_cursor_changed)
 		if self._active_pane is None:
 			self._set_active_pane(result)
 		if self._extended_status_mode == ACTIVE_PANE:
@@ -886,15 +1018,18 @@ class MainWindow(QMainWindow):
 			pane.publish_filter_count()
 		elif previous is not None and previous.is_filtering():
 			self.clear_status_message()
+		self._schedule_link_target_update()
 	def _on_filter_changed(self, text, matched, total):
 		if self.sender() is self._active_pane:
 			self.show_status_message('Filter "%s": %d of %d items' % (text, matched, total))
+			self._status_owner = 'filter'
 			self._status_bar_text.setTextFormat(Qt.PlainText)
 			self._status_bar_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 			self._status_bar_text.setWordWrap(True)
 	def _on_filter_cleared(self):
 		if self.sender() is self._active_pane:
-			self.clear_status_message()
+			self._reset_to_ready()
+			self._schedule_link_target_update()
 	def get_panes(self):
 		return self._panes
 	@run_in_main_thread
@@ -912,6 +1047,10 @@ class MainWindow(QMainWindow):
 		self._shown_timer.start(50)
 	def closeEvent(self, _):
 		self._shown_timer.stop()
+		self._link_target_closed = True
+		self._link_target_generation += 1
+		self._link_target_timer.stop()
+		self._link_target_jobs.close()
 		if self._status_focus_tracking:
 			self._app.focusChanged.disconnect(self._on_focus_changed)
 			self._status_focus_tracking = False

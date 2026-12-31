@@ -126,6 +126,8 @@
   row is a link, and drops hidden rows by the pane's `Ctrl+.` although the result chose its own. Part of
   [FSPaneArch007](Done/FSPaneArch007.md#modules).
 - [ ] FEATURE: Add indication of a file / folder being a junction / symbolic links / etc...
+- [ ] FEATURE: Add mounted volume (`\\?\Volume{...}\`) indication and status-bar display.
+- [ ] FEATURE: List addresses in chronological order (Need to find a shortcut for it) per pane.
 
 
 ## Performance

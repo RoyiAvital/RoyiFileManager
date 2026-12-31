@@ -398,28 +398,34 @@ def _reread(paths, follow):
 	result = []
 	for path in paths:
 		try:
-			info, directory = _stat(path, follow)
+			info, directory, attributes = _stat(path, follow)
 		except (FileNotFoundError, NotADirectoryError):
 			result.append(None)
 			continue
 		except OSError:
 			result.append(_UNREADABLE)
 			continue
-		result.append((directory, None if directory else info.st_size, info.st_mtime_ns,
-			getattr(info, 'st_file_attributes', 0)))
+		result.append((directory, None if directory else info.st_size, info.st_mtime_ns, attributes))
 	return result
 
 
 def _stat(path, follow):
-	"""(os.stat result, is_dir) of `path`, links followed when `follow`; a broken link reads
-	as itself. Raises OSError."""
-	try:
-		info = os.stat(path, follow_symlinks=follow)
-	except FileNotFoundError:
-		if not follow:
-			raise
-		info = os.stat(path, follow_symlinks=False)
-	return info, stat.S_ISDIR(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_DIRECTORY)
+	"""(os.stat result, is_dir, own_attributes) of `path`, links followed when `follow`;
+	always retains the entry's own attributes (matching Core's native scan), and a broken
+	link reads as itself. Raises OSError."""
+	own = os.stat(path, follow_symlinks=False)
+	own_attributes = getattr(own, 'st_file_attributes', 0)
+	info = own
+	if follow and (stat.S_ISLNK(own.st_mode) or (
+		(own_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+		and getattr(own, 'st_reparse_tag', 0) in LINK_TAGS
+	)):
+		try:
+			info = os.stat(path, follow_symlinks=True)
+		except OSError:
+			info = own
+	is_dir = stat.S_ISDIR(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_DIRECTORY)
+	return info, is_dir, own_attributes
 
 
 def _scan(folder, follow, check):

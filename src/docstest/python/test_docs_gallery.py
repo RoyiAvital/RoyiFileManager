@@ -399,3 +399,51 @@ for output in screenshots._source_outputs(args.output_dir, capture):
 					str(SCRIPT.parent), str(settings.parent / 'output'), capture], cwd=ROOT, env=environment,
 					capture_output=True, text=True, timeout=60)
 				self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+	def test_entry_badges_and_pane_history_captures_render_real_state(self):
+		script = '''
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import generate_docs_screenshots as screenshots
+from fman.impl.application_context import get_application_context
+from fman.impl.quicksearch import Quicksearch
+from fman.impl.widgets import MainWindow
+from PyQt5.QtGui import QScreen
+
+screenshots.WORK_DIR = Path(os.environ['ROYIFILEMANAGER_USER_SETTINGS']).parent.parent
+capture = sys.argv[3]
+context = get_application_context()
+captured = []
+original_window, original_dialog = MainWindow.grab, Quicksearch.grab
+def grab_window(window):
+	pane = context.window.get_panes()[0]
+	if capture == 'entry-badges':
+		assert pane._widget._location_bar.text() == 'Entry badges sample'
+		assert window._status_bar_text.text() == 'Junction \\u2192 C:\\\\Windows\\\\Web\\\\Wallpaper'
+	captured.append('window')
+	return original_window(window)
+def grab_dialog(dialog):
+	assert len(dialog._curr_items) >= 4
+	assert dialog._curr_items[0].hint == 'Current'
+	assert dialog._items.currentIndex().row() == 1
+	captured.append('dialog')
+	return original_dialog(dialog)
+args = screenshots._parse_args(['--_source-child', '--_capture', capture, '--output-dir', sys.argv[2]])
+with patch.object(MainWindow, 'grab', grab_window), patch.object(Quicksearch, 'grab', grab_dialog), \\
+		patch.object(QScreen, 'grabWindow', side_effect=AssertionError('Desktop capture forbidden')):
+	assert screenshots._capture_source_child(args) == 0
+assert captured == (['window'] if capture == 'entry-badges' else ['window', 'dialog']), (capture, captured)
+screenshots._validate_image(screenshots._source_outputs(args.output_dir, capture)[0])
+'''
+		for capture in ('entry-badges', 'pane-history'):
+				with self.subTest(capture=capture), resolved_temporary_directory() as directory, \
+						patch.object(screenshots, 'WORK_DIR', Path(directory)):
+					settings = screenshots._prepare_settings('source-' + capture, initialize=False)
+					environment = screenshots._source_environment(settings)
+					environment['QT_QPA_PLATFORM'] = 'windows'
+					result = subprocess.run([sys.executable, '-B', '-X', 'faulthandler', '-c', dedent(script.expandtabs(4)),
+						str(SCRIPT.parent), str(settings.parent / 'output'), capture], cwd=ROOT, env=environment,
+						capture_output=True, text=True, timeout=60)
+					self.assertEqual(0, result.returncode, result.stdout + result.stderr)

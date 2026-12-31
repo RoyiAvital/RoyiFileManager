@@ -28,7 +28,7 @@ Most preferences save automatically as you use the application:
 Close {{ app_name }} before editing configuration files by hand.
 
 Application settings (text editor and viewer, comparators, terminal, Explorer,
-archive handlers, QuickView table limit, live refresh) live in:
+archive handlers, QuickView table limit, live refresh, entry badges) live in:
 
 ```text
 UserSettings\AppSettings.yaml
@@ -126,6 +126,7 @@ are on their page.
 | `CalculateFileHash.yaml` | `auto_copy`               | `false`    | Copy a completed current result automatically.                         |
 | `CalculateFileHash.yaml` | `chunk_size_mib`          | 4          | Read chunk size. Values are clamped to 1–64 MiB.                       |
 | `QuickView.yaml`         | `image_mode`              | `fit`      | Use `fit` or `actual_size`.                                            |
+| `AppSettings.yaml`       | `distinct_entry_badges`   | `true`     | Distinct symlink/junction indicators (`false` shares one arrow).       |
 
 ### QuickView Table Limit
 

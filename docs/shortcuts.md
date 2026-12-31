@@ -47,6 +47,7 @@ Open the Command Center with ++ctrl+shift+p++ to see every command.
 | ++backspace++ or ++alt+up++    | Go up                                    |
 | ++alt+left++ / ++alt+right++   | Back / forward                           |
 | ++ctrl+p++                     | Go to a location                         |
+| ++ctrl+alt+p++                 | Show pane history (chronological)        |
 | ++ctrl+backslash++             | Go to root of current drive              |
 | ++alt+f1++ / ++alt+f2++        | Choose a drive for the left / right pane |
 | ++ctrl+left++ / ++ctrl+right++ | Open in left / right pane                |

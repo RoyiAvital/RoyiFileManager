@@ -110,6 +110,45 @@ Folders open at the target; files are highlighted in their parent folder.
 Missing paths, link cycles, access errors and unsupported Windows namespace targets
 are reported without navigation.
 
+## Pane History
+
+Press ++ctrl+alt+p++ (or run **Show pane history** / **Recent locations**) to list
+the active pane's visited locations in reverse chronological order, newest first.
+
+The current location sits at the top marked **Current**, and the previous location
+is highlighted by default: press ++ctrl+alt+p++ then ++enter++ to jump straight back
+to your last location. Type to filter while keeping chronological order.
+
+Each pane keeps its own history across Back/Forward branches and saves it in
+`Session.json` when you exit.
+
+<figure class="product-shot" markdown>
+  ![{{ app_name }} Pane History dialog](assets/royifilemanager-pane-history.png)
+</figure>
+
+## Entry Badges and Link Targets
+
+Special Windows filesystem entries show a clean trailing indicator at the right
+edge of the Name column (matching VS Code Explorer), leaving file icons untouched
+without adding a column or changing displayed file names:
+
+| Entry Kind                    | Indicator                                    |
+| ----------------------------- | -------------------------------------------- |
+| Symbolic link (file / folder) | Diagonal link arrow (`↗`)                    |
+| Directory junction            | Opposing double arrow (`⇄`)                  |
+| Broken / dangling link        | Cross (`✕`)                                  |
+| Cloud-only placeholder        | Cloud silhouette (`☁`, never hydrated)       |
+| Local sparse file             | Dotted hollow square (`⬚`)                   |
+
+When the cursor rests on a symbolic link or directory junction, the status bar
+displays its kind and target path (for example `Junction → C:\Windows\Web\Wallpaper`).
+Set `distinct_entry_badges: false` in `AppSettings.yaml` to use one shared link
+arrow for both symbolic links and junctions.
+
+<figure class="product-shot" markdown>
+  ![{{ app_name }} pane showing junction, broken link and sparse file badges with target in status bar](assets/royifilemanager-entry-badges.png)
+</figure>
+
 ## Filter a Pane
 
 Start typing while a pane has focus.

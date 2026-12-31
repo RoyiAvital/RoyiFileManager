@@ -59,6 +59,7 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		self._snapshot_refreshes = LatestJobs()
 		self._snapshot_views = LatestJobs(cooperative=True)
 		self._snapshot_icons = None
+		self._snapshot_badges = None
 		self._snapshot_ready.connect(self._finish_snapshot_navigation, Qt.QueuedConnection)
 		self._location_gone.connect(self._leave, Qt.QueuedConnection)
 		self.destroyed.connect(self._snapshot_scans.close)
@@ -292,13 +293,19 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		if old_model:
 			old_model.shutdown()
 			self._disconnect_signals(old_model)
+		from fman.impl.model.entry_badges import EntryBadgeProber
 		from fman.impl.model.listing import ListingModel
 		from fman.impl.model.listing_icons import ListingIcons
 		if self._snapshot_icons is None:
 			self._snapshot_icons = ListingIcons(self)
+		if self._snapshot_badges is None:
+			self._snapshot_badges = EntryBadgeProber(self)
+		else:
+			self._snapshot_badges.invalidate()
 		new_model = ListingModel(self._fs, url, columns, scanner,
 			self._snapshot_refreshes, self._snapshot_views, sort_col_index,
-			ascending, self._filters, listing, self._snapshot_icons, observation)
+			ascending, self._filters, listing, self._snapshot_icons, observation,
+			self._snapshot_badges)
 		if request:
 			request.started = True
 			new_model._navigation_request = request
@@ -373,6 +380,8 @@ class SortedFileSystemModel(QIdentityProxyModel):
 		self._snapshot_views.close()
 		if self._snapshot_icons is not None:
 			self._snapshot_icons.close()
+		if self._snapshot_badges is not None:
+			self._snapshot_badges.close()
 		self.sourceModel().shutdown()
 		self._fs.journal.unsubscribe(self._on_record)
 	def setSourceModel(self, model):

@@ -7,6 +7,9 @@ import sys
 
 from fman.impl.journal import ALL
 from fman.impl.model.drag_and_drop import DragAndDrop
+from fman.impl.model.entry_badges import (
+	BADGE_NONE, ENTRY_BADGE_ROLE, NEEDS_PROBE, classify_attributes
+)
 from fman.impl.model.file_watcher import FileWatcher
 from fman.impl.status_bar import StatusEntries
 from fman.impl.util import Event
@@ -348,7 +351,8 @@ class ListingModel(DragAndDrop):
 	_invalidate = pyqtSignal()
 
 	def __init__(self, fs, location, columns, scanner, scan_jobs, view_jobs,
-		sort_column=0, ascending=True, filters=None, listing=None, icons=None, observation=None):
+		sort_column=0, ascending=True, filters=None, listing=None, icons=None,
+		observation=None, badges=None):
 		super().__init__()
 		self._fs, self._location, self._columns = fs, location, columns
 		self._scanner = scanner
@@ -365,6 +369,9 @@ class ListingModel(DragAndDrop):
 		self._icons = icons
 		if icons is not None:
 			icons.changed.connect(self._icons_changed)
+		self._badges = badges
+		if badges is not None:
+			badges.changed.connect(self._badges_changed)
 		self._scan_jobs, self._view_jobs = scan_jobs, view_jobs
 		self._sort_column, self._sort_ascending = sort_column, ascending
 		self._filters = list(filters or ())
@@ -375,6 +382,7 @@ class ListingModel(DragAndDrop):
 		self._last_projection = None
 		self._text_cache = OrderedDict()
 		self._icon_cells = OrderedDict()
+		self._badge_cells = OrderedDict()
 		self._order_cache = None
 		self._pending_columns = None
 		self._columns_callback = None
@@ -525,6 +533,9 @@ class ListingModel(DragAndDrop):
 				result, sequence, checked = result
 				if result is not None:
 					self._successful_scan_revision = revision
+					badges = getattr(self, '_badges', None)
+					if badges is not None:
+						badges.invalidate()
 			if error is None:
 				if result is None:
 					error = OSError('Snapshot enumeration is no longer supported for this folder')
@@ -589,6 +600,7 @@ class ListingModel(DragAndDrop):
 			self._order_cache = result.listing, result.column, result.ascending, result.order
 		self._text_cache.clear()
 		self._icon_cells.clear()
+		self._badge_cells.clear()
 		self.endResetModel()
 		self.committed.emit(result)
 		columns_callback, self._columns_callback = self._columns_callback, None
@@ -615,8 +627,10 @@ class ListingModel(DragAndDrop):
 		self.about_to_commit.emit()
 		self._text_cache.clear()
 		if self._visible:
+			roles = [Qt.DisplayRole, ENTRY_BADGE_ROLE] if self._badge_cells else [Qt.DisplayRole]
+			self._badge_cells.clear()
 			self.dataChanged.emit(self.index(0, 0),
-				self.index(len(self._visible) - 1, len(self._columns) - 1), [Qt.DisplayRole])
+				self.index(len(self._visible) - 1, len(self._columns) - 1), roles)
 		self.committed.emit(result)
 		self.sort_order_changed.emit(result.column,
 			Qt.AscendingOrder if result.ascending else Qt.DescendingOrder)
@@ -657,12 +671,31 @@ class ListingModel(DragAndDrop):
 				return self._icons.icon(self._displayed, entry, key=key)
 			from PyQt5.QtGui import QIcon
 			return QIcon()
+		if role == ENTRY_BADGE_ROLE and index.column() == 0:
+			entry = self._visible[index.row()]
+			kind = classify_attributes(self._displayed.attributes_at(entry))
+			if kind != NEEDS_PROBE:
+				return kind
+			if self._badges is None:
+				return BADGE_NONE
+			path = self._badges.probe_path(self._displayed, entry)
+			if path is None:
+				return BADGE_NONE
+			self._badge_cells[index.row()] = path
+			if len(self._badge_cells) > 512:
+				self._badge_cells.popitem(last=False)
+			return self._badges.badge(self._displayed, entry, path=path)
 		return None
 	def _icons_changed(self, key):
 		if not self._shutdown:
 			for row, requested in tuple(self._icon_cells.items()):
 				if requested == key:
 					self.dataChanged.emit(self.index(row, 0), self.index(row, 0), [Qt.DecorationRole])
+	def _badges_changed(self, generation, path):
+		if not self._shutdown and self._badges is not None and generation == self._badges.generation:
+			for row, requested in tuple(self._badge_cells.items()):
+				if requested == path:
+					self.dataChanged.emit(self.index(row, 0), self.index(row, 0), [ENTRY_BADGE_ROLE])
 	def headerData(self, section, orientation, role=Qt.DisplayRole):
 		if orientation == Qt.Horizontal and role == Qt.DisplayRole:
 			return self._columns[section].display_name
@@ -770,6 +803,8 @@ class ListingModel(DragAndDrop):
 		self._shutdown = True
 		if self._icons is not None:
 			self._icons.changed.disconnect(self._icons_changed)
+		if self._badges is not None:
+			self._badges.changed.disconnect(self._badges_changed)
 		self._scan_jobs.cancel()
 		self._view_jobs.cancel()
 		if self._navigation_request:

@@ -33,6 +33,9 @@ class FileListView(
 		self._init_vertical_header()
 		self._delegate = FileListItemDelegate()
 		self.add_delegate(self._delegate)
+		from fman.impl.view.entry_badge_delegate import EntryBadgeDelegate
+		self._entry_badges = self.column_delegate(EntryBadgeDelegate)
+		self.setItemDelegateForColumn(0, self._entry_badges)
 		from fman.impl.view.match_highlights import MatchHighlights
 		self._highlights = self.column_delegate(MatchHighlights)
 		self._highlighted_column = None
@@ -349,7 +352,10 @@ class FileListView(
 			column = names.index(TEXT_COLUMN) if TEXT_COLUMN in names else None
 		if column != self._highlighted_column:
 			if self._highlighted_column is not None:
-				self.setItemDelegateForColumn(self._highlighted_column, None)
+				self.setItemDelegateForColumn(
+					self._highlighted_column,
+					self._entry_badges if self._highlighted_column == 0 else None
+				)
 			if column is not None:
 				self.setItemDelegateForColumn(column, self._highlights)
 			self._highlighted_column = column
@@ -428,8 +434,11 @@ class FileListItemDelegate(QStyledItemDelegate):
 			# Mimic super implementation.
 			return False
 		if event.type() == QEvent.ToolTip:
+			from fman.impl.model.entry_badges import BADGE_SLOT, ENTRY_BADGE_ROLE
 			text_width = self.sizeHint(view.viewOptions(), index).width()
 			column_width = view.columnWidth(index.column())
+			if index.column() == 0 and index.data(ENTRY_BADGE_ROLE):
+				column_width -= BADGE_SLOT
 			if text_width > column_width:
 				# Show the tooltip.
 				tooltip_text = index.data(ToolTipRole)

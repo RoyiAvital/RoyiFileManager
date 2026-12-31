@@ -114,6 +114,21 @@ namespaces are refused. `.lnk` shortcuts and hard-link aliases are outside its s
 Both navigation commands reuse Open Directory: folders open; files are highlighted
 in their parent folder. No default shortcut or new context-menu entry is added.
 
+**Show pane history** (alias **Recent locations**, `Ctrl+Alt+P`) lists the active
+pane's visited locations in reverse chronological order inside QuickSearch, with
+the previous location preselected. Each pane maintains up to 100 deduplicated entries
+in memory during navigation (zero disk I/O) and persists them in `Session.json` on exit.
+
+### Entry Badges and Link Targets
+
+The Name column paints a clean trailing indicator at the right edge of rows for
+symbolic links, directory junctions, broken links, cloud-only placeholders
+(OneDrive/offline recall attributes) and local sparse files, leaving file icons
+clean without adding a column, mutating display names or hydrating cloud files.
+Set `distinct_entry_badges: false` in `AppSettings.yaml` to draw the same curved
+link arrow for symbolic links and junctions. Resting the cursor on a symbolic link
+or junction shows its kind and target path in the status bar.
+
 **Bookmarks**, **Extract archive** and **Preview** are additional Command Center
 aliases for Favorites, Unpack archive and Toggle QuickView.
 

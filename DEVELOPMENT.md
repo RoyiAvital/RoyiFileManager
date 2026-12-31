@@ -293,7 +293,7 @@ Exact executed configurations and remaining gates are recorded in the
 [generate_docs_screenshots.py](src/misc/generate_docs_screenshots.py) creates
 repeatable documentation screenshots using only public locations under `C:\`
 and `C:\Windows`. Source mode captures the main window, Command Center,
-Find a Location, pane filtering, image and Python QuickView, recursive fuzzy find, Everything, Search Files,
+Find a Location, Pane History, Entry Badges, pane filtering, image and Python QuickView, recursive fuzzy find, Everything, Search Files,
 Find Files, the Search Strip, Favorites, directory sizes, File Hash, Checksum Files, the process pane,
 Batch File Renamer, Edit attributes and the
 Pack prompt. Command Center and Find a Location include the full application.

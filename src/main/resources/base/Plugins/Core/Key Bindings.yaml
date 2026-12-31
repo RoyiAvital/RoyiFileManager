@@ -11,6 +11,7 @@
 - {keys: [Ctrl+Left], command: open_in_left_pane}
 - {keys: [Ctrl+U], command: swap_panes}
 - {keys: [Ctrl+P], command: go_to}
+- {keys: [Ctrl+Alt+P], command: show_pane_history}
 - {keys: [Ctrl+Shift+P], command: command_palette}
 - {keys: [Alt+Left], command: go_back}
 - {keys: [Alt+Right], command: go_forward}

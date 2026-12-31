@@ -12978,6 +12978,397 @@ class SearchStripIT(QtIT):
 		self.assertEqual([250, 80], self.run_in_app(lambda: [view.columnWidth(index) for index in range(2)]))
 
 
+class EntryBadgesIT(QtIT):
+	def _wait_in_app(self, predicate, message, timeout=5.0):
+		from time import monotonic, sleep
+		deadline = monotonic() + timeout
+		while monotonic() < deadline:
+			QApplication.processEvents()
+			if predicate():
+				return
+			sleep(0.01)
+		self.fail(message)
+
+	def test_distinct_and_unified_trailing_badges_isolated_prober_and_sparse_icons(self):
+		from fman.impl.model.entry_badges import (
+			BADGE_BROKEN_LINK, BADGE_CLOUD, BADGE_JUNCTION, BADGE_NONE,
+			BADGE_SPARSE, BADGE_SYMLINK, EntryBadgeProber,
+			FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT,
+			FILE_ATTRIBUTE_SPARSE_FILE, paint_cell_badge
+		)
+		from fman.impl.model.listing_icons import ListingIcons
+		from fman.listing import Listing
+		from PyQt5.QtCore import QRect
+		from PyQt5.QtGui import QImage, QPainter
+		from threading import Event
+		def render_badge(badge, distinct=True):
+			image = QImage(22, 20, QImage.Format_ARGB32)
+			image.fill(Qt.black)
+			painter = QPainter(image)
+			try:
+				paint_cell_badge(painter, QRect(0, 0, 22, 20), badge, distinct=distinct)
+			finally:
+				painter.end()
+			return image.bits().asstring(image.byteCount())
+		def check():
+			blank = render_badge(BADGE_NONE)
+			rendered = {
+				badge: render_badge(badge, distinct=True)
+				for badge in (BADGE_SYMLINK, BADGE_JUNCTION, BADGE_BROKEN_LINK, BADGE_CLOUD, BADGE_SPARSE)
+			}
+			self.assertEqual(5, len(set(rendered.values())))
+			for pixels in rendered.values():
+				self.assertNotEqual(blank, pixels)
+			self.assertEqual(
+				rendered[BADGE_SYMLINK],
+				render_badge(BADGE_JUNCTION, distinct=False)
+			)
+			# Separate prober lane: a blocked link probe must NOT block ListingIcons.
+			probe_entered, probe_release = Event(), Event()
+			icon_calls = []
+			def stub_loader(path, attrs, generic):
+				icon_calls.append((path, attrs, generic))
+				return bytes(32 * 32 * 4)
+			def blocking_probe(path, attrs):
+				probe_entered.set()
+				probe_release.wait(5)
+				return BADGE_JUNCTION
+			icons = ListingIcons(loader=stub_loader)
+			prober = EntryBadgeProber(probe=blocking_probe)
+			icons_done, probes_done = [], []
+			icons.changed.connect(icons_done.append)
+			prober.changed.connect(lambda gen, path: probes_done.append((gen, path)))
+			try:
+				listing = Listing.create(
+					'file://C:/Demo',
+					('cloud.docx', 'sparse.exe', 'junc'),
+					is_dir=(False, False, True),
+					attributes=(
+						FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+						FILE_ATTRIBUTE_SPARSE_FILE,
+						FILE_ATTRIBUTE_REPARSE_POINT | 0x10
+					)
+				)
+				self.assertEqual(BADGE_CLOUD, prober.badge(listing, 0))
+				self.assertEqual(BADGE_SPARSE, prober.badge(listing, 1))
+				self.assertEqual(BADGE_NONE, prober.badge(listing, 2))
+				self.assertTrue(probe_entered.wait(5))
+				# Cloud placeholder never touches Shell; local sparse .exe DOES load its own individual icon.
+				self.assertIs(icons._file, icons.icon(listing, 0))
+				sparse_key = icons.key(listing, 1)
+				icons.icon(listing, 1, key=sparse_key)
+				self._wait_in_app(lambda: sparse_key in icons_done, 'Blocked link probe stalled ListingIcons!')
+				self.assertEqual([('C:\\Demo\\sparse.exe', FILE_ATTRIBUTE_SPARSE_FILE, False)], icon_calls)
+				# Invalidating while probe is in flight drops the stale result.
+				old_gen = prober.generation
+				prober.invalidate()
+				probe_release.set()
+				QApplication.processEvents()
+				self.assertFalse(any(gen == old_gen for gen, _ in probes_done))
+			finally:
+				probe_release.set()
+				icons.close()
+				prober.close()
+		self.run_in_app(check)
+
+	def test_refresh_revalidates_junction_badge_and_delegate_size_hint_and_marked_color(self):
+		import _winapi
+		from pathlib import Path
+		from tempfile import TemporaryDirectory
+		from fman.impl.model.entry_badges import (
+			BADGE_BROKEN_LINK, BADGE_JUNCTION, BADGE_SLOT, ENTRY_BADGE_ROLE
+		)
+		from fman.impl.widgets import MainWindow
+		from fman.impl.plugins.mother_fs import MotherFileSystem
+		from fman.impl.plugins.builtin import NullColumn, NullFileSystem
+		from fman.impl.plugins.plugin import FileSystemWrapper
+		from fman.url import as_url
+		from core.fs.local import LocalFileSystem
+		from core import Name, Size, Modified
+		from PyQt5.QtWidgets import QStyle, QStyleOptionViewItem
+		from unittest.mock import Mock
+		with TemporaryDirectory() as directory:
+			root = Path(directory).resolve(strict=True)
+			folder = root / 'Shown'
+			target = root / 'ExternalTarget'
+			folder.mkdir()
+			target.mkdir()
+			(folder / 'plain.txt').write_text('hello', encoding='utf-8')
+			junction = folder / 'LinkFolder'
+			_winapi.CreateJunction(str(target), str(junction))
+			fs = MotherFileSystem()
+			errors = Mock()
+			for backend in (NullFileSystem(), LocalFileSystem()):
+				fs.add_child(backend.scheme, FileSystemWrapper(backend, fs, errors))
+			for col in (Name(), Size(), Modified(), NullColumn()):
+				fs.register_column(col.get_qualified_name(), col)
+			def check():
+				app = QApplication.instance()
+				prev_ss = app.styleSheet()
+				app.setStyleSheet(
+					'QTableView::item:has-children { color: white; background: transparent; }\n'
+					'QTableView::item:selected { color: #f92672; background-color: #272822; }'
+				)
+				window = MainWindow(app, Mock(), Mock(), fs, NullFileSystem.scheme)
+				controller = Mock(handle_shortcut=Mock(return_value=False),
+					handle_nonexistent_shortcut=Mock(return_value=False))
+				window.set_controller(controller)
+				pane = window.add_pane()
+				try:
+					window.show()
+					pane.set_location(as_url(str(folder)))
+					self._wait_in_app(
+						lambda: pane.get_location() == as_url(str(folder)) and pane._model.rowCount() == 2,
+						'Folder did not load'
+					)
+					def badge_for(name):
+						m = pane._model
+						for row in range(m.rowCount()):
+							idx = m.index(row, 0)
+							if m.data(idx) == name:
+								return m.data(idx, ENTRY_BADGE_ROLE), idx
+						return None, None
+					self._wait_in_app(lambda: badge_for('LinkFolder')[0] == BADGE_JUNCTION, 'Initial junction badge')
+					# Delegate sizeHint reserves BADGE_SLOT for badged rows and marked rows tint pink (#f92672).
+					_, link_idx = badge_for('LinkFolder')
+					view = pane._file_view
+					delegate = view._entry_badges
+					opt = view.viewOptions()
+					base_w = super(type(delegate), delegate).sizeHint(opt, link_idx).width()
+					self.assertEqual(base_w + BADGE_SLOT, delegate.sizeHint(opt, link_idx).width())
+					sel_opt = QStyleOptionViewItem(opt)
+					sel_opt.widget = view
+					sel_opt.state |= QStyle.State_Children | QStyle.State_Selected
+					self.assertEqual('#f92672', delegate._text_color(sel_opt, True).name())
+					# Delete target outside shown folder and reload (unchanged listing!) -> badge becomes broken.
+					target.rmdir()
+					pane.reload()
+					self._wait_in_app(lambda: badge_for('LinkFolder')[0] == BADGE_BROKEN_LINK, 'Refresh did not detect broken junction')
+					# Recreate target and reload -> badge returns to junction.
+					target.mkdir()
+					pane.reload()
+					self._wait_in_app(lambda: badge_for('LinkFolder')[0] == BADGE_JUNCTION, 'Refresh did not detect restored junction')
+				finally:
+					window.close()
+					window.deleteLater()
+					app.setStyleSheet(prev_ss)
+			self.run_in_app(check)
+
+	def test_status_bar_ownership_immediate_clear_elision_and_nonblocking_close(self):
+		import _winapi
+		from pathlib import Path
+		from tempfile import TemporaryDirectory
+		from threading import Event
+		from time import monotonic
+		from fman.impl.widgets import MainWindow
+		from fman.impl.plugins.mother_fs import MotherFileSystem
+		from fman.impl.plugins.builtin import NullColumn, NullFileSystem
+		from fman.impl.plugins.plugin import FileSystemWrapper
+		from fman.url import as_url
+		from core.fs.local import LocalFileSystem
+		from core import Name, Size, Modified
+		from unittest.mock import Mock, patch
+		with TemporaryDirectory() as directory:
+			root = Path(directory).resolve(strict=True)
+			target_a = root / 'RealTargetA'
+			target_b = root / ('LongTargetFolder_' + 'x' * 160)
+			target_a.mkdir()
+			target_b.mkdir()
+			(root / 'plain.txt').write_text('hello', encoding='utf-8')
+			junc_a = root / 'LinkA'
+			junc_b = root / 'LinkB'
+			_winapi.CreateJunction(str(target_a), str(junc_a))
+			_winapi.CreateJunction(str(target_b), str(junc_b))
+			fs = MotherFileSystem()
+			errors = Mock()
+			for backend in (NullFileSystem(), LocalFileSystem()):
+				fs.add_child(backend.scheme, FileSystemWrapper(backend, fs, errors))
+			for col in (Name(), Size(), Modified(), NullColumn()):
+				fs.register_column(col.get_qualified_name(), col)
+			def check():
+				window = MainWindow(QApplication.instance(), Mock(), Mock(), fs, NullFileSystem.scheme)
+				controller = Mock(handle_shortcut=Mock(return_value=False),
+					handle_nonexistent_shortcut=Mock(return_value=False))
+				window.set_controller(controller)
+				window.resize(960, 600)
+				pane = window.add_pane()
+				try:
+					window.show()
+					pane.set_location(as_url(str(root)))
+					self._wait_in_app(
+						lambda: pane.get_location() == as_url(str(root)) and pane._model.rowCount() == 5,
+						'Folder did not load'
+					)
+					pane.place_cursor_at(as_url(str(junc_a)))
+					expected_a = 'Junction \u2192 ' + str(target_a)
+					self._wait_in_app(lambda: window._status_bar_text.text() == expected_a, 'LinkA target missing')
+					self.assertEqual(Qt.PlainText, window._status_bar_text.textFormat())
+					self.assertEqual(expected_a, window._status_bar_text.toolTip())
+					# Moving from A to a blocked B clears A immediately, and untimed messages are not overwritten.
+					entered, release = Event(), Event()
+					real_read = __import__('fman.impl.widgets', fromlist=['read_link_target']).read_link_target
+					def slow_read(path):
+						if path.endswith('LinkB'):
+							entered.set()
+							release.wait(5)
+						return real_read(path)
+					with patch('fman.impl.widgets.read_link_target', side_effect=slow_read):
+						pane.place_cursor_at(as_url(str(junc_b)))
+						self.assertEqual('Ready.', window._status_bar_text.text())
+						self.assertEqual('', window._status_bar_text.toolTip())
+						self._wait_in_app(lambda: entered.is_set(), 'Slow read did not start')
+						# Untimed command message while read is pending must survive completion.
+						window.show_status_message('Indexing files...')
+						release.set()
+						self._wait_in_app(lambda: not window._link_target_jobs._active, 'Slow read did not finish')
+						QApplication.processEvents()
+						self.assertEqual('Indexing files...', window._status_bar_text.text())
+					# Long target is elided to fit while tooltip retains full text.
+					window.clear_status_message()
+					pane.place_cursor_at(as_url(str(junc_b)))
+					expected_b = 'Junction \u2192 ' + str(target_b)
+					self._wait_in_app(lambda: window._status_bar_text.toolTip() == expected_b, 'LinkB target missing')
+					# Narrow the window so elision kicks in.
+					window.resize(960, 600)
+					QApplication.processEvents()
+					self.assertLessEqual(
+						window._status_bar_text.fontMetrics().horizontalAdvance(window._status_bar_text.text()),
+						window._status_bar_text.contentsRect().width() + 2
+					)
+					# Filter Bar takes ownership and link target does not overwrite it.
+					pane.set_filter_text('Link')
+					self._wait_in_app(lambda: window._status_bar_text.text().startswith('Filter "Link"'), 'Filter status missing')
+					pane.place_cursor_at(as_url(str(junc_a)))
+					QApplication.processEvents()
+					self.assertTrue(window._status_bar_text.text().startswith('Filter "Link"'))
+					pane.set_filter_text('')
+					# Closing while a read is blocked returns immediately (daemon LatestJobs, never hangs exit).
+					entered2, release2 = Event(), Event()
+					def stuck_read(path):
+						entered2.set()
+						release2.wait(10)
+						return 'Junction \u2192 late'
+					with patch('fman.impl.widgets.read_link_target', side_effect=stuck_read):
+						pane.place_cursor_at(as_url(str(junc_a)))
+						self._wait_in_app(lambda: entered2.is_set(), 'Stuck read did not start')
+						t0 = monotonic()
+						window.close()
+						self.assertLess(monotonic() - t0, 1.0)
+					release2.set()
+				finally:
+					window.close()
+					window.deleteLater()
+			self.run_in_app(check)
+
+
+class PaneHistoryIT(QtIT):
+	def _wait_in_app(self, predicate, message, timeout=5.0):
+		from time import monotonic, sleep
+		deadline = monotonic() + timeout
+		while monotonic() < deadline:
+			QApplication.processEvents()
+			if predicate():
+				return
+			sleep(0.01)
+		self.fail(message)
+
+	def test_per_pane_sync_recording_restored_search_dedup_and_exit_persistence(self):
+		from pathlib import Path
+		from tempfile import TemporaryDirectory
+		from fman import DirectoryPane
+		from fman.impl import views
+		from fman.impl.session import SessionManager
+		from fman.impl.util.settings import Settings
+		from fman.impl.widgets import MainWindow
+		from fman.impl.plugins.mother_fs import MotherFileSystem
+		from fman.impl.plugins.builtin import NullColumn, NullFileSystem
+		from fman.impl.plugins.plugin import FileSystemWrapper
+		from fman.url import as_url
+		from core.commands import HistoryListener, ShowPaneHistory
+		from core.fs.local import LocalFileSystem
+		from core import Name, Size, Modified
+		from unittest.mock import Mock, patch
+		with TemporaryDirectory() as directory:
+			root = Path(directory).resolve(strict=True)
+			dirs = [root / name for name in ('A', 'B', 'C', 'D')]
+			for d in dirs:
+				d.mkdir()
+				(d / 'sample.txt').write_text('x', encoding='utf-8')
+			session_path = root / 'Session.json'
+			fs = MotherFileSystem()
+			errors = Mock()
+			for backend in (NullFileSystem(), LocalFileSystem()):
+				fs.add_child(backend.scheme, FileSystemWrapper(backend, fs, errors))
+			for col in (Name(), Size(), Modified(), NullColumn()):
+				fs.register_column(col.get_qualified_name(), col)
+			def check():
+				window = MainWindow(QApplication.instance(), Mock(), Mock(), fs, NullFileSystem.scheme)
+				controller = Mock()
+				window.set_controller(controller)
+				left_w, right_w = window.add_pane(), window.add_pane()
+				left_pane = DirectoryPane(Mock(), left_w, Mock())
+				right_pane = DirectoryPane(Mock(), right_w, Mock())
+				left_hist = HistoryListener(left_pane)
+				right_hist = HistoryListener(right_pane)
+				try:
+					# Real pane navigations record synchronously on Qt (without relying on async listener worker).
+					for w, d in ((left_w, dirs[0]), (left_w, dirs[1]), (right_w, dirs[2]), (right_w, dirs[3])):
+						url = as_url(str(d))
+						w.set_location(url)
+						self._wait_in_app(
+							lambda w=w, u=url: w.get_location() == u and w._model.rowCount() == 1
+							and w._model.sourceModel()._callback is None,
+							f'{d.name} did not commit'
+						)
+					self.assertFalse(session_path.exists())
+					self.assertEqual(
+						(as_url(str(dirs[1])), as_url(str(dirs[0]))),
+						left_hist.get_recent()
+					)
+					self.assertEqual(
+						(as_url(str(dirs[3])), as_url(str(dirs[2]))),
+						right_hist.get_recent()
+					)
+					# Persist only on close.
+					manager = SessionManager(Settings(session_path), fs, Mock(), 'test')
+					manager.on_close(window)
+					self.assertTrue(session_path.exists())
+					reloaded = Settings(session_path)
+					saved_panes = reloaded.get('panes', [])
+					self.assertEqual([as_url(str(dirs[1])), as_url(str(dirs[0]))], saved_panes[0]['history'])
+					self.assertEqual([as_url(str(dirs[3])), as_url(str(dirs[2]))], saved_panes[1]['history'])
+					# Restoring a search:// address + folder deduplicates against live view://N so Enter returns to folder.
+					fresh_w = window.add_pane()
+					fresh_pane = DirectoryPane(Mock(), fresh_w, Mock())
+					fresh_hist = HistoryListener(fresh_pane)
+					saved_addr = 'search://%s > fd *.txt' % dirs[0]
+					fresh_w.set_restored_history([saved_addr, as_url(str(dirs[0]))])
+					with patch.object(views, 'is_pending', return_value=False), \
+							patch.object(views, 'address_of', side_effect=lambda u: saved_addr if u == 'view://1' else None):
+						fresh_hist._history.record_recent('view://1')
+						self.assertEqual(('view://1', as_url(str(dirs[0]))), fresh_hist.get_recent())
+						picked = {}
+						def fake_qs(get_items, item=0):
+							picked['item'] = item
+							picked['items'] = list(get_items(''))
+							return ('', picked['items'][item].value)
+						with patch.object(fresh_pane, 'get_path', return_value='view://1'), \
+								patch.object(fresh_pane, 'run_command') as run_cmd, \
+								patch('core.commands.show_quicksearch', side_effect=fake_qs):
+							ShowPaneHistory(fresh_pane)()
+						self.assertEqual(1, picked['item'])
+						self.assertEqual(['view://1', as_url(str(dirs[0]))], [e.value for e in picked['items']])
+						run_cmd.assert_called_once_with('open_directory', {'url': as_url(str(dirs[0]))})
+				finally:
+					HistoryListener.INSTANCES.pop(left_pane, None)
+					HistoryListener.INSTANCES.pop(right_pane, None)
+					if 'fresh_pane' in locals():
+						HistoryListener.INSTANCES.pop(fresh_pane, None)
+					window.close()
+					window.deleteLater()
+			self.run_in_app(check)
+
+
 def setUpModule():
 	_QtApp.start()
 

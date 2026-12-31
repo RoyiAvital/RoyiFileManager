@@ -53,7 +53,7 @@ SOURCE_CAPTURES = (
 	'checksum-files', 'process-pane', 'find-blocking-processes', 'pack-archive', 'unpack-to',
 	'quick-table', 'quick-board', 'batch-renamer',
 	'edit-attributes', 'robocopy',
-	'selection', 'duplicate-file', 'free-space'
+	'selection', 'duplicate-file', 'free-space', 'entry-badges', 'pane-history'
 )
 QUICK_BOARD_SAMPLE = dict(text='Archive_', title='Compose a file-name prefix',
 	summary='3 captured names; preview only')
@@ -190,7 +190,7 @@ RIGHT_PANE_CAPTURES = (
 	'context-menu', 'filter-pane', 'search-files', 'find-files', 'file-hash',
 	'process-pane', 'pack-archive', 'quick-table'
 )
-DIALOG_CAPTURES = ('overview', 'go-to', 'fuzzy-find', 'pack-archive', 'unpack-to', 'robocopy', 'duplicate-file')
+DIALOG_CAPTURES = ('overview', 'go-to', 'pane-history', 'fuzzy-find', 'pack-archive', 'unpack-to', 'robocopy', 'duplicate-file')
 EVERYTHING_QUERIES = (
 	'ext:jpg;png size:>100kb !img0',
 	'path:Fonts\\ <consola|segoe> ext:ttf !*b.ttf',
@@ -337,6 +337,23 @@ def _seed_settings(settings, capture):
 			'folders': [str(windows / 'Web'), str(windows / 'Fonts')],
 			'instance': f'RoyiFileManagerDocs_{os.getpid()}',
 		}}
+	elif capture == 'pane-history':
+		session = settings / 'Local' / 'Session.json'
+		data = json.loads(session.read_text(encoding='utf-8'))
+		data['panes'] = [
+			{
+				'location': _file_url(windows / 'Web'),
+				'history': [
+					_file_url(windows / 'Web'),
+					_file_url(windows / 'Fonts'),
+					_file_url(windows / 'System32'),
+					_file_url(windows / 'Cursors'),
+				],
+			},
+			{'location': _file_url(windows)},
+		]
+		session.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+		return
 	else:
 		return
 	directory = settings / 'Plugins' / 'User' / 'Settings'
@@ -396,6 +413,41 @@ def _source_capture_paths(capture):
 		for name in ('report.txt', 'report Copy 1.txt'):
 			(folder / name).write_text('Documentation sample: ' + name + '\n', encoding='utf-8')
 		return folder, windows
+	if capture == 'entry-badges':
+		import _winapi
+		folder = WORK_DIR / 'source-entry-badges' / 'sample'
+		folder.mkdir(parents=True, exist_ok=True)
+		(folder / 'Documents').mkdir(exist_ok=True)
+		(folder / 'Notes.txt').write_text('Documentation sample: Notes.txt\n', encoding='utf-8')
+		wallpaper_link = folder / 'WallpaperLink'
+		if not os.path.lexists(wallpaper_link):
+			_winapi.CreateJunction(str(windows / 'Web' / 'Wallpaper'), str(wallpaper_link))
+		broken_link = folder / 'BrokenLink'
+		if not os.path.lexists(broken_link):
+			temp_target = folder.parent / 'missing_target'
+			temp_target.mkdir(exist_ok=True)
+			_winapi.CreateJunction(str(temp_target), str(broken_link))
+			temp_target.rmdir()
+		sparse_file = folder / 'archive.bin'
+		sparse_file.write_bytes(b'Sparse sample\n')
+		handle = ctypes.windll.kernel32.CreateFileW(
+			str(sparse_file), 0x40000000, 0, None, 3, 0x80, None
+		)
+		if handle in (-1, 0, ctypes.c_void_p(-1).value):
+			raise ctypes.WinError()
+		try:
+			returned = ctypes.c_ulong()
+			if not ctypes.windll.kernel32.DeviceIoControl(
+				handle, 0x900C4, None, 0, None, 0, ctypes.byref(returned), None
+			):
+				raise ctypes.WinError()
+		finally:
+			ctypes.windll.kernel32.CloseHandle(handle)
+		if not (os.lstat(sparse_file).st_file_attributes & 0x200):
+			raise RuntimeError('Failed to mark entry-badges sample file as sparse')
+		return folder, windows
+	if capture == 'pane-history':
+		return windows / 'Web', windows
 	if capture == 'selection':
 		from datetime import datetime
 		folder = WORK_DIR / 'source-selection' / 'sample'
@@ -561,6 +613,8 @@ def _source_outputs(output_dir, capture):
 			'royifilemanager-select-extension.png'),
 		'duplicate-file': ('royifilemanager-duplicate-file.png',),
 		'free-space': ('royifilemanager-free-space.png',),
+		'entry-badges': ('royifilemanager-entry-badges.png',),
+		'pane-history': ('royifilemanager-pane-history.png',),
 	}
 	return tuple(output_dir / name for name in names[capture])
 
@@ -798,6 +852,39 @@ def _capture_source_child(args):
 				state['started'] = True
 				pane.focus()
 				pane.run_command('go_to')
+			elif args._capture == 'pane-history':
+				if state['started']:
+					return
+				state['started'] = True
+				pane.focus()
+				pane.run_command('show_pane_history')
+			elif args._capture == 'entry-badges':
+				from fman.impl.model.entry_badges import (
+					BADGE_BROKEN_LINK, BADGE_JUNCTION, BADGE_SPARSE, ENTRY_BADGE_ROLE
+				)
+				link_url = as_url(str(left_path / 'WallpaperLink'))
+				expected_status = 'Junction \u2192 ' + str(_public_paths()[1] / 'Web' / 'Wallpaper')
+				if not state['started']:
+					pane.clear_selection()
+					pane.focus()
+					pane.place_cursor_at(link_url)
+					context.main_window.clear_status_message()
+					context.main_window._schedule_link_target_update()
+					state.update(started=True, settled=0)
+					return
+				model = pane._widget._model
+				badges = {
+					model.data(model.index(row, 0)): model.data(model.index(row, 0), ENTRY_BADGE_ROLE)
+					for row in range(model.rowCount())
+				}
+				badges_ready = (
+					badges.get('WallpaperLink') == BADGE_JUNCTION
+					and badges.get('BrokenLink') == BADGE_BROKEN_LINK
+					and badges.get('archive.bin') == BADGE_SPARSE
+				)
+				if context.main_window._status_bar_text.text() == expected_status and badges_ready and state['settled'] >= 3:
+					finish(_grab_window_with_sample_location(context.main_window,
+						pane._widget._location_bar, 'Entry badges sample'), outputs[0])
 			elif args._capture == 'robocopy':
 				if state['started']:
 					return

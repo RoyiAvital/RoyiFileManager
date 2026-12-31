@@ -39,6 +39,10 @@ class SessionManager:
 			# start without any panes.
 			pane_infos = [{}] * self.DEFAULT_NUM_PANES
 		panes = [window.add_pane() for _ in range(len(pane_infos))]
+		for pane, pane_info in zip(panes, pane_infos):
+			saved_history = pane_info.get('history') if isinstance(pane_info, dict) else None
+			if isinstance(saved_history, list):
+				pane._widget.set_restored_history(saved_history)
 		self._show_startup_messages(main_window)
 		if not self._settings.get('window_geometry', None):
 			main_window.resize(*self.DEFAULT_WINDOW_SIZE)
@@ -212,6 +216,9 @@ class SessionManager:
 		}
 		if address:
 			result['address'] = address
+		history = pane.get_session_history()
+		if isinstance(history, list) and history:
+			result['history'] = history
 		return result
 
 def _encode(bytes_):

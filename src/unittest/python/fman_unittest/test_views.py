@@ -823,8 +823,8 @@ RESULT_COMMANDS = {
 		'search_file_by_everything_demo', 'search_file_content', 'search_files', 'search_names',
 		'search_result_read_only', 'select_all', 'select_by_pattern', 'set_file_comparator',
 		'set_folder_comparator', 'set_quick_view_table_limit', 'set_text_editor', 'set_text_viewer', 'show_favorites',
-		'show_processes', 'show_volumes', 'sort_by_column', 'swap_panes', 'switch_panes', 'sync_pane_location',
-		'toggle_hidden_files', 'toggle_selection'),
+		'show_pane_history', 'show_processes', 'show_volumes', 'sort_by_column', 'swap_panes', 'switch_panes',
+		'sync_pane_location', 'toggle_hidden_files', 'toggle_selection'),
 }
 
 

@@ -5,8 +5,9 @@ from core.fileoperations import CopyFiles, MoveFiles, without_descendants
 from core.os_ import open_terminal_in_directory, open_native_file_manager, \
 	get_popen_kwargs_for_opening
 from core.util import listdir_absolute, is_parent
-from core.quicksearch_matchers import contains_chars, \
-	contains_chars_after_separator, display_positions
+from core.quicksearch_matchers import basename_starts_with, contains_chars, \
+	contains_chars_after_separator, contains_substring, display_positions, \
+	path_starts_with
 from core.quick_view import switch_quick_view as _switch_quick_view
 from fman import *
 from fman.fs import exists, touch, is_dir, delete, samefile, \
@@ -26,7 +27,7 @@ from os import strerror
 from os.path import basename, pardir
 from pathlib import PurePath
 from subprocess import Popen
-from threading import Thread, local
+from threading import Lock, Thread, local
 
 import errno
 import fman.fs
@@ -38,6 +39,7 @@ import sys
 import weakref
 
 from .goto import *
+from .goto import unexpand_user
 
 class About(ApplicationCommand):
 	category = 'Application'
@@ -1898,6 +1900,147 @@ class GoForward(DirectoryPaneCommand):
 	def __call__(self):
 		HistoryListener.INSTANCES[self.pane].go_forward()
 
+class ShowPaneHistory(DirectoryPaneCommand):
+	category = 'Navigation'
+	aliases = ('Show pane history', 'Recent locations')
+
+	_MATCHERS = (
+		path_starts_with, basename_starts_with, contains_substring,
+		contains_chars
+	)
+
+	def __call__(self):
+		listener = HistoryListener.INSTANCES.get(self.pane)
+		recent = listener.get_recent() if listener is not None else ()
+		current_url = self.pane.get_path()
+		current_key = _history_key(current_url) if current_url else ''
+		entries = []
+		seen = set()
+		for url in recent:
+			item = _format_history_entry(url)
+			if item is None:
+				continue
+			target_url, full_title, tilde_title, base_hint = item
+			key = _history_key(target_url)
+			if key in seen:
+				continue
+			seen.add(key)
+			is_current = key == current_key or _history_key(url) == current_key
+			if is_current:
+				hint = 'Current' if not base_hint else 'Current \u00b7 ' + base_hint
+			else:
+				hint = base_hint
+			entries.append((target_url, full_title, tilde_title, hint, is_current))
+		if not entries:
+			show_status_message('No history for this pane yet.', timeout_secs=3)
+			return
+		initial_item = 1 if len(entries) > 1 and entries[0][4] else 0
+		home_parent = os.path.dirname(os.path.expanduser('~')).lower()
+		def get_items(query):
+			use_tilde = not (home_parent and query.lower().startswith(home_parent))
+			if not query:
+				return [
+					QuicksearchItem(target_url, tilde_title if use_tilde else full_title, hint=hint)
+					for target_url, full_title, tilde_title, hint, _ in entries
+				]
+			buckets = [[] for _ in self._MATCHERS]
+			lower_query = query.lower()
+			for target_url, full_title, tilde_title, hint, _ in entries:
+				title = tilde_title if use_tilde else full_title
+				lower_title = title.lower()
+				for i, matcher in enumerate(self._MATCHERS):
+					match = matcher(lower_title, lower_query)
+					if match is not None:
+						buckets[i].append(QuicksearchItem(
+							target_url, title,
+							highlight=display_positions(title, lower_title, match),
+							hint=hint
+						))
+						break
+			return list(chain.from_iterable(buckets))
+		result = show_quicksearch(get_items, item=initial_item)
+		if not result or not result[1]:
+			return
+		chosen_url = result[1]
+		if _history_key(chosen_url) == current_key:
+			return
+		if chosen_url.startswith('file://') and not os.path.exists(as_human_readable(chosen_url)):
+			if listener is not None:
+				listener.remove_recent(chosen_url)
+			show_status_message(
+				'Location no longer exists: %s' % as_human_readable(chosen_url),
+				timeout_secs=4
+			)
+			return
+		if current_url and chosen_url == dirname(current_url):
+			go_up(self.pane)
+		else:
+			self.pane.run_command('open_directory', {'url': chosen_url})
+
+_CASE_INSENSITIVE_SCHEMES = ('file://', 'zip://', '7z://', 'tar://', 'ctar://', 'network://')
+_SCHEME_PREFIX = re.compile(r'^[a-zA-Z][a-zA-Z0-9+.-]*://')
+
+def _history_key(url):
+	"""Canonical comparison key; separates identity from the live navigation URL."""
+	if not isinstance(url, str) or not url:
+		return ''
+	if views.is_view(url):
+		addr = views.address_of(url)
+		return addr if addr else url
+	if address.is_address(url):
+		return url
+	lower = url.lower()
+	for scheme in _CASE_INSENSITIVE_SCHEMES:
+		if lower.startswith(scheme):
+			return lower
+	return url
+
+def _is_valid_persisted_url(url):
+	"""Lexical validation of Session.json history entries (no filesystem I/O)."""
+	if not isinstance(url, str) or not url or any(ch in url for ch in '\r\n\0'):
+		return False
+	if not _SCHEME_PREFIX.match(url):
+		return False
+	scheme, path = splitscheme(url)
+	scheme_lower = scheme.lower()
+	if scheme_lower in ('null://', views.SCHEME):
+		return False
+	if scheme_lower == 'file://':
+		return bool(path)
+	if scheme_lower == address.SCHEME:
+		try:
+			address.parse(address.text_of(url))
+		except ValueError:
+			return False
+		return True
+	return True
+
+def _format_history_entry(url):
+	"""Return (target_url, full_title, tilde_title, hint) for a history URL, or None to omit."""
+	if not url or url == 'null://':
+		return None
+	if url.startswith('file://'):
+		full = as_human_readable(url)
+		return url, full, unexpand_user(full), ''
+	if views.is_view(url):
+		addr = views.address_of(url)
+		if addr:
+			text = address.text_of(addr)
+			return url, text, text, 'Search result'
+		try:
+			view = views.REGISTRY.get(views.split(url)[0])
+		except FileNotFoundError:
+			return None
+		if view.status == views.EXPIRED:
+			return None
+		title = views.status_title(view) or url
+		return url, title, title, 'Search result'
+	if address.is_address(url):
+		text = address.text_of(url)
+		return url, text, text, 'Search result'
+	text = as_human_readable(url)
+	return url, text, text, ''
+
 class HistoryListener(DirectoryPaneListener):
 
 	INSTANCES = {}
@@ -1907,7 +2050,56 @@ class HistoryListener(DirectoryPaneListener):
 		self._history = History()
 		# Set on the thread that runs Back or Forward while it navigates.
 		self._own = local()
+		self._sync_recent = False
 		self.INSTANCES[self.pane] = self
+		widget = getattr(self.pane, '_widget', None)
+		if widget is not None and hasattr(widget, 'set_session_history_hooks'):
+			widget.set_session_history_hooks(
+				self.get_session_history, self._history.restore_recent
+			)
+		if widget is not None and hasattr(widget, 'location_changed') and hasattr(widget, 'get_location'):
+			# Record MRU synchronously on Qt so rapid navigations and search keeps never race.
+			self._sync_recent = True
+			self._widget_ref = weakref.ref(widget)
+			widget.location_changed.connect(self._on_qt_location_changed)
+			widget.destroyed.connect(self._on_widget_destroyed)
+	def _on_qt_location_changed(self, *_):
+		widget = self._widget_ref()
+		if widget is None:
+			return
+		path = widget.get_location()
+		if path and not views.is_pending(path):
+			self._history.record_recent(path)
+	def _on_widget_destroyed(self, *_):
+		widget = self._widget_ref()
+		if widget is not None:
+			try:
+				widget.location_changed.disconnect(self._on_qt_location_changed)
+			except (TypeError, RuntimeError):
+				pass
+	def get_recent(self):
+		return self._history.get_recent()
+	def remove_recent(self, url):
+		self._history.remove_recent(url)
+	def get_session_history(self):
+		"""Persistable chronological URLs for Session.json; called only on exit."""
+		result = []
+		seen = set()
+		for url in self._history.get_recent():
+			if not url or url == 'null://':
+				continue
+			if views.is_view(url):
+				url = views.address_of(url)
+				if not url:
+					continue
+			if not _is_valid_persisted_url(url):
+				continue
+			key = _history_key(url)
+			if key in seen:
+				continue
+			seen.add(key)
+			result.append(url)
+		return result
 	def go_back(self):
 		try:
 			path = self._history.go_back()
@@ -1938,13 +2130,61 @@ class HistoryListener(DirectoryPaneListener):
 		path = self.pane.get_path()
 		# A search the strip shows enters history when it is kept.
 		if not views.is_pending(path):
-			self._history.path_changed(path)
+			self._history.path_changed(path, record_recent=not self._sync_recent)
 
 class History:
+
+	MAX_RECENT = 100
+
 	def __init__(self):
 		self._paths = []
 		self._curr_path = -1
 		self._ignore_next_path_change = False
+		self._recent = []
+		self._recent_lock = Lock()
+	def record_recent(self, path):
+		if not isinstance(path, str) or not path or path == 'null://':
+			return
+		key = _history_key(path)
+		with self._recent_lock:
+			self._recent = [
+				existing for existing in self._recent
+				if _history_key(existing) != key
+			]
+			self._recent.insert(0, path)
+			if len(self._recent) > self.MAX_RECENT:
+				del self._recent[self.MAX_RECENT:]
+	def remove_recent(self, path):
+		key = _history_key(path)
+		if not key:
+			return
+		with self._recent_lock:
+			self._recent = [
+				existing for existing in self._recent
+				if _history_key(existing) != key
+			]
+	def restore_recent(self, urls):
+		"""Seed chronological history from Session.json before/around startup navigation."""
+		if not isinstance(urls, (list, tuple)):
+			return
+		cleaned = [url for url in urls if _is_valid_persisted_url(url)]
+		if not cleaned:
+			return
+		with self._recent_lock:
+			merged = []
+			seen = set()
+			for url in chain(self._recent, cleaned):
+				key = _history_key(url)
+				if key in seen:
+					continue
+				seen.add(key)
+				merged.append(url)
+				if len(merged) >= self.MAX_RECENT:
+					break
+			self._recent = merged
+	def get_recent(self):
+		with self._recent_lock:
+			return tuple(self._recent)
 	def go_back(self):
 		if self._curr_path <= 0:
 			raise ValueError()
@@ -1960,9 +2200,11 @@ class History:
 	def navigation_began(self):
 		"""A navigation Back or Forward did not start: the next location shown is new."""
 		self._ignore_next_path_change = False
-	def path_changed(self, path):
+	def path_changed(self, path, *, record_recent=True):
 		if path == 'null://':
 			return
+		if record_recent:
+			self.record_recent(path)
 		if self._ignore_next_path_change:
 			self._ignore_next_path_change = False
 			return

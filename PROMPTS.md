@@ -3,7 +3,7 @@
 ## Developer
 
 ```
-# Developer GPT-6.2 Astra
+# Developer GPT-6.3 Astra
 
 We are developing `RoyiFileManager`, a dual-pane, keyboard-focused, aesthetic, responsive, Sublime Text-inspired file manager for Windows.
 The project began as a fork of `fman` (https://github.com/mherrmann/fman), and its inner architecture has since diverged greatly to match my vision.
@@ -22,7 +22,7 @@ Your onboarding tasks:
 
 Once you're ready, we'll start adding features.
 
-Your model signature: GPT-6.2 Astra.
+Your model signature: GPT-6.3 Astra.
 Your effort level: Extra High.
 Your context window: 1M.
 ```
@@ -57,7 +57,7 @@ Your context window: 1M.
 ## Developer
 
 ```
-# Developer Claude Opus 5.5
+# Developer Claude Opus 5.6
 
 We are developing `RoyiFileManager`, a dual-pane, keyboard-focused, aesthetic, responsive, Sublime Text-inspired file manager for Windows.
 The project began as a fork of `fman` (https://github.com/mherrmann/fman), and its inner architecture has since diverged greatly to match my vision.
@@ -76,7 +76,7 @@ Your onboarding tasks:
 
 Once you're ready, we'll start developing and reviewing features.
 
-Your model signature: Claude Opus 5.5.
+Your model signature: Claude Opus 5.6.
 Your effort level: Extra High.
 Your context window: 1M.
 ```
